@@ -43,7 +43,6 @@ import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.selector.getNormalOrPrivateTabs
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
-import mozilla.components.browser.state.state.SecurityInfo
 import mozilla.components.browser.state.state.TabSessionState
 import mozilla.components.browser.state.state.ContentState
 import mozilla.components.browser.state.state.content.DownloadState
@@ -244,9 +243,9 @@ class BrowserViewModel(private val components: Components) : ViewModel() {
         BrowserUiState(
             url = pending ?: content?.url?.takeUnless { it == SPEED_DIAL_URL }.orEmpty(),
             title = content?.title.orEmpty(),
-            security = if (pending != null) Security.Unknown else when (content?.securityInfo) {
-                is SecurityInfo.Secure -> Security.Secure
-                is SecurityInfo.Insecure -> if (content.url.startsWith("http")) Security.Insecure else Security.Unknown
+            security = if (pending != null) Security.Unknown else when {
+                content?.securityInfo?.secure == true -> Security.Secure
+                content?.url?.startsWith("http") == true -> Security.Insecure
                 else -> Security.Unknown
             },
             issuer = content?.securityInfo?.issuer.orEmpty(),

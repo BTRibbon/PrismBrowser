@@ -67,7 +67,7 @@ private const val CONTACT_URL = "https://www.simplifymy.app/contact/"
 private const val LICENSES_URL = "about:license"
 
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, onOpenImport: () -> Unit = {}, onBack: () -> Unit) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val engines by viewModel.searchEngines.collectAsStateWithLifecycle()
     val backup by viewModel.backup.collectAsStateWithLifecycle()
@@ -100,6 +100,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         onSelectAppIcon = viewModel::setAppIcon,
         onClearData = viewModel::clearData,
         onOpenUrl = onOpenUrl,
+        onOpenImport = onOpenImport,
         onBack = onBack,
     )
 }
@@ -119,6 +120,7 @@ fun SettingsContent(
     onSelectAppIcon: (AppIcon) -> Unit,
     onClearData: (history: HistoryPeriod?, siteData: Boolean, cache: Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -268,6 +270,7 @@ fun SettingsContent(
                 }
 
                 SettingsSection(stringResource(R.string.section_backup)) {
+                    LinkSetting("Import Tab Groups (Chrome / Edge)", onOpenImport, "HTML export, JSON, or Share Sheet")
                     LinkSetting(stringResource(R.string.backup_export), onExport, stringResource(R.string.backup_export_hint))
                     LinkSetting(stringResource(R.string.backup_import), onImport, stringResource(R.string.backup_import_hint))
                 }

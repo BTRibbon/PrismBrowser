@@ -41,7 +41,9 @@ import app.simplifymy.browser.ui.component.ListRow
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.RemoteImage
 import app.simplifymy.browser.ui.component.SectionHeader
+import app.simplifymy.browser.ui.component.SegmentedPicker
 import app.simplifymy.browser.ui.component.Toggle
+import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
@@ -52,6 +54,7 @@ import java.text.NumberFormat
 
 class AddonActions(
     val query: (String) -> Unit,
+    val setAllPlatforms: (Boolean) -> Unit,
     val submit: () -> Unit,
     val install: (AmoAddon) -> Unit,
     val setEnabled: (Addon, Boolean) -> Unit,
@@ -69,6 +72,7 @@ fun AddonsScreen(viewModel: AddonsViewModel, onBack: () -> Unit) {
         onBack = onBack,
         actions = AddonActions(
             query = viewModel::setQuery,
+            setAllPlatforms = viewModel::setAllPlatforms,
             submit = viewModel::submit,
             install = viewModel::install,
             setEnabled = viewModel::setEnabled,
@@ -92,8 +96,16 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
             onSubmit = actions.submit,
         )
     }
-    HeaderScreen(stringResource(R.string.action_extensions), onBack, Modifier.fillMaxSize()) {
-        if (!oneHanded) search(Modifier)
+    HeaderScreen(stringResource(R.string.action_extensions), onBack, Modifier.fillMaxSize().touchThroughBarrier()) {
+        if (!oneHanded) {
+            search(Modifier)
+            SegmentedPicker(
+                options = listOf(false, true),
+                selected = state.allPlatforms,
+                onSelect = actions.setAllPlatforms,
+                modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
+            ) { all -> if (all) "All Firefox Add-ons" else "Android Verified" }
+        }
         LazyColumn(Modifier.weight(1f).then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())) {
             if (!searching) {
                 item { SectionHeader(stringResource(R.string.addons_installed)) }
@@ -191,7 +203,7 @@ private fun AddonsContentPreview() {
                 results = listOf(AmoAddon("dark", "Dark Reader", "Dark mode for every website.", "", 1_345_173, "")),
             ),
             onBack = {},
-            actions = AddonActions({}, {}, {}, { _, _ -> }, {}, {}),
+            actions = AddonActions({}, {}, {}, {}, { _, _ -> }, {}, {}),
         )
     }
 }

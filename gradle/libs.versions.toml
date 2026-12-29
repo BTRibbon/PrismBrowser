@@ -1,24 +1,23 @@
 [versions]
-agp = "9.4.1"
-kotlin = "2.4.21"
-ksp = "2.3.12"
-room = "2.8.5"
-composeBom = "2026.09.00"
-coreKtx = "1.19.1"
-activityCompose = "1.13.0"
-lifecycle = "2.11.0"
-appcompat = "1.8.0"
-material = "1.14.0"
-datastore = "1.2.1"
-swipeRefreshLayout = "1.2.0"
-mozilla = "158.0"
+agp = "8.13.2"
+kotlin = "2.2.20"
+ksp = "2.2.20-2.0.4"
+room = "2.7.2"
+composeBom = "2025.12.01"
+coreKtx = "1.17.0"
+activityCompose = "1.11.0"
+lifecycle = "2.9.4"
+appcompat = "1.7.1"
+material = "1.13.0"
+datastore = "1.1.7"
+swipeRefreshLayout = "1.1.0"
+mozilla = "145.0"
 junit = "4.13.2"
-orgJson = "20260814"
+orgJson = "20250517"
 
-compileSdk = "37"
-compileSdkMinor = "2"
-minSdk = "26"
-targetSdk = "37"
+compileSdk = "36"
+minSdk = "29"
+targetSdk = "35"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -77,5 +76,6 @@ mozilla = ["mozilla-browser-engine-gecko", "mozilla-browser-icons", "mozilla-bro
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

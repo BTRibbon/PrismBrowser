@@ -13,10 +13,13 @@ import app.simplifymy.browser.core.database.speedDialSnapshots
 import app.simplifymy.browser.core.errors.PageErrors
 import app.simplifymy.browser.core.intent.AppRequestInterceptor
 import app.simplifymy.browser.core.icons.DeclaredIcons
+import app.simplifymy.browser.core.previews.PermanentPreviewStore
+import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.search.ADDITIONAL_SEARCH_ENGINES
 import app.simplifymy.browser.core.settings.AppIconManager
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.SettingsRepository
+import app.simplifymy.browser.core.tabgroups.TabGroupRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +65,6 @@ import mozilla.components.lib.state.Middleware
 import mozilla.components.service.location.LocationService
 import mozilla.components.support.base.android.NotificationsDelegate
 import mozilla.components.support.ktx.kotlin.tryGetHostFromUrl
-import mozilla.components.support.utils.DefaultDownloadFileUtils
 import org.mozilla.geckoview.GeckoRuntime
 
 private val consumeSaveToPdfResults: Middleware<BrowserState, BrowserAction> = { _, next, action ->
@@ -78,6 +80,8 @@ class Components(private val context: Context) {
     val openedFromLink = MutableStateFlow(false)
 
     val linkOpened = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    val pendingImportPayload = MutableStateFlow<String?>(null)
 
     fun isDefaultBrowser() = DefaultBrowser.isDefault(context)
 
@@ -111,7 +115,13 @@ class Components(private val context: Context) {
 
     val thumbnails by lazy { ThumbnailStorage(context) }
 
-    val tabThumbnails by lazy { TabThumbnails(thumbnails) }
+    val previewStore by lazy { PermanentPreviewStore(context) }
+
+    val previewHydrator by lazy { PreviewHydrator(scope, client, database.tabGroups(), previewStore) }
+
+    val tabGroupRepository by lazy { TabGroupRepository(database.tabGroups(), previewStore, previewHydrator) }
+
+    val tabThumbnails by lazy { TabThumbnails(thumbnails, scope, previewStore, tabGroupRepository) }
 
     private val declaredIcons by lazy { DeclaredIcons(client) }
 
@@ -132,11 +142,9 @@ class Components(private val context: Context) {
     private suspend fun loadIcon(url: String, resources: List<IconRequest.Resource>) =
         icons.loadIcon(IconRequest(url, IconRequest.Size.LAUNCHER, resources)).await().bitmap
 
-    val sessionStorage by lazy { SessionStorage(context, engine, applicationScope = scope) }
+    val sessionStorage by lazy { SessionStorage(context, engine) }
 
     val fileUploadsDirCleaner by lazy { FileUploadsDirCleaner(scope, cacheDirectory = { context.cacheDir }) }
-
-    val downloadFileUtils by lazy { DefaultDownloadFileUtils(context) }
 
     val notificationsDelegate by lazy { NotificationsDelegate(NotificationManagerCompat.from(context)) }
 
@@ -144,7 +152,7 @@ class Components(private val context: Context) {
         BrowserStore(
             middleware = EngineMiddleware.create(engine) + listOf(
                 SearchMiddleware(context, additionalBundledSearchEngineIds = ADDITIONAL_SEARCH_ENGINES),
-                RegionMiddleware(context, LocationService.dummy(), applicationScope = scope),
+                RegionMiddleware(context, LocationService.dummy()),
                 FileUploadsDirCleanerMiddleware(fileUploadsDirCleaner),
                 // speedDialSnapshots must run before tabThumbnails, which consumes UpdateThumbnailAction;
                 // ThumbnailsMiddleware after them only deletes thumbnails of removed tabs.
@@ -153,7 +161,7 @@ class Components(private val context: Context) {
                 ThumbnailsMiddleware(thumbnails),
                 consumeSaveToPdfResults,
                 pageErrors.middleware,
-                DownloadMiddleware(context, DownloadService::class.java, { false }, downloadFileUtils),
+                DownloadMiddleware(context, DownloadService::class.java, { false }),
             ),
         )
     }
@@ -172,6 +180,14 @@ class Components(private val context: Context) {
         )
     }
 
+    fun openDownload(fileName: String?, directoryPath: String, contentType: String?): Boolean = runCatching {
+        val intent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+
     val sessionUseCases by lazy { SessionUseCases(store) }
 
     val tabsUseCases by lazy { TabsUseCases(store) }
@@ -189,7 +205,7 @@ class Components(private val context: Context) {
 
     val contextMenuUseCases by lazy { ContextMenuUseCases(store) }
 
-    val downloadsUseCases by lazy { DownloadsUseCases(store, downloadFileUtils) }
+    val downloadsUseCases by lazy { DownloadsUseCases(store) }
 
     val sitePermissionsStorage by lazy { OnDiskSitePermissionsStorage(context) }
 

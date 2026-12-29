@@ -32,8 +32,8 @@ class BrowserApp : Application() {
             WebExtensionSupport.initialize(
                 runtime = engine,
                 store = store,
-                onNewTabOverride = { _, engineSession, url, selected, private ->
-                    tabsUseCases.addTab(url, selectTab = selected, engineSession = engineSession, private = private)
+                onNewTabOverride = { _, engineSession, url ->
+                    tabsUseCases.addTab(url, selectTab = true, engineSession = engineSession)
                 },
                 onCloseTabOverride = { _, tabId -> tabsUseCases.removeTab(tabId) },
                 onSelectTabOverride = { _, tabId -> tabsUseCases.selectTab(tabId) },

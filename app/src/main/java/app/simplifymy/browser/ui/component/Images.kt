@@ -29,8 +29,10 @@ import mozilla.components.support.ktx.kotlin.tryGetHostFromUrl
 class ImageLoaders(
     val favicon: suspend (url: String, discover: Boolean) -> Bitmap? = { _, _ -> null },
     val thumbnail: suspend (tabId: String, private: Boolean) -> Bitmap? = { _, _ -> null },
+    val savedPreview: suspend (previewKey: String, targetWidthPx: Int) -> Bitmap? = { _, _ -> null },
     val image: suspend (url: String) -> Bitmap? = { null },
     val thumbnailVersions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap()),
+    val savedPreviewVersions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap()),
 )
 
 val LocalImageLoaders = staticCompositionLocalOf { ImageLoaders() }
@@ -84,6 +86,33 @@ fun TabThumbnail(tabId: String, private: Boolean, modifier: Modifier = Modifier,
     }
     Box(if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier) {
         thumbnail?.let { BitmapImage(it, Modifier.matchParentSize(), ContentScale.Crop) }
+    }
+}
+
+@Composable
+fun SavedTabPreview(
+    previewKey: String,
+    targetWidthPx: Int,
+    modifier: Modifier = Modifier,
+    fallbackUrl: String = "",
+    placeholder: Boolean = true,
+) {
+    val loaders = LocalImageLoaders.current
+    val versions by loaders.savedPreviewVersions.collectAsState()
+    val version = versions[previewKey] ?: 0
+    val bitmap by produceState<Bitmap?>(null, previewKey, targetWidthPx, version) {
+        value = loaders.savedPreview(previewKey, targetWidthPx)
+    }
+    Box(
+        modifier = if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val current = bitmap
+        if (current != null && !current.isRecycled) {
+            BitmapImage(current, Modifier.matchParentSize(), ContentScale.Crop)
+        } else if (fallbackUrl.isNotEmpty() && placeholder) {
+            Favicon(fallbackUrl, size = 28.dp)
+        }
     }
 }
 

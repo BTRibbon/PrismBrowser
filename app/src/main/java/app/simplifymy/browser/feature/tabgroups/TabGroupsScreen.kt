@@ -1,0 +1,1572 @@
+package app.simplifymy.browser.feature.tabgroups
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.simplifymy.browser.core.database.SavedTabEntity
+import app.simplifymy.browser.core.database.SavedTabInGroup
+import app.simplifymy.browser.core.database.TabGroupEntity
+import app.simplifymy.browser.core.database.TabGroupSortMode
+import app.simplifymy.browser.core.database.TabGroupSummary
+import app.simplifymy.browser.core.previews.HydrationProgress
+import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
+import app.simplifymy.browser.core.tabgroups.PinchGridMath
+import app.simplifymy.browser.ui.component.BrowserDialog
+import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.Checkbox
+import app.simplifymy.browser.ui.component.EmptyState
+import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.Haptics
+import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.InputField
+import app.simplifymy.browser.ui.component.MenuDivider
+import app.simplifymy.browser.ui.component.MenuRow
+import app.simplifymy.browser.ui.component.SavedTabPreview
+import app.simplifymy.browser.ui.component.touchThroughBarrier
+import app.simplifymy.browser.ui.theme.BrowserTheme
+import app.simplifymy.browser.ui.theme.Radius
+import app.simplifymy.browser.ui.theme.Space
+import mozilla.components.support.ktx.android.content.share
+
+@Composable
+fun TabGroupsHub(
+    viewModel: TabGroupsViewModel,
+    onOpenUrl: (url: String, newTab: Boolean, savedTabId: String) -> Unit,
+    onCropSavedTab: (SavedTabEntity) -> Unit,
+    onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
+    onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
+    currentLiveUrl: String,
+    onOpenImport: () -> Unit,
+    onNotice: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val activeGroupId by viewModel.activeGroupId.collectAsStateWithLifecycle()
+    val activeGroup by viewModel.activeGroup.collectAsStateWithLifecycle()
+    val activeTabs by viewModel.activeTabs.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val hydration by viewModel.hydrationProgress.collectAsStateWithLifecycle()
+
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTabletTwoPane = maxWidth >= 600.dp
+
+        // Auto-select first group on tablet two-pane layout so right pane is immediately useful.
+        LaunchedEffect(isTabletTwoPane, groups, activeGroupId) {
+            if (isTabletTwoPane && activeGroupId == null && groups.isNotEmpty()) {
+                viewModel.selectGroup(groups.first().group.id)
+            }
+        }
+
+        if (isTabletTwoPane) {
+            Row(Modifier.fillMaxSize()) {
+                // Left rail: Tab Groups list
+                Column(
+                    modifier = Modifier
+                        .width(264.dp)
+                        .fillMaxHeight()
+                        .background(BrowserTheme.colors.surface)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "TAB GROUPS",
+                            style = BrowserTheme.type.section,
+                            color = BrowserTheme.colors.textMuted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconAction(BrowserIcons.Import, "Import", onOpenImport, tint = BrowserTheme.colors.textMuted)
+                        IconAction(BrowserIcons.Plus, "New Group", { showCreateDialog = true }, tint = BrowserTheme.colors.accent)
+                    }
+                    if (groups.isEmpty()) {
+                        EmptyState("No tab groups yet.\nTap + or Import from Chrome/Edge.")
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(groups, key = { it.group.id }) { summary ->
+                                val selected = summary.group.id == activeGroupId
+                                TabletGroupRow(
+                                    summary = summary,
+                                    selected = selected,
+                                    onClick = { viewModel.selectGroup(summary.group.id) },
+                                    onEdit = { editingGroup = summary.group },
+                                )
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(BrowserTheme.colors.hairline))
+                // Right pane: active group detail grid
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    val currentGroup = activeGroup
+                    if (currentGroup != null) {
+                        TabGroupDetailContent(
+                            group = currentGroup,
+                            allGroups = groups,
+                            tabs = activeTabs,
+                            searchQuery = searchQuery,
+                            hydration = hydration,
+                            showBackButton = false,
+                            currentLiveUrl = currentLiveUrl,
+                            onBack = {},
+                            onSearchChange = viewModel::setSearchQuery,
+                            onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
+                            onColumnsChange = { viewModel.setGridColumns(currentGroup.id, it) },
+                            onEditGroup = { editingGroup = currentGroup },
+                            onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
+                            onHydrateGroup = { viewModel.startHydrateGroup(currentGroup.id) },
+                            onTogglePauseHydration = viewModel::togglePauseHydration,
+                            onCancelHydration = viewModel::cancelHydration,
+                            onOpenImport = onOpenImport,
+                            onOpenTab = { saved, newTab ->
+                                viewModel.recordVisit(saved.id, null)
+                                onOpenUrl(saved.url, newTab, saved.id)
+                            },
+                            onMoveTabs = { ids, targetId ->
+                                viewModel.moveTabs(ids, currentGroup.id, targetId)
+                                onNotice("Moved ${ids.size} tab(s)")
+                            },
+                            onAddTabsToGroups = { ids, targetIds ->
+                                viewModel.addTabsToGroups(ids, targetIds)
+                                onNotice("Added to ${targetIds.size} group(s)")
+                            },
+                            onCreateGroup = { name, color, cb ->
+                                viewModel.createGroup(name, color) { g -> cb(g.id) }
+                            },
+                            onRemoveTabsFromGroup = { ids ->
+                                viewModel.removeTabsFromGroup(currentGroup.id, ids)
+                                onNotice("Removed ${ids.size} tab(s)")
+                            },
+                            onDeleteTabsEverywhere = { ids ->
+                                viewModel.deleteTabsEverywhere(ids)
+                                onNotice("Deleted ${ids.size} tab(s) from all groups")
+                            },
+                            onRenameTab = viewModel::renameSavedTab,
+                            onCropTab = onCropSavedTab,
+                            onPickPhotoTab = onPickPhotoForSavedTab,
+                            onPinCurrentViewTab = onPinCurrentViewForSavedTab,
+                            onRefreshSinglePreview = viewModel::startHydrateSingle,
+                            onResetAutoPreview = viewModel::resetPreviewToAuto,
+                            onNotice = onNotice,
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            GroupsEmptyCallout(
+                                onCreateGroup = { showCreateDialog = true },
+                                onImport = onOpenImport,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Phone layout (< 600dp): Groups Overview <-> Group Detail
+            val currentGroup = activeGroup
+            if (currentGroup != null) {
+                TabGroupDetailContent(
+                    group = currentGroup,
+                    allGroups = groups,
+                    tabs = activeTabs,
+                    searchQuery = searchQuery,
+                    hydration = hydration,
+                    showBackButton = true,
+                    currentLiveUrl = currentLiveUrl,
+                    onBack = { viewModel.selectGroup(null) },
+                    onSearchChange = viewModel::setSearchQuery,
+                    onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
+                    onColumnsChange = { viewModel.setGridColumns(currentGroup.id, it) },
+                    onEditGroup = { editingGroup = currentGroup },
+                    onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
+                    onHydrateGroup = { viewModel.startHydrateGroup(currentGroup.id) },
+                    onTogglePauseHydration = viewModel::togglePauseHydration,
+                    onCancelHydration = viewModel::cancelHydration,
+                    onOpenImport = onOpenImport,
+                    onOpenTab = { saved, newTab ->
+                        viewModel.recordVisit(saved.id, null)
+                        onOpenUrl(saved.url, newTab, saved.id)
+                    },
+                    onMoveTabs = { ids, targetId ->
+                        viewModel.moveTabs(ids, currentGroup.id, targetId)
+                        onNotice("Moved ${ids.size} tab(s)")
+                    },
+                    onAddTabsToGroups = { ids, targetIds ->
+                        viewModel.addTabsToGroups(ids, targetIds)
+                        onNotice("Added to ${targetIds.size} group(s)")
+                    },
+                    onCreateGroup = { name, color, cb ->
+                        viewModel.createGroup(name, color) { g -> cb(g.id) }
+                    },
+                    onRemoveTabsFromGroup = { ids ->
+                        viewModel.removeTabsFromGroup(currentGroup.id, ids)
+                        onNotice("Removed ${ids.size} tab(s)")
+                    },
+                    onDeleteTabsEverywhere = { ids ->
+                        viewModel.deleteTabsEverywhere(ids)
+                        onNotice("Deleted ${ids.size} tab(s) from all groups")
+                    },
+                    onRenameTab = viewModel::renameSavedTab,
+                    onCropTab = onCropSavedTab,
+                    onPickPhotoTab = onPickPhotoForSavedTab,
+                    onPinCurrentViewTab = onPinCurrentViewForSavedTab,
+                    onRefreshSinglePreview = viewModel::startHydrateSingle,
+                    onResetAutoPreview = viewModel::resetPreviewToAuto,
+                    onNotice = onNotice,
+                )
+            } else {
+                PhoneGroupsOverview(
+                    groups = groups,
+                    hydration = hydration,
+                    onSelectGroup = { viewModel.selectGroup(it.group.id) },
+                    onEditGroup = { editingGroup = it.group },
+                    onCreateGroup = { showCreateDialog = true },
+                    onImport = onOpenImport,
+                    onHydrateAllMissing = viewModel::startHydrateMissing,
+                    onTogglePauseHydration = viewModel::togglePauseHydration,
+                    onCancelHydration = viewModel::cancelHydration,
+                )
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        GroupEditorDialog(
+            initial = null,
+            onDismiss = { showCreateDialog = false },
+            onSave = { name, color, _ ->
+                viewModel.createGroup(name, color) { created ->
+                    viewModel.selectGroup(created.id)
+                }
+                showCreateDialog = false
+            },
+        )
+    }
+
+    editingGroup?.let { group ->
+        GroupEditorDialog(
+            initial = group,
+            onDismiss = { editingGroup = null },
+            onSave = { name, color, pinned ->
+                viewModel.updateGroupInfo(group.id, name, color, pinned)
+                editingGroup = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun PhoneGroupsOverview(
+    groups: List<TabGroupSummary>,
+    hydration: HydrationProgress,
+    onSelectGroup: (TabGroupSummary) -> Unit,
+    onEditGroup: (TabGroupSummary) -> Unit,
+    onCreateGroup: () -> Unit,
+    onImport: () -> Unit,
+    onHydrateAllMissing: () -> Unit,
+    onTogglePauseHydration: () -> Unit,
+    onCancelHydration: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Column(Modifier.fillMaxSize()) {
+        // Quick actions row (max 3 pills, never wraps!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.toolbarInset, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HeaderActionPill(
+                icon = BrowserIcons.Plus,
+                label = "New Group",
+                accent = true,
+                modifier = Modifier.weight(1f),
+                onClick = onCreateGroup,
+            )
+            HeaderActionPill(
+                icon = BrowserIcons.Import,
+                label = "Import",
+                accent = false,
+                modifier = Modifier.weight(1f),
+                onClick = onImport,
+            )
+            HeaderActionPill(
+                icon = BrowserIcons.Photo,
+                label = "Previews",
+                accent = false,
+                modifier = Modifier.weight(1f),
+                onClick = onHydrateAllMissing,
+            )
+        }
+
+        if (hydration.active) {
+            HydrationStatusBanner(
+                hydration = hydration,
+                onTogglePause = onTogglePauseHydration,
+                onCancel = onCancelHydration,
+                modifier = Modifier.padding(horizontal = Space.toolbarInset, vertical = 4.dp),
+            )
+        }
+
+        if (groups.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                GroupsEmptyCallout(onCreateGroup = onCreateGroup, onImport = onImport)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(Space.toolbarInset),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                items(groups, key = { it.group.id }) { summary ->
+                    GroupFolderCard(
+                        summary = summary,
+                        onClick = { onSelectGroup(summary) },
+                        onLongClick = { onEditGroup(summary) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupFolderCard(
+    summary: TabGroupSummary,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    val accent = Color(summary.group.colorArgb)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.hairline, RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 2x2 collage of permanent saved previews
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.05f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.background),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            for (r in 0..1) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (c in 0..1) {
+                        val idx = r * 2 + c
+                        val key = summary.previewKeys.getOrNull(idx)
+                        if (key != null) {
+                            SavedTabPreview(
+                                previewKey = key,
+                                targetWidthPx = 240,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        } else {
+                            Box(Modifier.weight(1f).fillMaxHeight().background(colors.surfaceAlt))
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(accent))
+            Text(
+                summary.group.name,
+                style = BrowserTheme.type.label,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                summary.tabCount.toString(),
+                style = BrowserTheme.type.meta,
+                color = colors.textMuted,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabletGroupRow(
+    summary: TabGroupSummary,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.accent.copy(alpha = 0.16f) else colors.surfaceAlt.copy(alpha = 0.5f))
+            .border(
+                1.dp,
+                if (selected) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
+                RoundedCornerShape(12.dp),
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onEdit)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(Modifier.size(11.dp).clip(CircleShape).background(Color(summary.group.colorArgb)))
+        Text(
+            summary.group.name,
+            style = BrowserTheme.type.label,
+            color = if (selected) colors.text else colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            summary.tabCount.toString(),
+            style = BrowserTheme.type.meta,
+            color = if (selected) colors.accent else colors.textFaint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TabGroupDetailContent(
+    group: TabGroupEntity,
+    allGroups: List<TabGroupSummary>,
+    tabs: List<SavedTabInGroup>,
+    searchQuery: String,
+    hydration: HydrationProgress,
+    showBackButton: Boolean,
+    currentLiveUrl: String,
+    onBack: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onSortChange: (TabGroupSortMode) -> Unit,
+    onColumnsChange: (Int) -> Unit,
+    onEditGroup: () -> Unit,
+    onDeleteGroup: () -> Unit,
+    onHydrateGroup: () -> Unit,
+    onTogglePauseHydration: () -> Unit,
+    onCancelHydration: () -> Unit,
+    onOpenImport: () -> Unit,
+    onOpenTab: (SavedTabEntity, Boolean) -> Unit,
+    onMoveTabs: (List<String>, String) -> Unit,
+    onAddTabsToGroups: (List<String>, Collection<String>) -> Unit,
+    onCreateGroup: (String, Long, (String) -> Unit) -> Unit,
+    onRemoveTabsFromGroup: (List<String>) -> Unit,
+    onDeleteTabsEverywhere: (List<String>) -> Unit,
+    onRenameTab: (String, String) -> Unit,
+    onCropTab: (SavedTabEntity) -> Unit,
+    onPickPhotoTab: (SavedTabEntity) -> Unit,
+    onPinCurrentViewTab: (SavedTabEntity) -> Unit,
+    onRefreshSinglePreview: (SavedTabEntity) -> Unit,
+    onResetAutoPreview: (String) -> Unit,
+    onNotice: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = BrowserTheme.colors
+    var searching by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showGridMenu by remember { mutableStateOf(false) }
+    var showOverflow by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    val multiSelect = selectedIds.isNotEmpty()
+    var showMoveSheet by remember { mutableStateOf(false) }
+    var showAddGroupsSheet by remember { mutableStateOf(false) }
+    var showBulkMore by remember { mutableStateOf(false) }
+    var activeTabMenu by remember { mutableStateOf<SavedTabInGroup?>(null) }
+    var renamingTab by remember { mutableStateOf<SavedTabEntity?>(null) }
+    var targetIdsForPicker by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    BackHandler(enabled = multiSelect || searching || showBackButton) {
+        when {
+            multiSelect -> selectedIds = emptySet()
+            searching -> {
+                onSearchChange("")
+                searching = false
+            }
+            showBackButton -> onBack()
+        }
+    }
+
+    LaunchedEffect(searching) {
+        if (searching) searchFocus.requestFocus()
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val defaultCols = remember(maxWidth) { PinchGridMath.defaultColumnsForWidthDp(maxWidth.value.toInt()) }
+        val columns = if (group.gridColumns in PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS) {
+            group.gridColumns
+        } else {
+            defaultCols
+        }
+        val currentColumns by rememberUpdatedState(columns)
+        val containerWidthPx = with(LocalDensity.current) { maxWidth.roundToPx() }
+        val previewTargetPx = remember(columns, containerWidthPx) {
+            PinchGridMath.targetPreviewWidthPx(columns, containerWidthPx)
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            // Group Header / Search Bar
+            if (multiSelect) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceAlt)
+                        .padding(horizontal = Space.gutter, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconAction(BrowserIcons.Close, "Clear selection", { selectedIds = emptySet() })
+                    Text(
+                        "${selectedIds.size} selected",
+                        style = BrowserTheme.type.title,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(Radius.pill)
+                            .background(colors.background)
+                            .clickable {
+                                selectedIds = if (selectedIds.size == tabs.size) emptySet() else tabs.map { it.tab.id }.toSet()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            if (selectedIds.size == tabs.size) "None" else "All",
+                            style = BrowserTheme.type.label,
+                            color = colors.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+            } else if (searching) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconAction(BrowserIcons.Back, "Close search", {
+                        onSearchChange("")
+                        searching = false
+                    })
+                    InputField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = "Search in ${group.name}…",
+                        modifier = Modifier.weight(1f).focusRequester(searchFocus),
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        IconAction(BrowserIcons.Close, "Clear", { onSearchChange("") })
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showBackButton) {
+                        IconAction(BrowserIcons.Back, "Back", onBack)
+                    } else {
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Color(group.colorArgb)))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            group.name,
+                            style = BrowserTheme.type.title,
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "${if (tabs.size == 1) "1 tab" else "${tabs.size} tabs"} · pinch to zoom",
+                            style = BrowserTheme.type.meta,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconAction(BrowserIcons.Search, "Search", { searching = true })
+                    Box {
+                        IconAction(BrowserIcons.More, "More", { showOverflow = true })
+                        DropdownMenu(
+                            expanded = showOverflow,
+                            onDismissRequest = { showOverflow = false },
+                            shape = Radius.card,
+                            containerColor = colors.surfaceAlt,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            MenuRow("Render Live Previews", { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
+                            MenuRow("Import Tabs", { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
+                            MenuRow("Edit Group", { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
+                            if (tabs.isNotEmpty()) {
+                                MenuRow("Select Tabs", { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
+                            }
+                            MenuDivider()
+                            MenuRow("Delete Group", { showOverflow = false; onDeleteGroup() }, icon = BrowserIcons.Delete)
+                        }
+                    }
+                }
+
+                // Compact Sort & Grid Zoom Pills (strictly 2 clean pills!)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.toolbarInset, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val sortMode = TabGroupSortMode.entries.find { it.name == group.sortMode } ?: TabGroupSortMode.ADDED_DESC
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(Radius.pill)
+                                .background(colors.surfaceAlt)
+                                .border(1.dp, colors.hairline, Radius.pill)
+                                .clickable { showSortMenu = true }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(BrowserIcons.Sort, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp))
+                            Text(sortMode.label, style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false },
+                            shape = Radius.card,
+                            containerColor = colors.surfaceAlt,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            TabGroupSortMode.entries.forEach { mode ->
+                                MenuRow(
+                                    label = mode.label,
+                                    onClick = {
+                                        showSortMenu = false
+                                        Haptics.tick(context)
+                                        onSortChange(mode)
+                                    },
+                                    value = if (mode == sortMode) "✓" else null,
+                                )
+                            }
+                        }
+                    }
+
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(Radius.pill)
+                                .background(colors.surfaceAlt)
+                                .border(1.dp, colors.hairline, Radius.pill)
+                                .clickable { showGridMenu = true }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                            Text("${columns}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                        }
+                        DropdownMenu(
+                            expanded = showGridMenu,
+                            onDismissRequest = { showGridMenu = false },
+                            shape = Radius.card,
+                            containerColor = colors.surfaceAlt,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
+                                MenuRow(
+                                    label = "$col columns",
+                                    onClick = {
+                                        showGridMenu = false
+                                        Haptics.tick(context)
+                                        onColumnsChange(col)
+                                    },
+                                    value = if (col == columns) "✓" else null,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hydration.active) {
+                HydrationStatusBanner(
+                    hydration = hydration,
+                    onTogglePause = onTogglePauseHydration,
+                    onCancel = onCancelHydration,
+                    modifier = Modifier.padding(horizontal = Space.toolbarInset, vertical = 4.dp),
+                )
+            }
+
+            // Pinch-to-zoom grid (2x..8x)
+            val pinchModifier = Modifier.pointerInput(group.id) {
+                awaitEachGesture {
+                    var zoomAcc = 1f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (zoom != 1f) {
+                                zoomAcc *= zoom
+                                val (nextCol, nextAcc) = PinchGridMath.stepColumns(currentColumns, zoomAcc)
+                                if (nextCol != currentColumns) {
+                                    Haptics.tick(context)
+                                    onColumnsChange(nextCol)
+                                    event.changes.forEach { it.consume() }
+                                }
+                                zoomAcc = nextAcc
+                            }
+                        }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth().then(pinchModifier)) {
+                if (tabs.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(if (searchQuery.isNotBlank()) "No tabs match \"$searchQuery\"" else "No tabs in this group yet.\nUse Quick-Save on any page or Import.")
+                    }
+                } else {
+                    val spacing = when {
+                        columns >= 6 -> 4.dp
+                        columns >= 4 -> 7.dp
+                        else -> 11.dp
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = if (columns >= 6) 6.dp else Space.toolbarInset,
+                            end = if (columns >= 6) 6.dp else Space.toolbarInset,
+                            top = 8.dp,
+                            bottom = if (multiSelect) 92.dp else 20.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(spacing),
+                        verticalArrangement = Arrangement.spacedBy(spacing),
+                    ) {
+                        items(tabs, key = { it.tab.id }) { item ->
+                            val isSelected = item.tab.id in selectedIds
+                            SavedTabGridCard(
+                                item = item,
+                                columns = columns,
+                                targetWidthPx = previewTargetPx,
+                                multiSelect = multiSelect,
+                                selected = isSelected,
+                                onClick = {
+                                    if (multiSelect) {
+                                        Haptics.tick(context)
+                                        selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
+                                    } else {
+                                        onOpenTab(item.tab, false)
+                                    }
+                                },
+                                onLongClick = {
+                                    Haptics.click(context)
+                                    if (multiSelect) {
+                                        selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
+                                    } else {
+                                        activeTabMenu = item
+                                    }
+                                },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
+                }
+
+                // Floating glass Bulk Action Dock (strictly narrow-row safe!)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = multiSelect,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(colors.surfaceAlt)
+                            .border(1.dp, colors.hairline, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BulkDockButton(
+                            icon = BrowserIcons.Move,
+                            label = "Move",
+                            primary = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                targetIdsForPicker = selectedIds.toList()
+                                showMoveSheet = true
+                            },
+                        )
+                        BulkDockButton(
+                            icon = BrowserIcons.Layers,
+                            label = "Add to",
+                            primary = false,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                targetIdsForPicker = selectedIds.toList()
+                                showAddGroupsSheet = true
+                            },
+                        )
+                        BulkDockButton(
+                            icon = BrowserIcons.ExternalOpenFallback,
+                            label = "Open",
+                            primary = false,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val chosen = tabs.filter { it.tab.id in selectedIds }
+                                chosen.forEachIndexed { idx, entry -> onOpenTab(entry.tab, idx > 0) }
+                                selectedIds = emptySet()
+                            },
+                        )
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.background)
+                                    .clickable { showBulkMore = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(BrowserIcons.More, contentDescription = "More", tint = colors.text, modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(
+                                expanded = showBulkMore,
+                                onDismissRequest = { showBulkMore = false },
+                                shape = Radius.card,
+                                containerColor = colors.surfaceAlt,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                            ) {
+                                MenuRow("Remove from Group", {
+                                    showBulkMore = false
+                                    onRemoveTabsFromGroup(selectedIds.toList())
+                                    selectedIds = emptySet()
+                                }, icon = BrowserIcons.Close)
+                                MenuRow("Delete from All Groups", {
+                                    showBulkMore = false
+                                    onDeleteTabsEverywhere(selectedIds.toList())
+                                    selectedIds = emptySet()
+                                }, icon = BrowserIcons.Delete)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Single-tab action sheet
+    activeTabMenu?.let { item ->
+        val isCurrentLive = currentLiveUrl.isNotBlank() &&
+            item.tab.normalizedUrl == app.simplifymy.browser.core.tabgroups.UrlNormalizer.normalize(currentLiveUrl)
+        SingleTabActionSheet(
+            item = item,
+            isCurrentLive = isCurrentLive,
+            onDismiss = { activeTabMenu = null },
+            onOpen = { activeTabMenu = null; onOpenTab(item.tab, false) },
+            onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true) },
+            onSelectMultiple = { activeTabMenu = null; selectedIds = setOf(item.tab.id) },
+            onMove = {
+                activeTabMenu = null
+                targetIdsForPicker = listOf(item.tab.id)
+                showMoveSheet = true
+            },
+            onAddToGroups = {
+                activeTabMenu = null
+                targetIdsForPicker = listOf(item.tab.id)
+                showAddGroupsSheet = true
+            },
+            onPinCurrentView = { activeTabMenu = null; onPinCurrentViewTab(item.tab) },
+            onCropPreview = { activeTabMenu = null; onCropTab(item.tab) },
+            onPickPhoto = { activeTabMenu = null; onPickPhotoTab(item.tab) },
+            onRefreshPreview = { activeTabMenu = null; onRefreshSinglePreview(item.tab) },
+            onResetAutoPreview = { activeTabMenu = null; onResetAutoPreview(item.tab.id); onNotice("Preview unlocked for auto-update") },
+            onRename = { activeTabMenu = null; renamingTab = item.tab },
+            onCopyUrl = {
+                activeTabMenu = null
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("URL", item.tab.url))
+                onNotice("URL copied")
+            },
+            onShare = { activeTabMenu = null; context.share(item.tab.url) },
+            onRemoveFromGroup = { activeTabMenu = null; onRemoveTabsFromGroup(listOf(item.tab.id)) },
+            onDeleteEverywhere = { activeTabMenu = null; onDeleteTabsEverywhere(listOf(item.tab.id)) },
+        )
+    }
+
+    // Move to Group Sheet (single target)
+    if (showMoveSheet) {
+        GroupPickerSheet(
+            title = "Move ${targetIdsForPicker.size} tab(s) to…",
+            groups = allGroups.filter { it.group.id != group.id },
+            multiSelect = false,
+            onCreateGroup = onCreateGroup,
+            onConfirm = { chosenIds ->
+                val targetId = chosenIds.firstOrNull()
+                if (targetId != null) {
+                    onMoveTabs(targetIdsForPicker, targetId)
+                    selectedIds = emptySet()
+                }
+                showMoveSheet = false
+            },
+            onDismiss = { showMoveSheet = false },
+        )
+    }
+
+    // Add to Multiple Groups Sheet
+    if (showAddGroupsSheet) {
+        GroupPickerSheet(
+            title = "Add ${targetIdsForPicker.size} tab(s) to groups",
+            groups = allGroups,
+            multiSelect = true,
+            onCreateGroup = onCreateGroup,
+            onConfirm = { chosenIds ->
+                if (chosenIds.isNotEmpty()) {
+                    onAddTabsToGroups(targetIdsForPicker, chosenIds)
+                    selectedIds = emptySet()
+                }
+                showAddGroupsSheet = false
+            },
+            onDismiss = { showAddGroupsSheet = false },
+        )
+    }
+
+    // Rename dialog
+    renamingTab?.let { tab ->
+        var text by remember(tab.id) { mutableStateOf(tab.title) }
+        BrowserDialog(
+            title = "Rename Tab",
+            onDismiss = { renamingTab = null },
+            confirmLabel = "Save",
+            onConfirm = {
+                onRenameTab(tab.id, text)
+                renamingTab = null
+            },
+            dismissLabel = "Cancel",
+        ) {
+            InputField(value = text, onValueChange = { text = it }, placeholder = "Title", modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private val BrowserIcons.ExternalOpenFallback: ImageVector get() = Forward
+
+@Composable
+private fun SavedTabGridCard(
+    item: SavedTabInGroup,
+    columns: Int,
+    targetWidthPx: Int,
+    multiSelect: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = BrowserTheme.colors
+    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 12.dp)
+    val locked = item.tab.parsedPreviewMode.isCustomLocked
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (columns >= 4) colors.surface else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
+                .clip(shape)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) colors.accent else colors.hairline.copy(alpha = 0.7f),
+                    shape = shape,
+                ),
+        ) {
+            SavedTabPreview(
+                previewKey = item.tab.previewKey,
+                targetWidthPx = targetWidthPx,
+                fallbackUrl = item.tab.url,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Selection circle ONLY shown in multi-select mode (per repo UI rules)
+            if (multiSelect) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (columns >= 6) 3.dp else 7.dp)
+                        .size(if (columns >= 6) 16.dp else 22.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) colors.accent else Color(0x99000000))
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (selected) {
+                        Icon(BrowserIcons.Check, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(if (columns >= 6) 10.dp else 13.dp))
+                    }
+                }
+            } else if (locked && columns <= 4) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA000000))
+                        .padding(4.dp),
+                ) {
+                    Icon(BrowserIcons.Pin, contentDescription = "Custom pinned preview", tint = colors.accent, modifier = Modifier.size(11.dp))
+                }
+            }
+            if (!multiSelect && item.groupCount > 1 && columns <= 3) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .clip(Radius.pill)
+                        .background(Color(0xB8000000))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("${item.groupCount}g", style = BrowserTheme.type.meta, color = Color.White, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+        if (columns <= 3) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Favicon(item.tab.url, size = 15.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        item.tab.title.ifBlank { item.tab.domain },
+                        style = BrowserTheme.type.label,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        item.tab.domain,
+                        style = BrowserTheme.type.meta,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else if (columns <= 5) {
+            Text(
+                item.tab.title.ifBlank { item.tab.domain },
+                style = BrowserTheme.type.meta,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BulkDockButton(
+    icon: ImageVector,
+    label: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Row(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (primary) colors.accent else colors.background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, contentDescription = label, tint = if (primary) colors.onAccent else colors.text, modifier = Modifier.size(15.dp))
+        Text(
+            label,
+            style = BrowserTheme.type.label,
+            color = if (primary) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HeaderActionPill(
+    icon: ImageVector,
+    label: String,
+    accent: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Row(
+        modifier = modifier
+            .clip(Radius.pill)
+            .background(if (accent) colors.accent else colors.surfaceAlt)
+            .border(1.dp, if (accent) colors.accent else colors.hairline, Radius.pill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, contentDescription = label, tint = if (accent) colors.onAccent else colors.text, modifier = Modifier.size(14.dp))
+        Text(
+            label,
+            style = BrowserTheme.type.meta,
+            color = if (accent) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HydrationStatusBanner(
+    hydration: HydrationProgress,
+    onTogglePause: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = BrowserTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceAlt)
+            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${hydration.stage} (${hydration.completed}/${hydration.total})",
+                    style = BrowserTheme.type.meta,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hydration.currentTitle.isNotBlank()) {
+                    Text(
+                        hydration.currentTitle,
+                        style = BrowserTheme.type.meta,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (hydration.stage.startsWith("Rendering")) {
+                IconAction(
+                    icon = if (hydration.paused) BrowserIcons.Play else BrowserIcons.Pause,
+                    label = if (hydration.paused) "Resume" else "Pause",
+                    onClick = onTogglePause,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+            IconAction(BrowserIcons.Close, "Cancel", onCancel, modifier = Modifier.size(34.dp), tint = colors.textMuted)
+        }
+        val fraction = if (hydration.total > 0) hydration.completed.toFloat() / hydration.total.toFloat() else 0f
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth().height(3.dp).clip(Radius.pill),
+            color = colors.accent,
+            trackColor = colors.background,
+        )
+    }
+}
+
+@Composable
+private fun GroupsEmptyCallout(
+    onCreateGroup: () -> Unit,
+    onImport: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Column(
+        modifier = Modifier.padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(BrowserIcons.Folder, contentDescription = null, tint = colors.accent, modifier = Modifier.size(40.dp))
+        Text("Organize with Tab Groups", style = BrowserTheme.type.title, color = colors.text)
+        Text(
+            "Every tab keeps its preview permanently — even offline or after weeks without reopening.",
+            style = BrowserTheme.type.body,
+            color = colors.textMuted,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .clip(Radius.pill)
+                    .background(colors.accent)
+                    .clickable(onClick = onCreateGroup)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text("Create Group", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(Radius.pill)
+                    .background(colors.surfaceAlt)
+                    .border(1.dp, colors.hairline, Radius.pill)
+                    .clickable(onClick = onImport)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text("Import", style = BrowserTheme.type.label, color = colors.text, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupEditorDialog(
+    initial: TabGroupEntity?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, colorArgb: Long, isPinned: Boolean) -> Unit,
+) {
+    var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
+    var color by remember(initial?.id) { mutableLongStateOf(initial?.colorArgb ?: GROUP_PALETTE.first()) }
+    val colors = BrowserTheme.colors
+    BrowserDialog(
+        title = if (initial == null) "New Tab Group" else "Edit Tab Group",
+        onDismiss = onDismiss,
+        confirmLabel = "Save",
+        onConfirm = { if (name.isNotBlank()) onSave(name.trim(), color, initial?.isPinned ?: false) },
+        dismissLabel = "Cancel",
+    ) {
+        InputField(value = name, onValueChange = { name = it }, placeholder = "Group name", modifier = Modifier.fillMaxWidth())
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(GROUP_PALETTE) { swatch ->
+                val picked = swatch == color
+                Box(
+                    Modifier
+                        .size(if (picked) 30.dp else 26.dp)
+                        .clip(CircleShape)
+                        .background(Color(swatch))
+                        .border(2.dp, if (picked) colors.text else Color.Transparent, CircleShape)
+                        .clickable { color = swatch },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupPickerSheet(
+    title: String,
+    groups: List<TabGroupSummary>,
+    multiSelect: Boolean,
+    onCreateGroup: (String, Long, (String) -> Unit) -> Unit,
+    onConfirm: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+    val colors = BrowserTheme.colors
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var creating by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newColor by remember { mutableLongStateOf(GROUP_PALETTE[1]) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .touchThroughBarrier()
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.hairline, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .clickable(enabled = false) {}
+                .imePadding()
+                .padding(horizontal = Space.screen, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = BrowserTheme.type.title, color = colors.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconAction(BrowserIcons.Close, "Close", onDismiss)
+            }
+            if (creating) {
+                InputField(newName, { newName = it }, "New group name", Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    Box(Modifier.clip(Radius.pill).background(colors.surfaceAlt).clickable { creating = false }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text("Cancel", style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
+                    }
+                    Box(
+                        Modifier
+                            .clip(Radius.pill)
+                            .background(colors.accent)
+                            .clickable {
+                                if (newName.isNotBlank()) {
+                                    onCreateGroup(newName.trim(), newColor) { createdId ->
+                                        if (multiSelect) {
+                                            selected = selected + createdId
+                                        } else {
+                                            onConfirm(setOf(createdId))
+                                        }
+                                    }
+                                    creating = false
+                                    newName = ""
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text("Create", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceAlt)
+                        .clickable { creating = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(BrowserIcons.Plus, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                    Text("New Group", style = BrowserTheme.type.label, color = colors.accent, maxLines = 1)
+                }
+            }
+
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(groups, key = { it.group.id }) { summary ->
+                    val checked = summary.group.id in selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (checked) colors.accent.copy(alpha = 0.14f) else colors.surfaceAlt)
+                            .clickable {
+                                if (multiSelect) {
+                                    selected = if (checked) selected - summary.group.id else selected + summary.group.id
+                                } else {
+                                    onConfirm(setOf(summary.group.id))
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(11.dp).clip(CircleShape).background(Color(summary.group.colorArgb)))
+                        Text(summary.group.name, style = BrowserTheme.type.body, color = colors.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${summary.tabCount}", style = BrowserTheme.type.meta, color = colors.textMuted)
+                        if (multiSelect) Checkbox(checked)
+                    }
+                }
+            }
+
+            if (multiSelect) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(Radius.pill)
+                        .background(if (selected.isEmpty()) colors.surfaceAlt else colors.accent)
+                        .clickable(enabled = selected.isNotEmpty()) { onConfirm(selected) }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (selected.isEmpty()) "Select Groups" else "Add to ${selected.size} Group(s)",
+                        style = BrowserTheme.type.label,
+                        color = if (selected.isEmpty()) colors.textFaint else colors.onAccent,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleTabActionSheet(
+    item: SavedTabInGroup,
+    isCurrentLive: Boolean,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onOpenNewTab: () -> Unit,
+    onSelectMultiple: () -> Unit,
+    onMove: () -> Unit,
+    onAddToGroups: () -> Unit,
+    onPinCurrentView: () -> Unit,
+    onCropPreview: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onRefreshPreview: () -> Unit,
+    onResetAutoPreview: () -> Unit,
+    onRename: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onShare: () -> Unit,
+    onRemoveFromGroup: () -> Unit,
+    onDeleteEverywhere: () -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+    val colors = BrowserTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99000000))
+            .touchThroughBarrier()
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.hairline, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .clickable(enabled = false) {}
+                .padding(vertical = 12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SavedTabPreview(item.tab.previewKey, 180, Modifier.size(width = 44.dp, height = 54.dp).clip(RoundedCornerShape(8.dp)), fallbackUrl = item.tab.url)
+                Column(Modifier.weight(1f)) {
+                    Text(item.tab.title.ifBlank { item.tab.domain }, style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${item.tab.domain} · ${item.tab.parsedPreviewMode.name.lowercase().replace('_', ' ')}", style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconAction(BrowserIcons.Close, "Close", onDismiss)
+            }
+            MenuDivider()
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                item { MenuRow("Open", onOpen, icon = BrowserIcons.Forward) }
+                item { MenuRow("Open in New Tab", onOpenNewTab, icon = BrowserIcons.Plus) }
+                item { MenuRow("Select Multiple", onSelectMultiple, icon = BrowserIcons.Check) }
+                item { MenuRow("Move to Group…", onMove, icon = BrowserIcons.Move) }
+                item { MenuRow("Add to More Groups…", onAddToGroups, icon = BrowserIcons.Layers) }
+                item { MenuDivider() }
+                if (isCurrentLive) {
+                    item { MenuRow("Pin Current View as Preview", onPinCurrentView, icon = BrowserIcons.Pin) }
+                }
+                item { MenuRow("Crop Custom Preview Region", onCropPreview, icon = BrowserIcons.Crop) }
+                item { MenuRow("Pick Custom Preview Photo", onPickPhoto, icon = BrowserIcons.Photo) }
+                item { MenuRow("Refresh Live Preview", onRefreshPreview, icon = BrowserIcons.Reload) }
+                if (item.tab.parsedPreviewMode.isCustomLocked) {
+                    item { MenuRow("Unlock Auto Preview", onResetAutoPreview, icon = BrowserIcons.Reload) }
+                }
+                item { MenuDivider() }
+                item { MenuRow("Rename", onRename, icon = BrowserIcons.Edit) }
+                item { MenuRow("Copy URL", onCopyUrl, icon = BrowserIcons.Copy) }
+                item { MenuRow("Share", onShare, icon = BrowserIcons.Share) }
+                item { MenuDivider() }
+                item { MenuRow("Remove from This Group", onRemoveFromGroup, icon = BrowserIcons.Close) }
+                item { MenuRow("Delete from All Groups", onDeleteEverywhere, icon = BrowserIcons.Delete) }
+            }
+        }
+    }
+}

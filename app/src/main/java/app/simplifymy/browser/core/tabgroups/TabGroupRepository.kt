@@ -1,0 +1,305 @@
+package app.simplifymy.browser.core.tabgroups
+
+import android.graphics.Bitmap
+import android.net.Uri
+import app.simplifymy.browser.core.database.PreviewMode
+import app.simplifymy.browser.core.database.SavedTabEntity
+import app.simplifymy.browser.core.database.SavedTabInGroup
+import app.simplifymy.browser.core.database.TabGroupDao
+import app.simplifymy.browser.core.database.TabGroupEntity
+import app.simplifymy.browser.core.database.TabGroupMembershipEntity
+import app.simplifymy.browser.core.database.TabGroupSortMode
+import app.simplifymy.browser.core.database.TabGroupSummary
+import app.simplifymy.browser.core.importexport.ImportedTabGroup
+import app.simplifymy.browser.core.previews.PermanentPreviewStore
+import app.simplifymy.browser.core.previews.PreviewHydrator
+import app.simplifymy.browser.core.previews.PreviewOverwritePolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+val GROUP_PALETTE = listOf(
+    0xFF6E8BFFL, // Indigo
+    0xFF5FBF8FL, // Jade
+    0xFFE0A458L, // Amber
+    0xFFD96A8BL, // Rose
+    0xFFA98BFFL, // Violet
+    0xFF4ECDC4L, // Teal
+    0xFFFF7A59L, // Coral
+    0xFF64B5F6L, // Sky
+)
+
+class TabGroupRepository(
+    private val dao: TabGroupDao,
+    val previewStore: PermanentPreviewStore,
+    val hydrator: PreviewHydrator,
+) {
+    val groupSummaries: Flow<List<TabGroupSummary>> = combine(
+        dao.observeGroups(),
+        dao.observeAllMemberships(),
+        dao.observeAllSavedTabs(),
+    ) { groups, memberships, savedTabs ->
+        val tabMap = savedTabs.associateBy { it.id }
+        val membersByGroup = memberships.groupBy { it.groupId }
+        groups.map { group ->
+            val orderedMembers = membersByGroup[group.id]
+                .orEmpty()
+                .sortedWith(compareBy<TabGroupMembershipEntity> { it.position }.thenByDescending { it.addedToGroupAt })
+            val previewKeys = orderedMembers.mapNotNull { tabMap[it.savedTabId] }
+                .filter { it.parsedPreviewMode.hasPreview }
+                .take(4)
+                .map { it.previewKey }
+            TabGroupSummary(
+                group = group,
+                tabCount = orderedMembers.size,
+                previewKeys = previewKeys,
+            )
+        }
+    }
+
+    fun observeGroup(groupId: String): Flow<TabGroupEntity?> = dao.observeGroup(groupId)
+
+    fun observeTabsInGroup(groupId: String): Flow<List<SavedTabInGroup>> = dao.observeTabsInGroup(groupId)
+
+    fun observeGroupIdsForUrl(url: String): Flow<List<String>> {
+        val norm = UrlNormalizer.normalize(url)
+        return if (norm.isEmpty()) flowOf(emptyList()) else dao.observeGroupIdsForUrl(norm)
+    }
+
+    suspend fun createGroup(name: String, colorArgb: Long = GROUP_PALETTE.first(), isPinned: Boolean = false): TabGroupEntity {
+        val cleanName = name.trim().ifBlank { "New Group" }
+        val group = TabGroupEntity(
+            id = "g_${UUID.randomUUID().toString().take(12)}",
+            name = cleanName,
+            colorArgb = colorArgb,
+            sortOrder = dao.nextGroupSortOrder(),
+            isPinned = isPinned,
+        )
+        dao.upsertGroup(group)
+        return group
+    }
+
+    suspend fun updateGroupInfo(groupId: String, name: String, colorArgb: Long, isPinned: Boolean) {
+        dao.updateGroupInfo(groupId, name.trim().ifBlank { "Untitled Group" }, colorArgb, isPinned)
+    }
+
+    suspend fun setGroupSortMode(groupId: String, sortMode: TabGroupSortMode) {
+        dao.updateGroupSortMode(groupId, sortMode.name)
+    }
+
+    suspend fun setGroupGridColumns(groupId: String, columns: Int) {
+        dao.updateGroupGridColumns(groupId, columns.coerceIn(PinchGridMath.MIN_COLUMNS, PinchGridMath.MAX_COLUMNS))
+    }
+
+    suspend fun deleteGroup(groupId: String) {
+        dao.deleteGroupAndPrune(groupId)
+    }
+
+    suspend fun ensureSavedTab(url: String, title: String, liveTabId: String? = null): SavedTabEntity {
+        val norm = UrlNormalizer.normalize(url)
+        val existing = dao.findSavedTabByNormalizedUrl(norm)
+        val now = System.currentTimeMillis()
+        if (existing != null) {
+            val updated = existing.copy(
+                title = title.trim().ifBlank { existing.title.ifBlank { existing.domain } },
+                liveTabId = liveTabId ?: existing.liveTabId,
+                lastVisitedAt = now,
+            )
+            if (updated != existing) dao.updateSavedTab(updated)
+            return updated
+        }
+        val domain = UrlNormalizer.domainOf(url)
+        val created = SavedTabEntity(
+            id = "t_${UUID.randomUUID().toString().take(12)}",
+            url = url.trim(),
+            normalizedUrl = norm,
+            title = title.trim().ifBlank { domain.ifBlank { url } },
+            domain = domain,
+            liveTabId = liveTabId,
+            previewKey = PermanentPreviewStore.previewKeyFor(norm),
+            previewMode = PreviewMode.NONE.name,
+            addedAt = now,
+            lastVisitedAt = now,
+        )
+        dao.upsertSavedTab(created)
+        return created
+    }
+
+    /**
+     * Quick-save current page into multiple Tab Groups simultaneously.
+     * Immediately captures/copies preview so it appears in ALL selected groups.
+     */
+    suspend fun savePageToGroups(
+        url: String,
+        title: String,
+        liveTabId: String?,
+        selectedGroupIds: Set<String>,
+        liveBitmap: Bitmap? = null,
+        pinCurrentView: Boolean = false,
+    ): SavedTabEntity {
+        val saved = ensureSavedTab(url, title, liveTabId)
+        if (liveBitmap != null && !liveBitmap.isRecycled) {
+            val mode = if (pinCurrentView) PreviewMode.PINNED_VIEWPORT else PreviewMode.AUTO_VIEWPORT
+            if (pinCurrentView || PreviewOverwritePolicy.canAutoOverwrite(saved.parsedPreviewMode)) {
+                if (previewStore.saveTabPreview(saved.previewKey, liveBitmap)) {
+                    dao.updatePreviewMetadata(saved.id, mode.name, System.currentTimeMillis(), 0f)
+                }
+            }
+        } else if (liveTabId != null && PreviewOverwritePolicy.canAutoOverwrite(saved.parsedPreviewMode)) {
+            if (previewStore.copyLiveToSaved(liveTabId, saved.previewKey)) {
+                dao.updatePreviewMetadata(saved.id, PreviewMode.AUTO_VIEWPORT.name, System.currentTimeMillis(), 0f)
+            }
+        }
+        dao.setTabGroups(saved.id, selectedGroupIds)
+        if (selectedGroupIds.isEmpty()) {
+            dao.pruneOrphanedTabs()
+        }
+        return dao.findSavedTabById(saved.id) ?: saved
+    }
+
+    suspend fun handleAutoCapturedThumbnail(url: String, liveTabId: String, bitmap: Bitmap) {
+        // Always persist live tab preview permanently (so even ungrouped open tabs keep previews across restarts).
+        previewStore.saveLivePreview(liveTabId, bitmap)
+        val norm = UrlNormalizer.normalize(url)
+        val saved = dao.findSavedTabByNormalizedUrl(norm) ?: dao.findSavedTabByLiveTabId(liveTabId) ?: return
+        if (PreviewOverwritePolicy.canAutoOverwrite(saved.parsedPreviewMode)) {
+            if (previewStore.saveTabPreview(saved.previewKey, bitmap)) {
+                dao.updatePreviewMetadata(saved.id, PreviewMode.AUTO_VIEWPORT.name, System.currentTimeMillis(), 0f)
+            }
+        }
+    }
+
+    suspend fun pinViewportPreview(savedTabId: String, bitmap: Bitmap, scrollY: Float = 0f): Boolean {
+        val saved = dao.findSavedTabById(savedTabId) ?: return false
+        val ok = previewStore.saveTabPreview(saved.previewKey, bitmap)
+        if (ok) {
+            dao.updatePreviewMetadata(saved.id, PreviewMode.PINNED_VIEWPORT.name, System.currentTimeMillis(), scrollY)
+        }
+        return ok
+    }
+
+    suspend fun saveCroppedPreview(
+        savedTabId: String,
+        source: Bitmap,
+        leftNorm: Float,
+        topNorm: Float,
+        rightNorm: Float,
+        bottomNorm: Float,
+    ): Boolean {
+        val saved = dao.findSavedTabById(savedTabId) ?: return false
+        val ok = previewStore.saveCroppedPreview(saved.previewKey, source, leftNorm, topNorm, rightNorm, bottomNorm)
+        if (ok) {
+            dao.updatePreviewMetadata(saved.id, PreviewMode.CUSTOM_CROP.name, System.currentTimeMillis(), 0f)
+        }
+        return ok
+    }
+
+    suspend fun saveCustomImage(savedTabId: String, uri: Uri): Boolean {
+        val saved = dao.findSavedTabById(savedTabId) ?: return false
+        val ok = previewStore.saveCustomImageFromUri(saved.previewKey, uri)
+        if (ok) {
+            dao.updatePreviewMetadata(saved.id, PreviewMode.CUSTOM_IMAGE.name, System.currentTimeMillis(), 0f)
+        }
+        return ok
+    }
+
+    suspend fun resetPreviewToAuto(savedTabId: String) {
+        val saved = dao.findSavedTabById(savedTabId) ?: return
+        dao.updatePreviewMetadata(saved.id, PreviewMode.AUTO_VIEWPORT.name, System.currentTimeMillis(), 0f)
+    }
+
+    suspend fun renameSavedTab(savedTabId: String, title: String) {
+        val clean = title.trim()
+        if (clean.isNotEmpty()) dao.updateTabTitle(savedTabId, clean)
+    }
+
+    suspend fun recordVisit(savedTabId: String, liveTabId: String?) {
+        dao.recordTabVisit(savedTabId, System.currentTimeMillis())
+        if (liveTabId != null) dao.updateLiveTabId(savedTabId, liveTabId)
+    }
+
+    suspend fun moveTabs(savedTabIds: List<String>, fromGroupId: String, toGroupId: String) {
+        dao.moveTabs(savedTabIds, fromGroupId, toGroupId)
+    }
+
+    suspend fun addTabsToGroups(savedTabIds: List<String>, targetGroupIds: Collection<String>) {
+        dao.addTabsToGroups(savedTabIds, targetGroupIds)
+    }
+
+    suspend fun removeTabsFromGroup(groupId: String, savedTabIds: List<String>) {
+        dao.removeTabsFromGroup(groupId, savedTabIds)
+    }
+
+    suspend fun deleteTabsEverywhere(savedTabIds: List<String>) {
+        dao.deleteTabsEverywhere(savedTabIds)
+    }
+
+    suspend fun reorderTabsInGroup(groupId: String, orderedTabIds: List<String>) {
+        dao.reorderTabsInGroup(groupId, orderedTabIds)
+    }
+
+    suspend fun importGroups(groups: List<ImportedTabGroup>): List<SavedTabEntity> {
+        val importedTabs = mutableListOf<SavedTabEntity>()
+        val existingGroups = dao.getAllGroups().associateBy { it.name.lowercase() }.toMutableMap()
+        groups.forEachIndexed { idx, groupData ->
+            if (groupData.tabs.isEmpty()) return@forEachIndexed
+            val targetGroup = existingGroups[groupData.name.lowercase()] ?: createGroup(
+                name = groupData.name,
+                colorArgb = GROUP_PALETTE[idx % GROUP_PALETTE.size],
+            ).also { existingGroups[it.name.lowercase()] = it }
+
+            val tabIds = groupData.tabs.map { tab ->
+                val saved = ensureSavedTab(tab.url, tab.title)
+                importedTabs.add(saved)
+                saved.id
+            }
+            dao.addTabsToGroups(tabIds, listOf(targetGroup.id))
+        }
+        val unique = importedTabs.distinctBy { it.id }
+        if (unique.isNotEmpty()) {
+            hydrator.hydrateMetadataAsync(unique)
+        }
+        return unique
+    }
+
+    suspend fun exportAllAsJson(): String = withContext(Dispatchers.IO) {
+        val groups = dao.getAllGroups()
+        val arr = JSONArray()
+        for (group in groups) {
+            val members = dao.getTabsInGroup(group.id)
+            val tabsArr = JSONArray()
+            members.forEach { m ->
+                tabsArr.put(
+                    JSONObject()
+                        .put("title", m.tab.title)
+                        .put("url", m.tab.url)
+                        .put("domain", m.tab.domain)
+                        .put("previewMode", m.tab.previewMode),
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("name", group.name)
+                    .put("colorArgb", group.colorArgb)
+                    .put("sortMode", group.sortMode)
+                    .put("gridColumns", group.gridColumns)
+                    .put("tabs", tabsArr),
+            )
+        }
+        JSONObject()
+            .put("format", "prismbrowser-tab-groups")
+            .put("version", 1)
+            .put("groups", arr)
+            .toString(2)
+    }
+
+    suspend fun getTabsNeedingPreview(): List<SavedTabEntity> = dao.getTabsNeedingPreview()
+
+    suspend fun getTabsInGroupSnapshot(groupId: String): List<SavedTabEntity> =
+        dao.getTabsInGroup(groupId).map { it.tab }
+}

@@ -124,8 +124,6 @@ class MainActivity : AppCompatActivity() {
             tabsUseCases = components.tabsUseCases,
             fileUploadsDirCleaner = components.fileUploadsDirCleaner,
             onNeedToRequestPermissions = { askPermissions(promptFeature, it) },
-            isSuggestEmailMaskEnabled = { false },
-            isEmailMaskFeatureEnabled = { false },
         )
     }
 
@@ -152,7 +150,6 @@ class MainActivity : AppCompatActivity() {
             store = components.store,
             useCases = components.downloadsUseCases,
             onNeedToRequestPermissions = { askPermissions(downloadsFeature, it) },
-            downloadFileUtils = components.downloadFileUtils,
             downloadManager = FetchDownloadManager(
                 applicationContext,
                 components.store,
@@ -172,7 +169,6 @@ class MainActivity : AppCompatActivity() {
                 tabsUseCases = components.tabsUseCases,
                 contextMenuUseCases = components.contextMenuUseCases,
                 snackBarParentView = engineView.asView(),
-                downloadsLocation = { components.downloadFileUtils.currentDownloadLocation },
             ),
             engineView = engineView,
             useCases = components.contextMenuUseCases,
@@ -203,11 +199,14 @@ class MainActivity : AppCompatActivity() {
                 if (private) {
                     components.tabThumbnails.privateThumbnail(id)
                 } else {
-                    components.thumbnails.loadThumbnail(ImageLoadRequest(id, thumbnailSize, false)).await()
+                    components.previewStore.loadLivePreview(id, thumbnailSize)
+                        ?: components.thumbnails.loadThumbnail(ImageLoadRequest(id, thumbnailSize, false)).await()
                 }
             },
+            savedPreview = { key, targetWidth -> components.previewStore.loadSavedPreview(key, targetWidth) },
             image = components.amo::image,
             thumbnailVersions = components.tabThumbnails.versions,
+            savedPreviewVersions = components.previewStore.versions,
         )
     }
 
@@ -258,6 +257,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun takeLink(intent: Intent): IncomingLink? {
         setIntent(Intent())
+        // Check if incoming ACTION_SEND / ACTION_SEND_MULTIPLE carries a file URI or multi-URL list for Tab Group import.
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if (streamUri != null) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val content = runCatching {
+                        contentResolver.openInputStream(streamUri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    if (!content.isNullOrBlank()) {
+                        components.pendingImportPayload.value = content
+                    }
+                }
+                return null
+            }
+            val urlMatches = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).findAll(sharedText).count()
+            if (urlMatches >= 2 || sharedText.contains("<a ", ignoreCase = true) || (sharedText.trimStart().startsWith("{") && sharedText.contains("groups"))) {
+                components.pendingImportPayload.value = sharedText
+                return null
+            }
+        }
         val link = externalUrl(
             action = intent.action,
             data = intent.dataString,

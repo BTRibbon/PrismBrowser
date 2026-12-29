@@ -22,14 +22,26 @@ data class AmoAddon(
 
 class Amo(private val client: Client) {
 
-    suspend fun search(query: String): List<AmoAddon> {
-        val params = mutableMapOf("app" to "android", "type" to "extension", "sort" to "users", "page_size" to "30")
-        if (query.isBlank()) params["promoted"] = "recommended" else params["q"] = query.trim()
+    suspend fun search(query: String, allPlatforms: Boolean = false): List<AmoAddon> {
+        val params = mutableMapOf("type" to "extension", "sort" to "users", "page_size" to "30")
+        if (!allPlatforms) params["app"] = "android"
+        if (query.isBlank()) {
+            params["promoted"] = if (allPlatforms) "recommended" else "recommended"
+        } else {
+            params["q"] = query.trim()
+        }
         val json = get(api("addons/search/", params))
-        return json.getJSONArray("results").let { results -> List(results.length()) { results.getJSONObject(it).toAddon() } }
+        val results = json.getJSONArray("results")
+        return buildList {
+            for (i in 0 until results.length()) {
+                runCatching { results.getJSONObject(i).toAddon() }.getOrNull()?.let(::add)
+            }
+        }
     }
 
-    suspend fun bySlug(slug: String): AmoAddon = get(api("addons/addon/$slug/", mapOf("app" to "android"))).toAddon()
+    suspend fun bySlug(slug: String): AmoAddon =
+        runCatching { get(api("addons/addon/$slug/", mapOf("app" to "android"))).toAddon() }
+            .getOrElse { get(api("addons/addon/$slug/", emptyMap())).toAddon() }
 
     suspend fun image(url: String): Bitmap? = withContext(Dispatchers.IO) {
         runCatching { client.fetch(Request(url)).body.useStream(BitmapFactory::decodeStream) }.getOrNull()

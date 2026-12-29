@@ -30,6 +30,7 @@ import mozilla.components.lib.state.ext.flow
 
 data class AddonsState(
     val query: String = "",
+    val allPlatforms: Boolean = false,
     val loading: Boolean = true,
     val failed: Boolean = false,
     val installed: List<Addon> = emptyList(),
@@ -45,6 +46,7 @@ class AddonsViewModel(private val components: Components) : ViewModel() {
     private val manager = components.addonManager
     private val store = components.store
     private val query = MutableStateFlow("")
+    private val allPlatforms = MutableStateFlow(false)
     private val _state = MutableStateFlow(AddonsState())
     val state: StateFlow<AddonsState> = _state.asStateFlow()
 
@@ -64,9 +66,15 @@ class AddonsViewModel(private val components: Components) : ViewModel() {
         refresh()
         if (searchJob == null) {
             searchJob = viewModelScope.launch {
-                query.debounce(SEARCH_DELAY_MS).distinctUntilChanged().collectLatest(::search)
+                kotlinx.coroutines.flow.combine(query.debounce(SEARCH_DELAY_MS).distinctUntilChanged(), allPlatforms) { q, all -> q to all }
+                    .collectLatest { (q, all) -> search(q, all) }
             }
         }
+    }
+
+    fun setAllPlatforms(enabled: Boolean) {
+        _state.update { it.copy(allPlatforms = enabled) }
+        allPlatforms.value = enabled
     }
 
     fun refresh() {
@@ -121,12 +129,12 @@ class AddonsViewModel(private val components: Components) : ViewModel() {
         store.dispatch(WebExtensionAction.UpdatePopupSessionAction(extension.id, popupSession = null))
     }
 
-    private suspend fun search(input: String) {
+    private suspend fun search(input: String, all: Boolean) {
         _state.update { it.copy(loading = true, failed = false) }
         val result = runCatching {
             when {
                 input.isXpi() -> emptyList()
-                else -> Amo.slugOf(input)?.let { listOf(components.amo.bySlug(it)) } ?: components.amo.search(input)
+                else -> Amo.slugOf(input)?.let { listOf(components.amo.bySlug(it)) } ?: components.amo.search(input, allPlatforms = all)
             }
         }.onFailure { if (it is CancellationException) throw it }
         _state.update { it.copy(loading = false, failed = result.isFailure, results = result.getOrDefault(emptyList())) }

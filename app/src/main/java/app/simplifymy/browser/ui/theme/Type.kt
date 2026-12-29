@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+
 package app.simplifymy.browser.ui.theme
 
 import androidx.annotation.StringRes

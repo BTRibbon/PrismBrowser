@@ -1,6 +1,9 @@
 package app.simplifymy.browser.feature.library
 
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
+import java.io.File
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.simplifymy.browser.Components
@@ -64,13 +67,16 @@ class LibraryViewModel(private val components: Components) : ViewModel() {
     }
 
     fun openDownload(download: DownloadState): Boolean =
-        components.downloadFileUtils.openFile(download.fileName, download.directoryPath, download.contentType)
+        components.openDownload(download.fileName, download.directoryPath, download.contentType)
 
     fun stopDownload(download: DownloadState) = components.cancelDownload(download.id)
 
     fun removeDownload(download: DownloadState, deleteFile: Boolean) {
         if (download.isActive) components.cancelDownload(download.id)
-        components.downloadsUseCases.removeDownload(download.id, deleteFile)
+        if (deleteFile) {
+            download.fileName?.let { File(download.directoryPath, it).delete() }
+        }
+        components.downloadsUseCases.removeDownload(download.id)
     }
 
     fun load() {

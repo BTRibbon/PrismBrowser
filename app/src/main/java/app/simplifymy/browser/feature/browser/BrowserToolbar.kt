@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,7 +43,8 @@ fun BrowserToolbar(
     progress: () -> Float,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
-    onPanel: () -> Unit,
+    onQuickSave: () -> Unit,
+    savedGroupCount: Int,
     onTabs: () -> Unit,
     menu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -76,11 +79,59 @@ fun BrowserToolbar(
                 searchEngineId = state.searchEngineId,
                 onSelectEngine = onSelectEngine,
             )
-            IconAction(BrowserIcons.Panel, stringResource(R.string.action_panel), onPanel)
+            QuickSaveButton(
+                savedGroupCount = savedGroupCount,
+                enabled = state.url.isNotEmpty() && !state.private,
+                onClick = onQuickSave,
+            )
             TabCounter(state.tabs.size, onTabs)
             menu()
         }
         if (top) ProgressLine(progress)
+    }
+}
+
+@Composable
+private fun QuickSaveButton(savedGroupCount: Int, enabled: Boolean, onClick: () -> Unit) {
+    val colors = BrowserTheme.colors
+    val active = savedGroupCount > 0
+    Box(
+        modifier = Modifier
+            .size(Space.hitTarget)
+            .clip(Radius.control)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = "Save to Tab Groups" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (active) BrowserIcons.BookmarkFilled else BrowserIcons.Bookmark,
+            contentDescription = null,
+            tint = when {
+                !enabled -> colors.textFaint
+                active -> colors.accent
+                else -> colors.text
+            },
+            modifier = Modifier.size(20.dp),
+        )
+        if (active) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 5.dp)
+                    .size(15.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (savedGroupCount > 9) "9+" else savedGroupCount.toString(),
+                    style = BrowserTheme.type.meta.copy(fontSize = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    color = colors.onAccent,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
     }
 }
 
@@ -129,7 +180,8 @@ private fun BrowserToolbarPreview() {
             progress = { 0.4f },
             onSubmit = {},
             onStop = {},
-            onPanel = {},
+            onQuickSave = {},
+            savedGroupCount = 2,
             onTabs = {},
             menu = { IconAction(BrowserIcons.More, "More", {}) },
         )

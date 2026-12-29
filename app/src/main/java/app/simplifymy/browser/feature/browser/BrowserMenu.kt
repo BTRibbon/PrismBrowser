@@ -34,6 +34,7 @@ import app.simplifymy.browser.ui.theme.Space
 class MenuActions(
     val newTab: (private: Boolean) -> Unit,
     val open: (Overlay) -> Unit,
+    val pinPreview: () -> Unit,
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
@@ -78,6 +79,12 @@ fun BrowserMenu(state: BrowserUiState, extensionActions: () -> List<ExtensionAct
                 enabled = page,
                 checked = !state.desktopMode,
             )
+            MenuDivider()
+            MenuRow("Tab Groups", run { actions.open(Overlay.Groups) }, icon = BrowserIcons.Folder)
+            MenuRow("Import Chrome / Edge", run { actions.open(Overlay.Import) }, icon = BrowserIcons.Import)
+            if (page && !state.private) {
+                MenuRow("Pin View as Preview", run(actions.pinPreview), icon = BrowserIcons.Pin)
+            }
             MenuDivider()
             MenuRow(stringResource(R.string.action_bookmarks), run { actions.open(Overlay.Bookmarks) }, icon = BrowserIcons.Bookmark)
             MenuRow(stringResource(R.string.action_history), run { actions.open(Overlay.History) }, icon = BrowserIcons.History)
