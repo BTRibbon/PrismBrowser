@@ -254,4 +254,14 @@
     <string name="add_tabs_title">Thêm %1$d thẻ vào nhóm</string>
     <string name="select_groups_cta">Chọn nhóm</string>
     <string name="add_to_n_groups_cta">Thêm vào %1$d nhóm</string>
+    <string name="position_hidden">Ẩn</string>
+    <string name="setting_bottom_nav">Thanh điều hướng dưới cùng</string>
+    <string name="setting_bottom_nav_hint">Quay lại, tiến, thẻ mới, danh sách thẻ &amp; menu ở dưới</string>
+    <string name="setting_tab_strip_pos">Vị trí thanh thẻ mở</string>
+    <string name="setting_haptics">Rung phản hồi (Haptic)</string>
+    <string name="setting_haptics_hint">Rung sắc nét chuẩn S25U khi chạm &amp; chụm đổi cột</string>
+    <string name="setting_sfx">Âm thanh chạm (SFX)</string>
+    <string name="setting_sfx_hint">Tiếng click nhẹ khi bật chuông</string>
+    <string name="tab_open_now">Đang mở</string>
+    <string name="columns_format">%1$d cột</string>
 </resources>

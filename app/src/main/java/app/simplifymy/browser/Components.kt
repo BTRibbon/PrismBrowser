@@ -17,9 +17,12 @@ import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.search.ADDITIONAL_SEARCH_ENGINES
 import app.simplifymy.browser.core.settings.AppIconManager
+import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.SettingsRepository
+import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
+import app.simplifymy.browser.ui.component.PrismFeedbackEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +92,20 @@ class Components(private val context: Context) {
     fun isDefaultBrowser() = DefaultBrowser.isDefault(context)
 
     val settings by lazy { SettingsRepository(context) }
+
+    val currentSettings by lazy {
+        settings.settings.stateIn(scope, SharingStarted.Eagerly, BrowserSettings())
+    }
+
+    val feedbackEngine by lazy {
+        PrismFeedbackEngine(
+            context = context,
+            hapticsEnabled = { currentSettings.value.hapticsEnabled },
+            soundEffectsEnabled = { currentSettings.value.soundEffectsEnabled },
+        )
+    }
+
+    val groupSessionTracker by lazy { GroupSessionTracker(context) }
 
     val appIcons by lazy { AppIconManager(context) }
 
@@ -201,6 +218,7 @@ class Components(private val context: Context) {
     }
 
     fun closeTab(id: String) {
+        groupSessionTracker.unbind(id)
         tabsUseCases.removeTab(id)
         if (store.state.selectedTabId != null) return
         val next = store.state.tabs.lastOrNull { !it.content.private }

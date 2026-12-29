@@ -322,7 +322,62 @@ def extract_bookmarks_flat(profile_dir: Path) -> List[Dict[str, str]]:
     return out
 
 
-def extract_top_sites(profile_dir: Path) -> List[Dict[str, str]]:
+def extract_edge_collections(profile_dir: Path) -> List[Dict[str, Any]]:
+    col_path = profile_dir / "Collections" / "collectionsSQLite"
+    if not col_path.exists():
+        return []
+    tmp = tempfile.mktemp(suffix=".db")
+    out: List[Dict[str, Any]] = []
+    try:
+        shutil.copy2(col_path, tmp)
+        con = sqlite3.connect(tmp)
+        cols = con.execute(
+            "SELECT id, title FROM collections WHERE COALESCE(is_marked_for_deletion, 0) = 0 ORDER BY position ASC"
+        ).fetchall()
+        for cid, ctitle in cols:
+            rows = con.execute(
+                """
+                SELECT i.title, i.source
+                FROM collections_items_relationship r
+                INNER JOIN items i ON i.id = r.item_id
+                WHERE r.parent_id = ? AND COALESCE(i.is_marked_for_deletion, 0) = 0
+                ORDER BY r.position ASC
+                """,
+                (cid,),
+            ).fetchall()
+            tabs = []
+            seen = set()
+            for ititle, source in rows:
+                url = ""
+                if source:
+                    try:
+                        s_text = source.decode("utf-8", errors="ignore") if isinstance(source, bytes) else str(source)
+                        src_obj = json.loads(s_text)
+                        url = (src_obj.get("url") or "").strip()
+                    except Exception:
+                        pass
+                if url.startswith(("http://", "https://")) and url not in seen:
+                    seen.add(url)
+                    tabs.append({"title": (ititle or "").strip() or url, "url": url})
+            if tabs:
+                label = (ctitle or "").strip() or "Collection"
+                out.append({
+                    "name": f"[Edge Collection] {label}",
+                    "colorArgb": 0xFF4ECDC4,
+                    "keepEmpty": False,
+                    "tabs": tabs,
+                })
+                print(f"[ok] Edge Collection '{label}': {len(tabs)} items")
+        con.close()
+    except Exception as e:
+        print(f"[warn] Edge Collections read failed: {e}", file=sys.stderr)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return out
+
+
+def extract_top_sites(profile_dir: Path, limit: int = 24) -> List[Dict[str, str]]:
     p = profile_dir / "Top Sites"
     if not p.exists():
         return []
@@ -331,7 +386,7 @@ def extract_top_sites(profile_dir: Path) -> List[Dict[str, str]]:
     try:
         shutil.copy2(p, tmp)
         con = sqlite3.connect(tmp)
-        for url, title in con.execute("SELECT url, title FROM top_sites ORDER BY url_rank ASC LIMIT 16"):
+        for url, title in con.execute("SELECT url, title FROM top_sites ORDER BY url_rank ASC LIMIT ?", (limit,)):
             if url and url.startswith(("http://", "https://")):
                 out.append({"title": (title or "").strip() or url, "url": url})
         con.close()
@@ -343,7 +398,7 @@ def extract_top_sites(profile_dir: Path) -> List[Dict[str, str]]:
     return out
 
 
-def extract_history(profile_dir: Path, limit: int = 1500) -> List[Dict[str, Any]]:
+def extract_history(profile_dir: Path, limit: int = 2000) -> List[Dict[str, Any]]:
     p = profile_dir / "History"
     if not p.exists():
         return []
@@ -362,7 +417,12 @@ def extract_history(profile_dir: Path, limit: int = 1500) -> List[Dict[str, Any]
         for url, title, lvt, vc in con.execute(q, (limit,)):
             # Convert WebKit microsecond epoch (1601) -> Unix ms
             ms = int((lvt / 1000.0) - 11644473600000.0) if lvt and lvt > 0 else 0
-            out.append({"title": (title or "").strip() or url, "url": url, "visitTime": max(ms, 0)})
+            out.append({
+                "title": (title or "").strip() or url,
+                "url": url,
+                "visitTime": max(ms, 0),
+                "_score": int(vc or 0),
+            })
         con.close()
     except Exception as e:
         print(f"[warn] History read failed: {e}", file=sys.stderr)
@@ -372,9 +432,13 @@ def extract_history(profile_dir: Path, limit: int = 1500) -> List[Dict[str, Any]
     return out
 
 
+def _norm_url(url: str) -> str:
+    return url.strip().rstrip("/").lower()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Full read-only Chrome & Edge migrator for PrismBrowser")
-    parser.add_argument("--full-migration", action="store_true", help="Export Chrome (5) + Edge (2) Saved Tab Groups + Chrome History + Bookmarks + Top Sites")
+    parser.add_argument("--full-migration", action="store_true", help="Export Chrome + Edge Saved Tab Groups, Edge Collections, Bookmarks, Top Sites & merged History")
     parser.add_argument("--desktop", action="store_true", help="Export Saved Tab Groups only")
     parser.add_argument("--serial", help="Specific ADB device serial (e.g. R5CY135W65K)")
     parser.add_argument("--adb-path", default=ADB_DEFAULT if os.path.exists(ADB_DEFAULT) else "adb")
@@ -391,17 +455,63 @@ def main() -> int:
         tab_groups.extend(extract_saved_tab_groups(chrome_dir, "Chrome"))
     if edge_dir.exists():
         tab_groups.extend(extract_saved_tab_groups(edge_dir, "Edge"))
+        if args.full_migration:
+            tab_groups.extend(extract_edge_collections(edge_dir))
 
     payload: Dict[str, Any] = {
         "format": "prismbrowser-full-migration",
-        "version": 2,
+        "version": 3,
         "tabGroups": tab_groups,
     }
     if args.full_migration:
-        payload["bookmarks"] = extract_bookmarks_flat(chrome_dir) if chrome_dir.exists() else []
-        payload["topSites"] = extract_top_sites(chrome_dir) if chrome_dir.exists() else []
-        payload["history"] = extract_history(chrome_dir, limit=1500) if chrome_dir.exists() else []
-        print(f"[ok] Chrome Bookmarks: {len(payload['bookmarks'])} | Top Sites: {len(payload['topSites'])} | History: {len(payload['history'])}")
+        # Merge & deduplicate Bookmarks (Chrome + Edge, incl. Edge workspaces_v2)
+        seen_bm = set()
+        bookmarks: List[Dict[str, str]] = []
+        for src_dir in (chrome_dir, edge_dir):
+            if src_dir.exists():
+                for bm in extract_bookmarks_flat(src_dir):
+                    k = _norm_url(bm["url"])
+                    if k not in seen_bm:
+                        seen_bm.add(k)
+                        bookmarks.append(bm)
+        payload["bookmarks"] = bookmarks
+
+        # Merge & deduplicate Top Sites (Chrome + Edge)
+        seen_ts = set()
+        top_sites: List[Dict[str, str]] = []
+        for src_dir in (chrome_dir, edge_dir):
+            if src_dir.exists():
+                for site in extract_top_sites(src_dir, limit=24):
+                    k = _norm_url(site["url"])
+                    if k not in seen_ts:
+                        seen_ts.add(k)
+                        top_sites.append(site)
+        payload["topSites"] = top_sites[:24]
+
+        # Merge & deduplicate History (Chrome + Edge, prioritize frequent + recent, cap 3,000)
+        hist_map: Dict[str, Dict[str, Any]] = {}
+        for src_dir in (chrome_dir, edge_dir):
+            if src_dir.exists():
+                for h in extract_history(src_dir, limit=2500):
+                    k = _norm_url(h["url"])
+                    prev = hist_map.get(k)
+                    if prev is None:
+                        hist_map[k] = h
+                    else:
+                        prev["visitTime"] = max(prev["visitTime"], h["visitTime"])
+                        prev["_score"] = prev.get("_score", 0) + h.get("_score", 0)
+                        if len(h["title"]) > len(prev["title"]):
+                            prev["title"] = h["title"]
+        merged_hist = sorted(
+            hist_map.values(),
+            key=lambda x: (x.get("_score", 0) * 10_000_000 + x.get("visitTime", 0)),
+            reverse=True,
+        )[:3000]
+        payload["history"] = [
+            {"title": h["title"], "url": h["url"], "visitTime": h["visitTime"]}
+            for h in merged_hist
+        ]
+        print(f"[ok] Merged Bookmarks: {len(payload['bookmarks'])} | Top Sites: {len(payload['topSites'])} | History: {len(payload['history'])}")
 
     out_path = Path(args.out).resolve()
     out_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")

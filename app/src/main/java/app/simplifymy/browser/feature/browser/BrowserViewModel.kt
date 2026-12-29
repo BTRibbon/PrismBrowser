@@ -282,6 +282,8 @@ class BrowserViewModel(private val components: Components) : ViewModel() {
         pendingUrl.value = url
     }
 
+    fun goBack() = components.sessionUseCases.goBack()
+
     fun goForward() = components.sessionUseCases.goForward()
 
     fun reload() = components.sessionUseCases.reload()

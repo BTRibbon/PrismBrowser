@@ -3,6 +3,7 @@ package app.simplifymy.browser.feature.browser
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,17 +83,24 @@ fun AddressBar(
     searchEngines: List<SearchEngine> = emptyList(),
     searchEngineId: String? = null,
     onSelectEngine: (SearchEngine) -> Unit = {},
+    onReload: (() -> Unit)? = null,
+    leadingAction: (@Composable () -> Unit)? = null,
 ) {
+    val colors = BrowserTheme.colors
     Row(
         modifier = modifier
             .height(Sizes.dropdown)
-            .clip(Radius.control)
-            .background(BrowserTheme.colors.surface)
+            .clip(Radius.pill)
+            .background(colors.surface)
+            .border(Sizes.hairline, colors.hairline.copy(alpha = 0.72f), Radius.pill)
             .clickable(enabled = !editing) { onEditingChange(true) }
-            .padding(start = Space.gutter, end = Space.toolbarInset),
+            .padding(start = Space.gutter, end = Space.base),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.gutter),
     ) {
+        if (!editing && leadingAction != null) {
+            leadingAction()
+        }
         if (editing || url.isEmpty()) {
             SearchEnginePicker(searchIcon, searchEngines, searchEngineId, onSelectEngine)
         } else {
@@ -102,16 +110,39 @@ fun AddressBar(
             UrlField(url, completion, onQueryChange, onSubmit, onClose = { onEditingChange(false) }, Modifier.weight(1f))
         } else {
             if (private) {
-                Text(stringResource(R.string.private_label).uppercase(), style = BrowserTheme.type.section, color = BrowserTheme.colors.textMuted)
+                Text(stringResource(R.string.private_label).uppercase(), style = BrowserTheme.type.section, color = colors.textMuted)
             }
             UrlLabel(url, Modifier.weight(1f))
             if (loading) {
-                Icon(
-                    BrowserIcons.Close,
-                    contentDescription = stringResource(R.string.action_stop),
-                    tint = BrowserTheme.colors.textMuted,
-                    modifier = Modifier.size(16.dp).clickable(onClick = onStop),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(Radius.pill)
+                        .clickable(onClick = onStop),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        BrowserIcons.Close,
+                        contentDescription = stringResource(R.string.action_stop),
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            } else if (url.isNotEmpty() && onReload != null) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(Radius.pill)
+                        .clickable(onClick = onReload),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        BrowserIcons.Reload,
+                        contentDescription = stringResource(R.string.action_reload),
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
         }
     }

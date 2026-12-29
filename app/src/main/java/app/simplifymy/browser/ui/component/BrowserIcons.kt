@@ -80,4 +80,5 @@ object BrowserIcons {
             "M10 14.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8",
         filled = true,
     )
+    val Menu = icon("M3.5 5.5h13M3.5 10h13M3.5 14.5h13")
 }

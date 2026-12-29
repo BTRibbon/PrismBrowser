@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -42,13 +43,17 @@ fun MenuRow(
     value: String? = null,
     checked: Boolean? = null,
 ) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(BrowserTheme.menuDensity.rowHeight)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                Haptics.tick(context)
+                onClick()
+            }
             .padding(horizontal = Space.screen),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.screen),
@@ -88,13 +93,17 @@ fun MenuDivider(modifier: Modifier = Modifier) {
 
 @Composable
 fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val context = LocalContext.current
     Box(
         modifier = modifier
             .size(Space.hitTarget)
             .alpha(if (enabled) 1f else States.DISABLED)
             .clip(Radius.control)
             .background(BrowserTheme.colors.surface)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                Haptics.tick(context)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = BrowserTheme.colors.text, modifier = Modifier.size(Sizes.icon))

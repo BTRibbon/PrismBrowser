@@ -145,7 +145,6 @@ fun ImportTabsScreen(
     Screen(
         modifier = Modifier
             .fillMaxSize()
-            .touchThroughBarrier()
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding(),

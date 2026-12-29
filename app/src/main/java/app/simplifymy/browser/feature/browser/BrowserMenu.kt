@@ -52,12 +52,13 @@ fun BrowserMenu(
     blockedCount: Int,
     extensionActions: () -> List<ExtensionAction>,
     actions: MenuActions,
+    icon: androidx.compose.ui.graphics.vector.ImageVector = BrowserIcons.More,
 ) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
     val page = state.url.isNotEmpty()
     Box {
-        IconAction(BrowserIcons.More, stringResource(R.string.action_more), onClick = { open = true })
+        IconAction(icon, stringResource(R.string.action_more), onClick = { open = true })
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },

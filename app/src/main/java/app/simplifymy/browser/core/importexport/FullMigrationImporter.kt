@@ -53,7 +53,7 @@ class FullMigrationImporter(private val components: Components) {
         if (data.topSites.isNotEmpty()) {
             val dao = components.database.speedDial()
             val existing = dao.tiles().first().map { it.url.trimEnd('/').lowercase() }.toHashSet()
-            data.topSites.take(16).forEach { site ->
+            data.topSites.take(24).forEach { site ->
                 val norm = site.url.trimEnd('/').lowercase()
                 if (norm !in existing) {
                     runCatching {
@@ -68,7 +68,7 @@ class FullMigrationImporter(private val components: Components) {
         // History -> PlacesHistoryStorage (for address bar autocomplete & History screen)
         var histCount = 0
         if (data.history.isNotEmpty()) {
-            data.history.take(1_500).forEach { entry ->
+            data.history.take(3_000).forEach { entry ->
                 runCatching {
                     components.history.recordVisit(entry.url, mozilla.components.concept.storage.PageVisit(VisitType.TYPED))
                     if (entry.title.isNotBlank()) {

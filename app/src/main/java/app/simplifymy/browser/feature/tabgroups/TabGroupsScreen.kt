@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -97,11 +98,12 @@ import mozilla.components.support.ktx.android.content.share
 @Composable
 fun TabGroupsHub(
     viewModel: TabGroupsViewModel,
-    onOpenUrl: (url: String, newTab: Boolean, savedTabId: String) -> Unit,
+    onOpenUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
     currentLiveUrl: String,
+    activeSavedTabId: String? = null,
     onOpenImport: () -> Unit,
     onNotice: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -182,6 +184,7 @@ fun TabGroupsHub(
                             hydration = hydration,
                             showBackButton = false,
                             currentLiveUrl = currentLiveUrl,
+                            activeSavedTabId = activeSavedTabId,
                             onBack = {},
                             onSearchChange = viewModel::setSearchQuery,
                             onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
@@ -194,26 +197,26 @@ fun TabGroupsHub(
                             onOpenImport = onOpenImport,
                             onOpenTab = { saved, newTab ->
                                 viewModel.recordVisit(saved.id, null)
-                                onOpenUrl(saved.url, newTab, saved.id)
+                                onOpenUrl(currentGroup, saved, newTab)
                             },
                             onMoveTabs = { ids, targetId ->
                                 viewModel.moveTabs(ids, currentGroup.id, targetId)
-                                onNotice("Moved ${ids.size} tab(s)")
+                                onNotice("Đã chuyển ${ids.size} thẻ")
                             },
                             onAddTabsToGroups = { ids, targetIds ->
                                 viewModel.addTabsToGroups(ids, targetIds)
-                                onNotice("Added to ${targetIds.size} group(s)")
+                                onNotice("Đã thêm vào ${targetIds.size} nhóm")
                             },
                             onCreateGroup = { name, color, cb ->
                                 viewModel.createGroup(name, color) { g -> cb(g.id) }
                             },
                             onRemoveTabsFromGroup = { ids ->
                                 viewModel.removeTabsFromGroup(currentGroup.id, ids)
-                                onNotice("Removed ${ids.size} tab(s)")
+                                onNotice("Đã bỏ ${ids.size} thẻ khỏi nhóm")
                             },
                             onDeleteTabsEverywhere = { ids ->
                                 viewModel.deleteTabsEverywhere(ids)
-                                onNotice("Deleted ${ids.size} tab(s) from all groups")
+                                onNotice("Đã xoá ${ids.size} thẻ khỏi mọi nhóm")
                             },
                             onRenameTab = viewModel::renameSavedTab,
                             onCropTab = onCropSavedTab,
@@ -245,6 +248,7 @@ fun TabGroupsHub(
                     hydration = hydration,
                     showBackButton = true,
                     currentLiveUrl = currentLiveUrl,
+                    activeSavedTabId = activeSavedTabId,
                     onBack = { viewModel.selectGroup(null) },
                     onSearchChange = viewModel::setSearchQuery,
                     onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
@@ -257,26 +261,26 @@ fun TabGroupsHub(
                     onOpenImport = onOpenImport,
                     onOpenTab = { saved, newTab ->
                         viewModel.recordVisit(saved.id, null)
-                        onOpenUrl(saved.url, newTab, saved.id)
+                        onOpenUrl(currentGroup, saved, newTab)
                     },
                     onMoveTabs = { ids, targetId ->
                         viewModel.moveTabs(ids, currentGroup.id, targetId)
-                        onNotice("Moved ${ids.size} tab(s)")
+                        onNotice("Đã chuyển ${ids.size} thẻ")
                     },
                     onAddTabsToGroups = { ids, targetIds ->
                         viewModel.addTabsToGroups(ids, targetIds)
-                        onNotice("Added to ${targetIds.size} group(s)")
+                        onNotice("Đã thêm vào ${targetIds.size} nhóm")
                     },
                     onCreateGroup = { name, color, cb ->
                         viewModel.createGroup(name, color) { g -> cb(g.id) }
                     },
                     onRemoveTabsFromGroup = { ids ->
                         viewModel.removeTabsFromGroup(currentGroup.id, ids)
-                        onNotice("Removed ${ids.size} tab(s)")
+                        onNotice("Đã bỏ ${ids.size} thẻ khỏi nhóm")
                     },
                     onDeleteTabsEverywhere = { ids ->
                         viewModel.deleteTabsEverywhere(ids)
-                        onNotice("Deleted ${ids.size} tab(s) from all groups")
+                        onNotice("Đã xoá ${ids.size} thẻ khỏi mọi nhóm")
                     },
                     onRenameTab = viewModel::renameSavedTab,
                     onCropTab = onCropSavedTab,
@@ -526,6 +530,7 @@ private fun TabGroupDetailContent(
     hydration: HydrationProgress,
     showBackButton: Boolean,
     currentLiveUrl: String,
+    activeSavedTabId: String? = null,
     onBack: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSortChange: (TabGroupSortMode) -> Unit,
@@ -769,7 +774,7 @@ private fun TabGroupDetailContent(
                         ) {
                             (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
                                 MenuRow(
-                                    label = "$col columns",
+                                    label = stringResource(R.string.columns_format, col),
                                     onClick = {
                                         showGridMenu = false
                                         Haptics.tick(context)
@@ -792,26 +797,30 @@ private fun TabGroupDetailContent(
                 )
             }
 
-            // Pinch-to-zoom grid (2x..8x)
+            // Pinch-to-zoom grid (2x..8x): ONLY consumes when >= 2 fingers are down so
+            // 1-finger scrolling and taps inside LazyVerticalGrid stay 100% butter-smooth.
             val pinchModifier = Modifier.pointerInput(group.id) {
                 awaitEachGesture {
                     var zoomAcc = 1f
                     while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.count { it.pressed } >= 2) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
                             val zoom = event.calculateZoom()
                             if (zoom != 1f) {
                                 zoomAcc *= zoom
                                 val (nextCol, nextAcc) = PinchGridMath.stepColumns(currentColumns, zoomAcc)
                                 if (nextCol != currentColumns) {
-                                    Haptics.tick(context)
+                                    Haptics.scrubDetent(context)
                                     onColumnsChange(nextCol)
                                     event.changes.forEach { it.consume() }
                                 }
                                 zoomAcc = nextAcc
                             }
+                        } else {
+                            zoomAcc = 1f
                         }
-                        if (event.changes.none { it.pressed }) break
+                        if (pressedCount == 0) break
                     }
                 }
             }
@@ -819,7 +828,10 @@ private fun TabGroupDetailContent(
             Box(Modifier.weight(1f).fillMaxWidth().then(pinchModifier)) {
                 if (tabs.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyState(if (searchQuery.isNotBlank()) "No tabs match \"$searchQuery\"" else "No tabs in this group yet.\nUse Quick-Save on any page or Import.")
+                        EmptyState(
+                            if (searchQuery.isNotBlank()) "Không tìm thấy thẻ khớp \"$searchQuery\""
+                            else "Chưa có thẻ nào trong nhóm.\nDùng nút lưu nhanh trên trang web hoặc Nhập dữ liệu.",
+                        )
                     }
                 } else {
                     val spacing = when {
@@ -841,17 +853,20 @@ private fun TabGroupDetailContent(
                     ) {
                         items(tabs, key = { it.tab.id }) { item ->
                             val isSelected = item.tab.id in selectedIds
+                            val isActiveOpen = activeSavedTabId != null && item.tab.id == activeSavedTabId
                             SavedTabGridCard(
                                 item = item,
                                 columns = columns,
                                 targetWidthPx = previewTargetPx,
                                 multiSelect = multiSelect,
                                 selected = isSelected,
+                                isActiveOpen = isActiveOpen,
                                 onClick = {
                                     if (multiSelect) {
                                         Haptics.tick(context)
                                         selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
                                     } else {
+                                        Haptics.tick(context)
                                         onOpenTab(item.tab, false)
                                     }
                                 },
@@ -1057,12 +1072,13 @@ private fun SavedTabGridCard(
     targetWidthPx: Int,
     multiSelect: Boolean,
     selected: Boolean,
+    isActiveOpen: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 12.dp)
+    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
     val locked = item.tab.parsedPreviewMode.isCustomLocked
 
     Column(
@@ -1078,8 +1094,8 @@ private fun SavedTabGridCard(
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
                 .clip(shape)
                 .border(
-                    width = if (selected) 2.5.dp else 1.dp,
-                    color = if (selected) colors.accent else colors.hairline.copy(alpha = 0.7f),
+                    width = if (selected || isActiveOpen) 2.5.dp else 1.dp,
+                    color = if (selected || isActiveOpen) colors.accent else colors.hairline.copy(alpha = 0.7f),
                     shape = shape,
                 ),
         ) {
@@ -1089,6 +1105,24 @@ private fun SavedTabGridCard(
                 fallbackUrl = item.tab.url,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (!multiSelect && isActiveOpen && columns <= 4) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(Radius.pill)
+                        .background(colors.accent)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.tab_open_now),
+                        style = BrowserTheme.type.meta,
+                        color = colors.onAccent,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             // Selection circle ONLY shown in multi-select mode (per repo UI rules)
             if (multiSelect) {
                 Box(

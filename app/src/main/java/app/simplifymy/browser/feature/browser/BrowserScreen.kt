@@ -61,7 +61,9 @@ import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
+import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
+import app.simplifymy.browser.core.tabgroups.ActiveGroupContext
 import app.simplifymy.browser.feature.addons.AddonsScreen
 import app.simplifymy.browser.feature.addons.AddonsViewModel
 import app.simplifymy.browser.feature.addons.ExtensionPopup
@@ -132,13 +134,29 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val blockedCount by AdBlocker.blockedCount.collectAsStateWithLifecycle()
     val prompt by addons.prompt.collectAsStateWithLifecycle()
     val popup by addons.popup.collectAsStateWithLifecycle()
-    val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
-    val renderQueue by groupsViewModel.renderQueue.collectAsStateWithLifecycle()
-    val offerDefaultBrowser by viewModel.showDefaultBrowserOffer.collectAsStateWithLifecycle()
-
     val context = LocalContext.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
+    val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
+    val groupBindings by context.components.groupSessionTracker.bindings.collectAsStateWithLifecycle()
+    val renderQueue by groupsViewModel.renderQueue.collectAsStateWithLifecycle()
+    val offerDefaultBrowser by viewModel.showDefaultBrowserOffer.collectAsStateWithLifecycle()
+
+    // Prune closed live tabs from group bindings so counts stay accurate
+    LaunchedEffect(state.tabs) {
+        val aliveIds = state.tabs.map { it.id }.toSet()
+        context.components.groupSessionTracker.pruneDeadTabs(aliveIds)
+    }
+
+    val activeGroupContext = state.selectedTabId?.let { groupBindings[it] }
+    val looseNormalTabs = remember(state.normalTabs, groupBindings) {
+        state.normalTabs.filter { it.id !in groupBindings }
+    }
+    val activeGroupLiveTabs = remember(state.normalTabs, groupBindings, activeGroupContext) {
+        val gid = activeGroupContext?.groupId ?: return@remember emptyList()
+        state.normalTabs.filter { groupBindings[it.id]?.groupId == gid }
+    }
+
     val pendingImport by context.components.pendingImportPayload.collectAsState()
     val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
 
@@ -287,7 +305,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
 
             BrowserChrome(
                 state = state,
-                showTabStrip = settings.showTabStrip,
+                tabStripPosition = settings.tabStripPosition,
+                bottomNavBar = settings.bottomNavBar,
                 hideOnScroll = settings.hideToolbarOnScroll,
                 adBlockEnabled = settings.adBlockEnabled,
                 blockedCount = blockedCount,
@@ -298,10 +317,37 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 pageView = pageView,
                 menuActions = menuActions,
                 savedGroupCount = currentGroupIds.size,
+                activeGroup = activeGroupContext,
+                stripTabs = when {
+                    state.private -> state.privateTabs
+                    activeGroupContext != null -> activeGroupLiveTabs
+                    else -> looseNormalTabs
+                },
+                switcherTabCount = when {
+                    state.private -> state.privateTabs.size
+                    activeGroupContext != null -> activeGroupLiveTabs.size
+                    else -> looseNormalTabs.size
+                },
+                onOpenActiveGroup = {
+                    val gid = activeGroupContext?.groupId ?: return@BrowserChrome
+                    viewModel.captureThumbnail(engineView)
+                    groupsViewModel.selectGroup(gid)
+                    overlay = Overlay.Groups
+                },
+                onOpenAllGroups = {
+                    viewModel.captureThumbnail(engineView)
+                    groupsViewModel.selectGroup(null)
+                    overlay = Overlay.Groups
+                },
                 onQuickSave = openQuickSave,
                 onTabs = {
                     viewModel.captureThumbnail(engineView)
-                    overlay = Overlay.Tabs
+                    if (activeGroupContext != null) {
+                        groupsViewModel.selectGroup(activeGroupContext.groupId)
+                        overlay = Overlay.Groups
+                    } else {
+                        overlay = Overlay.Tabs
+                    }
                 },
                 onSubmit = {
                     if (it.trim().lowercase() in EXTENSIONS_SHORTCUTS) overlay = Overlay.Extensions else viewModel.submit(it)
@@ -329,7 +375,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 when (currentOverlay) {
                     Overlay.None -> Box(Modifier.fillMaxSize())
                     Overlay.Groups, Overlay.Tabs -> TabSwitcherScreen(
-                        normalTabs = state.normalTabs,
+                        normalTabs = looseNormalTabs,
                         privateTabs = state.privateTabs,
                         selectedId = state.selectedTabId,
                         startMode = when {
@@ -339,15 +385,40 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         },
                         groupsViewModel = groupsViewModel,
                         currentLiveUrl = state.url,
+                        initialGroupId = if (currentOverlay == Overlay.Groups) activeGroupContext?.groupId else null,
+                        activeSavedTabId = activeGroupContext?.savedTabId,
                         onSelect = { viewModel.selectTab(it); close() },
                         onClose = viewModel::closeTab,
                         onNewTab = { viewModel.newTab(it); close() },
-                        onOpenGroupUrl = { url, newTab, _ ->
-                            if (newTab) {
-                                context.components.tabsUseCases.addTab(url, selectTab = true)
+                        onOpenGroupUrl = { group, saved, openInNewTab ->
+                            val tracker = context.components.groupSessionTracker
+                            val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
+                            val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
+                            val targetLiveId: String = if (existingForSaved != null) {
+                                viewModel.selectTab(existingForSaved)
+                                existingForSaved
+                            } else if (!openInNewTab) {
+                                val existingForGroup = tracker.findLiveTabForGroup(group.id, aliveIds)
+                                if (existingForGroup != null) {
+                                    viewModel.selectTab(existingForGroup)
+                                    context.components.sessionUseCases.loadUrl(saved.url, existingForGroup)
+                                    existingForGroup
+                                } else {
+                                    context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+                                }
                             } else {
-                                viewModel.open(url)
+                                context.components.tabsUseCases.addTab(saved.url, selectTab = true)
                             }
+                            tracker.bind(
+                                targetLiveId,
+                                ActiveGroupContext(
+                                    groupId = group.id,
+                                    savedTabId = saved.id,
+                                    groupName = group.name,
+                                    groupColorArgb = group.colorArgb,
+                                ),
+                            )
+                            groupsViewModel.recordVisit(saved.id, targetLiveId)
                             close()
                         },
                         onCropSavedTab = { savedTab ->
@@ -503,7 +574,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
 @Composable
 private fun BrowserChrome(
     state: BrowserUiState,
-    showTabStrip: Boolean,
+    tabStripPosition: TabStripPosition,
+    bottomNavBar: Boolean,
     hideOnScroll: Boolean,
     adBlockEnabled: Boolean,
     blockedCount: Int,
@@ -514,11 +586,18 @@ private fun BrowserChrome(
     pageView: ScrollTrackingSwipeRefreshLayout,
     menuActions: MenuActions,
     savedGroupCount: Int,
+    activeGroup: ActiveGroupContext?,
+    stripTabs: List<TabItem>,
+    switcherTabCount: Int,
+    onOpenActiveGroup: () -> Unit,
+    onOpenAllGroups: () -> Unit,
     onQuickSave: () -> Unit,
     onTabs: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
     val top = state.position == ToolbarPosition.Top
+    val stripTop = tabStripPosition == TabStripPosition.Top
+    val stripBottom = tabStripPosition == TabStripPosition.Bottom
     var editing by remember { mutableStateOf(false) }
     val completion = viewModel.completion.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
@@ -538,16 +617,29 @@ private fun BrowserChrome(
         label = "chrome_collapse",
     )
 
-    val chromeCollapseModifier = Modifier
+    val topCollapseModifier = Modifier
         .graphicsLayer {
             alpha = visibleFraction.coerceIn(0f, 1f)
-            translationY = if (top) -(1f - visibleFraction) * 28f else (1f - visibleFraction) * 28f
+            translationY = -(1f - visibleFraction) * 28f
         }
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
             val collapsedHeight = (placeable.height * visibleFraction).roundToInt().coerceAtLeast(0)
             layout(placeable.width, collapsedHeight) {
-                placeable.place(0, if (top) collapsedHeight - placeable.height else 0)
+                placeable.place(0, collapsedHeight - placeable.height)
+            }
+        }
+
+    val bottomCollapseModifier = Modifier
+        .graphicsLayer {
+            alpha = visibleFraction.coerceIn(0f, 1f)
+            translationY = (1f - visibleFraction) * 28f
+        }
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val collapsedHeight = (placeable.height * visibleFraction).roundToInt().coerceAtLeast(0)
+            layout(placeable.width, collapsedHeight) {
+                placeable.place(0, 0)
             }
         }
 
@@ -557,10 +649,12 @@ private fun BrowserChrome(
             progress = progress,
             onSubmit = onSubmit,
             onStop = viewModel::stopLoading,
+            onReload = viewModel::reload,
             onQuickSave = onQuickSave,
             savedGroupCount = savedGroupCount,
             onTabs = onTabs,
             menu = { BrowserMenu(state, adBlockEnabled, blockedCount, extensionActions, menuActions) },
+            splitNavBar = bottomNavBar,
             editing = editing,
             onEditingChange = { editing = it },
             completion = completion.value,
@@ -570,8 +664,10 @@ private fun BrowserChrome(
     }
     val strip = @Composable {
         TabStrip(
-            tabs = state.tabs,
+            tabs = stripTabs,
             selectedId = state.selectedTabId,
+            activeGroup = activeGroup,
+            onOpenActiveGroup = onOpenActiveGroup,
             onSelect = {
                 if (it != state.selectedTabId) viewModel.captureThumbnail(engineView)
                 viewModel.selectTab(it)
@@ -583,16 +679,18 @@ private fun BrowserChrome(
             },
         )
     }
+    val hasTopChrome = stripTop || top
+    val hasBottomChrome = !top || stripBottom || bottomNavBar
     Column(
         Modifier
             .fillMaxSize()
             .background(BrowserTheme.colors.background)
             .then(if (state.fullScreen) Modifier else Modifier.windowInsetsPadding(ChromeInsets)),
     ) {
-        if (top && visibleFraction > 0.01f) {
-            Column(chromeCollapseModifier) {
-                if (showTabStrip) strip()
-                toolbar()
+        if (hasTopChrome && visibleFraction > 0.01f) {
+            Column(topCollapseModifier) {
+                if (stripTop) strip()
+                if (top) toolbar()
             }
         }
         Box(Modifier.weight(1f)) {
@@ -624,10 +722,36 @@ private fun BrowserChrome(
                 )
             }
         }
-        if (!top && visibleFraction > 0.01f) {
-            Column(chromeCollapseModifier) {
-                toolbar()
-                if (showTabStrip) strip()
+        if (hasBottomChrome && visibleFraction > 0.01f) {
+            Column(bottomCollapseModifier) {
+                if (!top) toolbar()
+                if (stripBottom) strip()
+                if (bottomNavBar) {
+                    BottomNavBar(
+                        canGoBack = state.canGoBack,
+                        canGoForward = state.canGoForward,
+                        tabCount = switcherTabCount,
+                        activeGroup = activeGroup,
+                        onBack = viewModel::goBack,
+                        onForward = viewModel::goForward,
+                        onNewTab = {
+                            viewModel.captureThumbnail(engineView)
+                            viewModel.newTab(state.private)
+                        },
+                        onTabs = onTabs,
+                        onOpenAllGroups = onOpenAllGroups,
+                        menu = {
+                            BrowserMenu(
+                                state = state,
+                                adBlockEnabled = adBlockEnabled,
+                                blockedCount = blockedCount,
+                                extensionActions = extensionActions,
+                                actions = menuActions,
+                                icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
+                            )
+                        },
+                    )
+                }
             }
         }
     }

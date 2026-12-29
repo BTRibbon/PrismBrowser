@@ -96,7 +96,7 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
             onSubmit = actions.submit,
         )
     }
-    HeaderScreen(stringResource(R.string.action_extensions), onBack, Modifier.fillMaxSize().touchThroughBarrier()) {
+    HeaderScreen(stringResource(R.string.action_extensions), onBack, Modifier.fillMaxSize()) {
         if (!oneHanded) {
             search(Modifier)
             SegmentedPicker(

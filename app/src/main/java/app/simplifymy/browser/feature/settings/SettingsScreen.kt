@@ -33,6 +33,7 @@ import app.simplifymy.browser.core.settings.Language
 import app.simplifymy.browser.core.settings.SPEED_DIAL_COLUMNS
 import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.core.settings.SpeedDialStyle
+import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.feature.library.HistoryPeriodSetting
 import app.simplifymy.browser.ui.component.AppIconSetting
@@ -162,11 +163,11 @@ fun SettingsContent(
                         { update { setMobileView(it) } },
                         hint = stringResource(R.string.setting_mobile_view_hint),
                     )
-                    ToggleSetting(
-                    stringResource(R.string.setting_tab_strip),
-                    settings.showTabStrip,
-                    { update { setShowTabStrip(it) } },
-                    hint = stringResource(R.string.setting_tab_strip_hint),
+                ToggleSetting(
+                    stringResource(R.string.setting_bottom_nav),
+                    settings.bottomNavBar,
+                    { update { setBottomNavBar(it) } },
+                    hint = stringResource(R.string.setting_bottom_nav_hint),
                 )
                 ToggleSetting(
                     stringResource(R.string.setting_one_handed),
@@ -192,15 +193,32 @@ fun SettingsContent(
                     hint = stringResource(R.string.setting_restore_tabs_hint),
                 )
                 PickerSetting(stringResource(R.string.toolbar_position)) {
-                        SegmentedPicker(ToolbarPosition.entries, settings.toolbarPosition, { update { setToolbarPosition(it) } }) {
-                            stringResource(it.labelRes)
-                        }
+                    SegmentedPicker(ToolbarPosition.entries, settings.toolbarPosition, { update { setToolbarPosition(it) } }) {
+                        stringResource(it.labelRes)
                     }
-                    PickerSetting(stringResource(R.string.setting_menu_density)) {
-                        SegmentedPicker(MenuDensity.entries, settings.menuDensity, { update { setMenuDensity(it) } }) {
-                            stringResource(it.labelRes)
-                        }
+                }
+                PickerSetting(stringResource(R.string.setting_tab_strip_pos)) {
+                    SegmentedPicker(TabStripPosition.entries, settings.tabStripPosition, { update { setTabStripPosition(it) } }) {
+                        stringResource(it.labelRes)
                     }
+                }
+                ToggleSetting(
+                    stringResource(R.string.setting_haptics),
+                    settings.hapticsEnabled,
+                    { update { setHapticsEnabled(it) } },
+                    hint = stringResource(R.string.setting_haptics_hint),
+                )
+                ToggleSetting(
+                    stringResource(R.string.setting_sfx),
+                    settings.soundEffectsEnabled,
+                    { update { setSoundEffectsEnabled(it) } },
+                    hint = stringResource(R.string.setting_sfx_hint),
+                )
+                PickerSetting(stringResource(R.string.setting_menu_density)) {
+                    SegmentedPicker(MenuDensity.entries, settings.menuDensity, { update { setMenuDensity(it) } }) {
+                        stringResource(it.labelRes)
+                    }
+                }
                 }
 
                 SettingsSection(stringResource(R.string.speed_dial)) {

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,13 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import app.simplifymy.browser.ui.component.Haptics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.database.SavedTabEntity
+import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.feature.browser.TabItem
 import app.simplifymy.browser.feature.browser.tabTitle
 import app.simplifymy.browser.feature.tabgroups.TabGroupsHub
@@ -46,10 +46,10 @@ import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.Screen
 import app.simplifymy.browser.ui.component.TabThumbnail
-import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
@@ -64,10 +64,12 @@ fun TabSwitcherScreen(
     startMode: TabSwitcherMode,
     groupsViewModel: TabGroupsViewModel,
     currentLiveUrl: String,
+    initialGroupId: String? = null,
+    activeSavedTabId: String? = null,
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
     onNewTab: (private: Boolean) -> Unit,
-    onOpenGroupUrl: (url: String, newTab: Boolean, savedTabId: String) -> Unit,
+    onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
@@ -81,10 +83,17 @@ fun TabSwitcherScreen(
     val colors = BrowserTheme.colors
     BackHandler(onBack = onDismiss)
 
+    LaunchedEffect(startMode, initialGroupId) {
+        if (startMode == TabSwitcherMode.Groups && initialGroupId != null) {
+            groupsViewModel.selectGroup(initialGroupId)
+        }
+    }
+
+    // Screen now hosts a non-ancestor sibling Layer 0 touch-through barrier,
+    // so touches never bleed through while LazyVerticalGrid scroll stays 100% smooth.
     Screen(
         Modifier
             .fillMaxSize()
-            .touchThroughBarrier()
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -134,6 +143,7 @@ fun TabSwitcherScreen(
                 onPickPhotoForSavedTab = onPickPhotoForSavedTab,
                 onPinCurrentViewForSavedTab = onPinCurrentViewForSavedTab,
                 currentLiveUrl = currentLiveUrl,
+                activeSavedTabId = activeSavedTabId,
                 onOpenImport = onOpenImport,
                 onNotice = onNotice,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -157,7 +167,15 @@ fun TabSwitcherScreen(
                         verticalArrangement = Arrangement.spacedBy(Space.rowGap),
                     ) {
                         items(tabs, key = { it.id }) { tab ->
-                            TabCard(tab, tab.id == selectedId, { onSelect(tab.id) }, { onClose(tab.id) })
+                            TabCard(
+                                tab = tab,
+                                selected = tab.id == selectedId,
+                                onClick = {
+                                    Haptics.tick(context)
+                                    onSelect(tab.id)
+                                },
+                                onClose = { onClose(tab.id) },
+                            )
                         }
                     }
                 }
@@ -191,7 +209,7 @@ private fun ModePill(label: String, selected: Boolean, modifier: Modifier = Modi
 @Composable
 private fun TabCard(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(Modifier.clickable(onClick = onClick)) {
         TabThumbnail(
             tabId = tab.id,

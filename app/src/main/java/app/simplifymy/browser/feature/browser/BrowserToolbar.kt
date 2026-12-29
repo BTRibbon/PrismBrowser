@@ -23,14 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import app.simplifymy.browser.ui.component.Haptics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Motion
@@ -45,22 +47,29 @@ fun BrowserToolbar(
     progress: () -> Float,
     onSubmit: (String) -> Unit,
     onStop: () -> Unit,
+    onReload: () -> Unit,
     onQuickSave: () -> Unit,
     savedGroupCount: Int,
     onTabs: () -> Unit,
     menu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    splitNavBar: Boolean = true,
     editing: Boolean = false,
     onEditingChange: (Boolean) -> Unit = {},
     completion: Completion? = null,
     onQueryChange: (String) -> Unit = {},
     onSelectEngine: (SearchEngine) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val top = state.position == ToolbarPosition.Top
+    val canSave = state.url.isNotEmpty() && !state.private
+
     Column(modifier.background(BrowserTheme.colors.background)) {
         if (!top) ProgressLine(progress)
         Row(
-            modifier = Modifier.padding(horizontal = Space.gutter),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.base, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AddressBar(
@@ -71,7 +80,7 @@ fun BrowserToolbar(
                 onSubmit = onSubmit,
                 completion = completion,
                 onQueryChange = onQueryChange,
-                modifier = Modifier.weight(1f).padding(start = Space.gutter),
+                modifier = Modifier.weight(1f),
                 private = state.private,
                 loading = state.loading,
                 onStop = onStop,
@@ -80,28 +89,53 @@ fun BrowserToolbar(
                 searchEngines = state.searchEngines,
                 searchEngineId = state.searchEngineId,
                 onSelectEngine = onSelectEngine,
+                onReload = if (splitNavBar) {
+                    {
+                        Haptics.tick(context)
+                        onReload()
+                    }
+                } else null,
+                leadingAction = if (splitNavBar && canSave) {
+                    {
+                        QuickSaveButton(
+                            savedGroupCount = savedGroupCount,
+                            enabled = true,
+                            compact = true,
+                            onClick = onQuickSave,
+                        )
+                    }
+                } else null,
             )
-            QuickSaveButton(
-                savedGroupCount = savedGroupCount,
-                enabled = state.url.isNotEmpty() && !state.private,
-                onClick = onQuickSave,
-            )
-            TabCounter(state.tabs.size, onTabs)
-            menu()
+            // Only show Tabs & Menu on Address Bar when user disables the Bottom Navigation Bar.
+            if (!splitNavBar) {
+                QuickSaveButton(
+                    savedGroupCount = savedGroupCount,
+                    enabled = canSave,
+                    compact = false,
+                    onClick = onQuickSave,
+                )
+                TabCounter(state.tabs.size, onTabs)
+                menu()
+            }
         }
         if (top) ProgressLine(progress)
     }
 }
 
 @Composable
-private fun QuickSaveButton(savedGroupCount: Int, enabled: Boolean, onClick: () -> Unit) {
+private fun QuickSaveButton(
+    savedGroupCount: Int,
+    enabled: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
     val context = LocalContext.current
     val colors = BrowserTheme.colors
     val active = savedGroupCount > 0
     Box(
         modifier = Modifier
-            .size(Space.hitTarget)
-            .clip(Radius.control)
+            .size(if (compact) 34.dp else Space.hitTarget)
+            .clip(Radius.pill)
             .clickable(enabled = enabled) {
                 Haptics.click(context)
                 onClick()
@@ -115,23 +149,23 @@ private fun QuickSaveButton(savedGroupCount: Int, enabled: Boolean, onClick: () 
             tint = when {
                 !enabled -> colors.textFaint
                 active -> colors.accent
-                else -> colors.text
+                else -> colors.textMuted
             },
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (compact) 17.dp else 20.dp),
         )
         if (active) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 5.dp)
-                    .size(15.dp)
+                    .padding(top = if (compact) 2.dp else 6.dp, end = if (compact) 1.dp else 5.dp)
+                    .size(if (compact) 13.dp else 15.dp)
                     .clip(CircleShape)
                     .background(colors.accent),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (savedGroupCount > 9) "9+" else savedGroupCount.toString(),
-                    style = BrowserTheme.type.meta.copy(fontSize = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    style = BrowserTheme.type.meta.copy(fontSize = TextUnit(8.5f, TextUnitType.Sp)),
                     color = colors.onAccent,
                     maxLines = 1,
                     softWrap = false,
@@ -190,6 +224,7 @@ private fun BrowserToolbarPreview() {
             progress = { 0.4f },
             onSubmit = {},
             onStop = {},
+            onReload = {},
             onQuickSave = {},
             savedGroupCount = 2,
             onTabs = {},

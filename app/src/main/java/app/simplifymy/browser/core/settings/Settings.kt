@@ -34,6 +34,12 @@ enum class ToolbarPosition(@StringRes val labelRes: Int) {
     Bottom(R.string.toolbar_bottom),
 }
 
+enum class TabStripPosition(@StringRes val labelRes: Int) {
+    Top(R.string.toolbar_top),
+    Bottom(R.string.toolbar_bottom),
+    Hidden(R.string.position_hidden),
+}
+
 data class BrowserSettings(
     val themeMode: ThemeMode = ThemeMode.System,
     val accent: Accent = Accent.Indigo,
@@ -42,15 +48,19 @@ data class BrowserSettings(
     val corners: CornerStyle = CornerStyle.Default,
     val font: InterfaceFamily = InterfaceFamily.SpaceGrotesk,
     val textScale: TextScale = TextScale.Default,
-    val toolbarPosition: ToolbarPosition = ToolbarPosition.Bottom,
+    val toolbarPosition: ToolbarPosition = ToolbarPosition.Top,
+    val tabStripPosition: TabStripPosition = TabStripPosition.Top,
+    val bottomNavBar: Boolean = true,
     val menuDensity: MenuDensity = MenuDensity.Medium,
     val oneHanded: Boolean = false,
     val mobileView: Boolean = true,
     val showTabStrip: Boolean = true,
-    val hideToolbarOnScroll: Boolean = false,
+    val hideToolbarOnScroll: Boolean = true,
     val restoreTabs: Boolean = true,
     val searchSuggestions: Boolean = true,
     val adBlockEnabled: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val soundEffectsEnabled: Boolean = true,
     val speedDialColumns: Int = 3,
     val speedDialStyle: SpeedDialStyle = SpeedDialStyle.IconAndTitle,
 )
@@ -66,6 +76,8 @@ private object Keys {
     val font = stringPreferencesKey("font")
     val textScale = stringPreferencesKey("text_scale")
     val toolbarPosition = stringPreferencesKey("toolbar_position")
+    val tabStripPosition = stringPreferencesKey("tab_strip_position")
+    val bottomNavBar = booleanPreferencesKey("bottom_nav_bar")
     val menuDensity = stringPreferencesKey("menu_density")
     val oneHanded = booleanPreferencesKey("one_handed")
     val mobileView = booleanPreferencesKey("mobile_view")
@@ -74,6 +86,8 @@ private object Keys {
     val restoreTabs = booleanPreferencesKey("restore_tabs")
     val searchSuggestions = booleanPreferencesKey("search_suggestions")
     val adBlockEnabled = booleanPreferencesKey("ad_block_enabled")
+    val hapticsEnabled = booleanPreferencesKey("haptics_enabled")
+    val soundEffectsEnabled = booleanPreferencesKey("sound_effects_enabled")
     val speedDialColumns = intPreferencesKey("speed_dial_columns")
     val speedDialStyle = stringPreferencesKey("speed_dial_style")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
@@ -86,6 +100,14 @@ class SettingsRepository(private val context: Context) {
 
     val settings: Flow<BrowserSettings> = context.dataStore.data.map { p ->
         val defaults = BrowserSettings()
+        val legacyShowStrip = p[Keys.showTabStrip] ?: defaults.showTabStrip
+        val stripPos = if (p[Keys.tabStripPosition] != null) {
+            p.enum(Keys.tabStripPosition, defaults.tabStripPosition)
+        } else if (!legacyShowStrip) {
+            TabStripPosition.Hidden
+        } else {
+            defaults.tabStripPosition
+        }
         BrowserSettings(
             themeMode = p.enum(Keys.themeMode, defaults.themeMode),
             accent = p.enum(Keys.accent, defaults.accent),
@@ -95,14 +117,18 @@ class SettingsRepository(private val context: Context) {
             font = p.enum(Keys.font, defaults.font),
             textScale = p.enum(Keys.textScale, defaults.textScale),
             toolbarPosition = p.enum(Keys.toolbarPosition, defaults.toolbarPosition),
+            tabStripPosition = stripPos,
+            bottomNavBar = p[Keys.bottomNavBar] ?: defaults.bottomNavBar,
             menuDensity = p.enum(Keys.menuDensity, defaults.menuDensity),
             oneHanded = p[Keys.oneHanded] ?: defaults.oneHanded,
             mobileView = p[Keys.mobileView] ?: defaults.mobileView,
-            showTabStrip = p[Keys.showTabStrip] ?: defaults.showTabStrip,
+            showTabStrip = stripPos != TabStripPosition.Hidden,
             hideToolbarOnScroll = p[Keys.hideToolbarOnScroll] ?: defaults.hideToolbarOnScroll,
             restoreTabs = p[Keys.restoreTabs] ?: defaults.restoreTabs,
             searchSuggestions = p[Keys.searchSuggestions] ?: defaults.searchSuggestions,
             adBlockEnabled = p[Keys.adBlockEnabled] ?: defaults.adBlockEnabled,
+            hapticsEnabled = p[Keys.hapticsEnabled] ?: defaults.hapticsEnabled,
+            soundEffectsEnabled = p[Keys.soundEffectsEnabled] ?: defaults.soundEffectsEnabled,
             speedDialColumns = p[Keys.speedDialColumns] ?: defaults.speedDialColumns,
             speedDialStyle = p.enum(Keys.speedDialStyle, defaults.speedDialStyle),
         )
@@ -120,16 +146,25 @@ class SettingsRepository(private val context: Context) {
     suspend fun setFont(value: InterfaceFamily) = put(Keys.font, value)
     suspend fun setTextScale(value: TextScale) = put(Keys.textScale, value)
     suspend fun setToolbarPosition(value: ToolbarPosition) = put(Keys.toolbarPosition, value)
+    suspend fun setTabStripPosition(value: TabStripPosition) {
+        context.dataStore.edit {
+            it[Keys.tabStripPosition] = value.name
+            it[Keys.showTabStrip] = value != TabStripPosition.Hidden
+        }
+    }
+    suspend fun setBottomNavBar(value: Boolean) = put(Keys.bottomNavBar, value)
     suspend fun setMenuDensity(value: MenuDensity) = put(Keys.menuDensity, value)
     suspend fun setOneHanded(value: Boolean) = put(Keys.oneHanded, value)
     suspend fun setSpeedDialStyle(value: SpeedDialStyle) = put(Keys.speedDialStyle, value)
     suspend fun setSpeedDialColumns(value: Int) = put(Keys.speedDialColumns, value.coerceIn(SPEED_DIAL_COLUMNS))
     suspend fun setMobileView(value: Boolean) = put(Keys.mobileView, value)
-    suspend fun setShowTabStrip(value: Boolean) = put(Keys.showTabStrip, value)
+    suspend fun setShowTabStrip(value: Boolean) = setTabStripPosition(if (value) TabStripPosition.Top else TabStripPosition.Hidden)
     suspend fun setHideToolbarOnScroll(value: Boolean) = put(Keys.hideToolbarOnScroll, value)
     suspend fun setRestoreTabs(value: Boolean) = put(Keys.restoreTabs, value)
     suspend fun setSearchSuggestions(value: Boolean) = put(Keys.searchSuggestions, value)
     suspend fun setAdBlockEnabled(value: Boolean) = put(Keys.adBlockEnabled, value)
+    suspend fun setHapticsEnabled(value: Boolean) = put(Keys.hapticsEnabled, value)
+    suspend fun setSoundEffectsEnabled(value: Boolean) = put(Keys.soundEffectsEnabled, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

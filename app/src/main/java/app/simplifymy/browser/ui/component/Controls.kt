@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -30,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,12 +57,16 @@ fun IconAction(
     tint: Color = BrowserTheme.colors.text,
     enabled: Boolean = true,
 ) {
+    val context = LocalContext.current
     Box(
         modifier = modifier
             .size(Space.hitTarget)
             .alpha(if (enabled) 1f else States.DISABLED)
             .clip(Radius.control)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled) {
+                Haptics.tick(context)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(Sizes.icon))
@@ -68,6 +75,7 @@ fun IconAction(
 
 @Composable
 fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     val track by animateColorAsState(if (checked) colors.accent else colors.surfaceAlt, enterTween(Motion.STATE), label = "track")
     val knob by animateDpAsState(if (checked) 20.dp else 2.dp, enterTween(Motion.STATE), label = "knob")
@@ -76,7 +84,10 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
             .size(width = 44.dp, height = 26.dp)
             .clip(Radius.pill)
             .background(track)
-            .clickable { onCheckedChange(!checked) },
+            .clickable {
+                Haptics.toggle(context, !checked)
+                onCheckedChange(!checked)
+            },
     ) {
         Box(
             Modifier
@@ -90,6 +101,7 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
 
 @Composable
 fun TextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     Box(
         modifier = modifier
@@ -97,7 +109,10 @@ fun TextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
             .alpha(if (enabled) 1f else States.DISABLED)
             .clip(Radius.control)
             .background(if (primary) colors.accent else colors.surfaceAlt)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                Haptics.click(context)
+                onClick()
+            }
             .padding(horizontal = Space.toolbarInset),
         contentAlignment = Alignment.Center,
     ) {
@@ -188,6 +203,7 @@ fun <T> SegmentedPicker(
     modifier: Modifier = Modifier,
     label: @Composable (T) -> String,
 ) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     Row(
         modifier = modifier.clip(Radius.card).background(colors.surface).padding(2.dp),
@@ -197,10 +213,13 @@ fun <T> SegmentedPicker(
             val on = option == selected
             Box(
                 modifier = Modifier
-                    .sizeIn(minWidth = 28.dp, minHeight = 30.dp)
+                    .sizeIn(minWidth = 28.dp, minHeight = 32.dp)
                     .clip(Radius.control)
                     .background(if (on) colors.accent else Color.Transparent)
-                    .clickable { onSelect(option) }
+                    .clickable {
+                        Haptics.tick(context)
+                        onSelect(option)
+                    }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -212,7 +231,22 @@ fun <T> SegmentedPicker(
 
 @Composable
 fun Screen(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.background(BrowserTheme.colors.background), content = content)
+    // Sibling Layer 0 touch-through barrier sits BEHIND content so empty overlay areas
+    // never bleed touches to GeckoView, while NEVER intercepting child taps/scrolls.
+    Box(modifier.background(BrowserTheme.colors.background)) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
+        Column(Modifier.fillMaxSize(), content = content)
+    }
 }
 
 @Preview

@@ -254,4 +254,14 @@
     <string name="add_tabs_title">Add %1$d tab(s) to groups</string>
     <string name="select_groups_cta">Select Groups</string>
     <string name="add_to_n_groups_cta">Add to %1$d Group(s)</string>
+    <string name="position_hidden">Hidden</string>
+    <string name="setting_bottom_nav">Bottom navigation bar</string>
+    <string name="setting_bottom_nav_hint">Back, forward, new tab, tabs &amp; menu at the bottom</string>
+    <string name="setting_tab_strip_pos">Open tabs strip position</string>
+    <string name="setting_haptics">Haptic feedback</string>
+    <string name="setting_haptics_hint">Crisp tactile vibration on taps &amp; pinch zoom</string>
+    <string name="setting_sfx">Touch sound effects</string>
+    <string name="setting_sfx_hint">Subtle clean clicks when ringer is on</string>
+    <string name="tab_open_now">Open</string>
+    <string name="columns_format">%1$d columns</string>
 </resources>
