@@ -1,8 +1,13 @@
 package app.simplifymy.browser.ui.component
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +23,14 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,13 +92,24 @@ fun MenuRow(
     val colors = BrowserTheme.colors
     val iconTint = if (destructive) colors.danger else colors.textMuted
     val textTint = if (destructive) colors.danger else colors.text
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+        label = "menu_row_scale",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(BrowserTheme.menuDensity.rowHeight)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .alpha(if (enabled) 1f else States.DISABLED)
-            .clickable(enabled = enabled) {
-                Haptics.tick(context)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                if (destructive) Haptics.click(context) else Haptics.tick(context)
                 onClick()
             }
             .padding(horizontal = Space.screen),
@@ -114,15 +133,34 @@ fun MenuRow(
 @Composable
 fun Checkbox(checked: Boolean, modifier: Modifier = Modifier) {
     val colors = BrowserTheme.colors
+    val bg by animateColorAsState(if (checked) colors.accent else Color.Transparent, label = "chk_bg")
+    val borderColor by animateColorAsState(if (checked) colors.accent else colors.textMuted, label = "chk_border")
+    val iconScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.45f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 560f),
+        label = "chk_pop",
+    )
     Box(
         modifier = modifier
             .size(18.dp)
             .clip(Radius.control)
-            .background(if (checked) colors.accent else Color.Transparent)
-            .border(1.5.dp, if (checked) colors.accent else colors.textMuted, Radius.control),
+            .background(bg)
+            .border(1.5.dp, borderColor, Radius.control),
         contentAlignment = Alignment.Center,
     ) {
-        if (checked) Icon(BrowserIcons.Check, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(14.dp))
+        if (checked) {
+            Icon(
+                BrowserIcons.Check,
+                contentDescription = null,
+                tint = colors.onAccent,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    },
+            )
+        }
     }
 }
 

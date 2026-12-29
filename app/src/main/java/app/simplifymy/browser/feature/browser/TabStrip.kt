@@ -98,14 +98,8 @@ fun TabStrip(
                 TabChip(
                     tab = tab,
                     selected = tab.id == selectedId,
-                    onClick = {
-                        Haptics.tick(context)
-                        onSelect(tab.id)
-                    },
-                    onClose = {
-                        Haptics.tick(context)
-                        onClose(tab.id)
-                    },
+                    onClick = { onSelect(tab.id) },
+                    onClose = { onClose(tab.id) },
                 )
             }
         }
@@ -146,7 +140,7 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
                 elevated = selected,
                 surfaceAlpha = if (selected) 0.86f else 0.56f,
             )
-            .clickable(onClick = onClick)
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -167,7 +161,7 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
             modifier = Modifier
                 .size(30.dp)
                 .clip(shape)
-                .clickable(onClick = onClose)
+                .tactilePress(scaleDown = 0.82f, onClick = onClose)
                 .padding(8.dp),
         )
     }

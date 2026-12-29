@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -136,12 +137,14 @@ fun Modifier.liquidGlass(
 }
 
 /**
- * Immediate spring press bounce + crisp haptic tick for tactile Apple-style touch confidence.
+ * Immediate spring press bounce + crisp haptic/SFX feedback for tactile Apple-style touch confidence.
+ * Runs purely on the GPU `graphicsLayer` with zero relayout overhead.
  */
 fun Modifier.tactilePress(
     enabled: Boolean = true,
     scaleDown: Float = 0.94f,
     hapticOnClick: Boolean = true,
+    cue: FeedbackCue = FeedbackCue.SOFT_TICK,
     onClick: () -> Unit,
 ): Modifier = composed {
     val context = LocalContext.current
@@ -149,7 +152,7 @@ fun Modifier.tactilePress(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 560f),
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 560f),
         label = "tactile_scale",
     )
     this
@@ -162,9 +165,58 @@ fun Modifier.tactilePress(
             indication = null,
             enabled = enabled,
             onClick = {
+                if (hapticOnClick) {
+                    when (cue) {
+                        FeedbackCue.SOFT_TICK -> Haptics.tick(context)
+                        FeedbackCue.WARM_CLICK -> Haptics.click(context)
+                        FeedbackCue.GENTLE_CONFIRM -> Haptics.success(context)
+                        FeedbackCue.SCRUB_DETENT -> Haptics.scrubDetent(context)
+                        FeedbackCue.TOGGLE_ON -> Haptics.toggle(context, true)
+                        FeedbackCue.TOGGLE_OFF -> Haptics.toggle(context, false)
+                    }
+                }
+                onClick()
+            },
+        )
+}
+
+/**
+ * Combined tap + long-press modifier with GPU spring bounce and crisp distinct haptic cues.
+ */
+fun Modifier.tactileCombinedPress(
+    enabled: Boolean = true,
+    scaleDown: Float = 0.965f,
+    hapticOnClick: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val context = LocalContext.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) scaleDown else 1f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 560f),
+        label = "tactile_combined_scale",
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .combinedClickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = {
                 if (hapticOnClick) Haptics.tick(context)
                 onClick()
             },
+            onLongClick = if (onLongClick != null) {
+                {
+                    Haptics.click(context)
+                    onLongClick()
+                }
+            } else null,
         )
 }
 

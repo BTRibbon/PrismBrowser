@@ -46,8 +46,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
@@ -187,6 +189,7 @@ fun CustomPreviewCropOverlay(
                                             nx in left..right && ny in top..bottom -> DragMode.MOVE
                                             else -> DragMode.NONE
                                         }
+                                        if (dragMode != DragMode.NONE) Haptics.tick(context)
                                     },
                                     onDragEnd = { dragMode = DragMode.NONE },
                                     onDragCancel = { dragMode = DragMode.NONE },
@@ -290,8 +293,7 @@ fun CustomPreviewCropOverlay(
                                 .clip(Radius.pill)
                                 .background(if (active) colors.accent else Color(0xFF222226))
                                 .border(1.dp, if (active) colors.accent else Color(0xFF34343A), Radius.pill)
-                                .clickable {
-                                    Haptics.tick(context)
+                                .tactilePress(scaleDown = 0.92f) {
                                     applyAspect(preset)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -318,7 +320,7 @@ fun CustomPreviewCropOverlay(
                             .weight(1f)
                             .clip(Radius.pill)
                             .background(Color(0xFF222226))
-                            .clickable(onClick = onCancel)
+                            .tactilePress(scaleDown = 0.94f, onClick = onCancel)
                             .padding(vertical = 13.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -336,8 +338,7 @@ fun CustomPreviewCropOverlay(
                             .weight(1.4f)
                             .clip(Radius.pill)
                             .background(colors.accent)
-                            .clickable {
-                                Haptics.success(context)
+                            .tactilePress(scaleDown = 0.94f, cue = FeedbackCue.GENTLE_CONFIRM) {
                                 onSave(left, top, right, bottom)
                             }
                             .padding(vertical = 13.dp),

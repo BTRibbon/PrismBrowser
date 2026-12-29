@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.res.stringResource
 import app.simplifymy.browser.R
 import androidx.compose.foundation.background
@@ -101,6 +102,7 @@ import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
@@ -112,6 +114,7 @@ import dev.chrisbanes.haze.hazeSource
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.SavedTabPreview
 import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactileCombinedPress
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
@@ -585,7 +588,7 @@ private fun GroupFolderCard(
                 if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
                 RoundedCornerShape(18.dp),
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .tactileCombinedPress(scaleDown = 0.965f, onLongClick = onLongClick, onClick = onClick)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -661,7 +664,7 @@ private fun TabletGroupRow(
                 if (selected) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
                 RoundedCornerShape(12.dp),
             )
-            .combinedClickable(onClick = onClick, onLongClick = onEdit)
+            .tactileCombinedPress(scaleDown = 0.965f, onLongClick = onEdit, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -790,7 +793,7 @@ private fun TabGroupDetailContent(
                         modifier = Modifier
                             .clip(Radius.pill)
                             .background(colors.background)
-                            .clickable {
+                            .tactilePress(scaleDown = 0.92f) {
                                 selectedIds = if (selectedIds.size == tabs.size) emptySet() else tabs.map { it.tab.id }.toSet()
                             }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -889,7 +892,7 @@ private fun TabGroupDetailContent(
                                 .clip(Radius.pill)
                                 .background(colors.surfaceAlt)
                                 .border(1.dp, colors.hairline, Radius.pill)
-                                .clickable { showSortMenu = true }
+                                .tactilePress(scaleDown = 0.92f) { showSortMenu = true }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -921,7 +924,7 @@ private fun TabGroupDetailContent(
                                 .clip(Radius.pill)
                                 .background(colors.surfaceAlt)
                                 .border(1.dp, colors.hairline, Radius.pill)
-                                .clickable { showGridMenu = true }
+                                .tactilePress(scaleDown = 0.92f) { showGridMenu = true }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1146,7 +1149,7 @@ private fun TabGroupDetailContent(
                                     Haptics.click(context)
                                     selectedIds = selectedIds + item.tab.id
                                 },
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
                             )
                         }
                     }
@@ -1211,7 +1214,7 @@ private fun TabGroupDetailContent(
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(colors.background)
-                                    .clickable { showBulkMore = true },
+                                    .tactilePress(scaleDown = 0.88f) { showBulkMore = true },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(BrowserIcons.More, contentDescription = "More", tint = colors.text, modifier = Modifier.size(18.dp))
@@ -1394,8 +1397,7 @@ private fun HydratePreviewChoiceDialog(
                     .clip(Radius.control)
                     .background(colors.background)
                     .border(1.dp, colors.accent.copy(alpha = 0.5f), Radius.control)
-                    .clickable {
-                        Haptics.click(context)
+                    .tactilePress(scaleDown = 0.97f, cue = FeedbackCue.WARM_CLICK) {
                         onSelect(true)
                     }
                     .padding(12.dp),
@@ -1409,8 +1411,7 @@ private fun HydratePreviewChoiceDialog(
                     .clip(Radius.control)
                     .background(colors.background)
                     .border(1.dp, colors.hairline, Radius.control)
-                    .clickable {
-                        Haptics.click(context)
+                    .tactilePress(scaleDown = 0.97f, cue = FeedbackCue.WARM_CLICK) {
                         onSelect(false)
                     }
                     .padding(12.dp),
@@ -1441,8 +1442,8 @@ private fun SavedTabGridCard(
     val colors = BrowserTheme.colors
     val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
     val locked = item.tab.parsedPreviewMode.isCustomLocked
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
-    var loadedBitmap by remember(item.tab.previewKey) { mutableStateOf<Bitmap?>(null) }
+    val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
+    val loadedBitmapRef = remember(item.tab.previewKey) { arrayOfNulls<Bitmap>(1) }
 
     Column(
         modifier = modifier
@@ -1450,7 +1451,7 @@ private fun SavedTabGridCard(
             .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
-            .clickable { onClick(cardBounds, loadedBitmap) },
+            .tactilePress(scaleDown = 0.965f, hapticOnClick = false) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
     ) {
         Box(
             modifier = Modifier
@@ -1458,7 +1459,7 @@ private fun SavedTabGridCard(
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
                 .onGloballyPositioned {
                     val b = it.boundsInRoot()
-                    cardBounds = b
+                    cardBoundsRef[0] = b
                     if (b.width > 10f && b.height > 10f) onBoundsMeasured(b)
                 }
                 .clip(shape)
@@ -1473,7 +1474,7 @@ private fun SavedTabGridCard(
                 targetWidthPx = targetWidthPx,
                 fallbackUrl = item.tab.url,
                 modifier = Modifier.fillMaxSize(),
-                onBitmapLoaded = { loadedBitmap = it },
+                onBitmapLoaded = { loadedBitmapRef[0] = it },
             )
             if (!multiSelect && isActiveOpen && columns <= 4) {
                 Box(
@@ -1585,7 +1586,7 @@ private fun BulkDockButton(
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (primary) colors.accent else colors.background)
-            .clickable(onClick = onClick)
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
@@ -1743,7 +1744,7 @@ private fun GroupsEmptyCallout(
                 modifier = Modifier
                     .clip(Radius.pill)
                     .background(colors.accent)
-                    .clickable(onClick = onCreateGroup)
+                    .tactilePress(scaleDown = 0.94f, cue = FeedbackCue.WARM_CLICK, onClick = onCreateGroup)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 Text("Create Group", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
@@ -1753,7 +1754,7 @@ private fun GroupsEmptyCallout(
                     .clip(Radius.pill)
                     .background(colors.surfaceAlt)
                     .border(1.dp, colors.hairline, Radius.pill)
-                    .clickable(onClick = onImport)
+                    .tactilePress(scaleDown = 0.94f, onClick = onImport)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 Text("Import", style = BrowserTheme.type.label, color = colors.text, maxLines = 1, softWrap = false)
@@ -1782,13 +1783,14 @@ private fun GroupEditorDialog(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(GROUP_PALETTE) { swatch ->
                 val picked = swatch == color
+                val swatchSize by animateDpAsState(if (picked) 30.dp else 26.dp, label = "grp_swatch")
                 Box(
                     Modifier
-                        .size(if (picked) 30.dp else 26.dp)
+                        .size(swatchSize)
                         .clip(CircleShape)
                         .background(Color(swatch))
                         .border(2.dp, if (picked) colors.text else Color.Transparent, CircleShape)
-                        .clickable { color = swatch },
+                        .tactilePress(scaleDown = 0.84f) { color = swatch },
                 )
             }
         }
@@ -1835,14 +1837,14 @@ internal fun GroupPickerSheet(
             if (creating) {
                 InputField(newName, { newName = it }, "New group name", Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    Box(Modifier.clip(Radius.pill).background(colors.surfaceAlt).clickable { creating = false }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Box(Modifier.clip(Radius.pill).background(colors.surfaceAlt).tactilePress(scaleDown = 0.92f) { creating = false }.padding(horizontal = 14.dp, vertical = 8.dp)) {
                         Text("Cancel", style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
                     }
                     Box(
                         Modifier
                             .clip(Radius.pill)
                             .background(colors.accent)
-                            .clickable {
+                            .tactilePress(scaleDown = 0.92f, cue = FeedbackCue.WARM_CLICK) {
                                 if (newName.isNotBlank()) {
                                     onCreateGroup(newName.trim(), newColor) { createdId ->
                                         if (multiSelect) {
@@ -1866,7 +1868,7 @@ internal fun GroupPickerSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceAlt)
-                        .clickable { creating = true }
+                        .tactilePress(scaleDown = 0.97f) { creating = true }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1884,7 +1886,7 @@ internal fun GroupPickerSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (checked) colors.accent.copy(alpha = 0.14f) else colors.surfaceAlt)
-                            .clickable {
+                            .tactilePress(scaleDown = 0.975f) {
                                 if (multiSelect) {
                                     selected = if (checked) selected - summary.group.id else selected + summary.group.id
                                 } else {
@@ -1909,7 +1911,7 @@ internal fun GroupPickerSheet(
                         .fillMaxWidth()
                         .clip(Radius.pill)
                         .background(if (selected.isEmpty()) colors.surfaceAlt else colors.accent)
-                        .clickable(enabled = selected.isNotEmpty()) { onConfirm(selected) }
+                        .tactilePress(enabled = selected.isNotEmpty(), scaleDown = 0.96f, cue = FeedbackCue.GENTLE_CONFIRM) { onConfirm(selected) }
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {

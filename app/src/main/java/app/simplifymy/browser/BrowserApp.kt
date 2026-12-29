@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Context
 import app.simplifymy.browser.core.adblock.AdBlocker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -83,6 +84,7 @@ class BrowserApp : Application() {
                 )
             }
             scope.launch { settings.ensureV13LayoutDefaults() }
+            scope.launch(Dispatchers.IO) { runCatching { feedbackEngine } }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
             scope.launch {
                 if (settings.settings.first().restoreTabs) runCatching { tabsUseCases.restore(sessionStorage) }

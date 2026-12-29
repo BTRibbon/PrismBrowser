@@ -24,6 +24,8 @@ import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import mozilla.components.support.ktx.kotlin.tryGetHostFromUrl
 
 class ImageLoaders(
@@ -86,8 +88,10 @@ fun TabThumbnail(
     onBitmapLoaded: ((Bitmap?) -> Unit)? = null,
 ) {
     val loaders = LocalImageLoaders.current
-    val versions by loaders.thumbnailVersions.collectAsState()
-    val thumbnail by produceState<Bitmap?>(null, tabId, versions[tabId]) {
+    val version by remember(tabId, loaders) {
+        loaders.thumbnailVersions.map { it[tabId] ?: 0 }.distinctUntilChanged()
+    }.collectAsState(initial = loaders.thumbnailVersions.value[tabId] ?: 0)
+    val thumbnail by produceState<Bitmap?>(null, tabId, version) {
         loaders.thumbnail(tabId, private)?.let {
             value = it
             onBitmapLoaded?.invoke(it)
@@ -108,8 +112,9 @@ fun SavedTabPreview(
     onBitmapLoaded: ((Bitmap?) -> Unit)? = null,
 ) {
     val loaders = LocalImageLoaders.current
-    val versions by loaders.savedPreviewVersions.collectAsState()
-    val version = versions[previewKey] ?: 0
+    val version by remember(previewKey, loaders) {
+        loaders.savedPreviewVersions.map { it[previewKey] ?: 0 }.distinctUntilChanged()
+    }.collectAsState(initial = loaders.savedPreviewVersions.value[previewKey] ?: 0)
     val bitmap by produceState<Bitmap?>(null, previewKey, targetWidthPx, version) {
         val loaded = loaders.savedPreview(previewKey, targetWidthPx)
         value = loaded

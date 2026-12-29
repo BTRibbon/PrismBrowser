@@ -52,9 +52,11 @@ import app.simplifymy.browser.core.importexport.TabImportParser
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.Screen
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
@@ -237,7 +239,7 @@ fun ImportTabsScreen(
                                 .clip(Radius.pill)
                                 .background(colors.surfaceAlt)
                                 .border(1.dp, colors.hairline, Radius.pill)
-                                .clickable { applyParsed(rawText) }
+                                .tactilePress(scaleDown = 0.92f) { applyParsed(rawText) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text(stringResource(R.string.import_parse), style = BrowserTheme.type.meta, color = colors.accent, maxLines = 1, softWrap = false)
@@ -299,7 +301,7 @@ fun ImportTabsScreen(
                             stringResource(if (selectedIndices.size == migrationData.tabGroups.size) R.string.tab_groups_none else R.string.tab_groups_all),
                             style = BrowserTheme.type.meta,
                             color = colors.accent,
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.tactilePress(scaleDown = 0.92f) {
                                 selectedIndices = if (selectedIndices.size == migrationData.tabGroups.size) emptySet() else migrationData.tabGroups.indices.toSet()
                             },
                         )
@@ -313,8 +315,7 @@ fun ImportTabsScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (checked) colors.accent.copy(alpha = 0.12f) else colors.surface)
                             .border(1.dp, if (checked) colors.accent.copy(alpha = 0.45f) else colors.hairline, RoundedCornerShape(12.dp))
-                            .clickable {
-                                Haptics.tick(context)
+                            .tactilePress(scaleDown = 0.975f) {
                                 selectedIndices = if (checked) selectedIndices - index else selectedIndices + index
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -353,7 +354,7 @@ fun ImportTabsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { showGuide = !showGuide },
+                        modifier = Modifier.fillMaxWidth().tactilePress(scaleDown = 0.985f) { showGuide = !showGuide },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(stringResource(R.string.import_guide_title), style = BrowserTheme.type.label, color = colors.text, modifier = Modifier.weight(1f))
@@ -388,9 +389,12 @@ fun ImportTabsScreen(
                         .fillMaxWidth()
                         .clip(Radius.pill)
                         .background(if (!importing && (chosenGroups.isNotEmpty() || totalItems > 0)) colors.accent else colors.surfaceAlt)
-                        .clickable(enabled = !importing && (chosenGroups.isNotEmpty() || totalItems > 0)) {
+                        .tactilePress(
+                            enabled = !importing && (chosenGroups.isNotEmpty() || totalItems > 0),
+                            scaleDown = 0.96f,
+                            cue = FeedbackCue.GENTLE_CONFIRM,
+                        ) {
                             importing = true
-                            Haptics.success(context)
                             scope.launch {
                                 val res = FullMigrationImporter(context.components).importAll(chosenData)
                                 importing = false
@@ -429,7 +433,7 @@ private fun ImportActionPill(
             .clip(Radius.pill)
             .background(if (primary) colors.accent else colors.surfaceAlt)
             .border(1.dp, if (primary) colors.accent else colors.hairline, Radius.pill)
-            .clickable(onClick = onClick)
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),

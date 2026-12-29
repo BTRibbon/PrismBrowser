@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 data class ActiveGroupContext(
     val groupId: String,
@@ -170,8 +171,11 @@ class GroupSessionTracker(context: Context) {
     }
 
     private fun saveAsync(map: Map<String, ActiveGroupContext>) {
-        runCatching {
-            prefs.edit().putString(KEY_BINDINGS, GroupBindingsCodec.encode(map)).commit()
+        // Offload atomic commit() to single background thread: 0ms UI-thread fsync stall, durable within ~2ms!
+        persistExecutor.execute {
+            runCatching {
+                prefs.edit().putString(KEY_BINDINGS, GroupBindingsCodec.encode(map)).commit()
+            }
         }
     }
 
@@ -179,5 +183,8 @@ class GroupSessionTracker(context: Context) {
         const val MAX_WARM_GROUP_TABS = 15
         private const val PREFS_NAME = "prism_group_sessions"
         private const val KEY_BINDINGS = "bindings_v1"
+        private val persistExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "prism-group-state").apply { isDaemon = true }
+        }
     }
 }

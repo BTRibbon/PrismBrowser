@@ -3,6 +3,7 @@ package app.simplifymy.browser.feature.tabgroups
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import app.simplifymy.browser.core.tabgroups.UrlNormalizer
 import app.simplifymy.browser.ui.component.BitmapImage
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
@@ -239,14 +241,14 @@ fun QuickSaveGroupSheet(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(GROUP_PALETTE) { colorLong ->
                             val picked = newGroupColor == colorLong
+                            val sz by animateDpAsState(if (picked) 28.dp else 24.dp, label = "qs_swatch")
                             Box(
                                 Modifier
-                                    .size(if (picked) 28.dp else 24.dp)
+                                    .size(sz)
                                     .clip(CircleShape)
                                     .background(Color(colorLong))
                                     .border(2.dp, if (picked) colors.text else Color.Transparent, CircleShape)
-                                    .clickable {
-                                        Haptics.tick(context)
+                                    .tactilePress(scaleDown = 0.84f) {
                                         newGroupColor = colorLong
                                     },
                             )
@@ -260,7 +262,7 @@ fun QuickSaveGroupSheet(
                             modifier = Modifier
                                 .clip(Radius.pill)
                                 .background(colors.background)
-                                .clickable {
+                                .tactilePress(scaleDown = 0.92f) {
                                     creatingGroup = false
                                     newGroupName = ""
                                 }
@@ -272,10 +274,9 @@ fun QuickSaveGroupSheet(
                             modifier = Modifier
                                 .clip(Radius.pill)
                                 .background(colors.accent)
-                                .clickable {
+                                .tactilePress(scaleDown = 0.92f, cue = FeedbackCue.WARM_CLICK) {
                                     val clean = newGroupName.trim()
                                     if (clean.isNotEmpty()) {
-                                        Haptics.click(context)
                                         onCreateGroup(clean, newGroupColor) { createdId ->
                                             selected = selected + createdId
                                         }
@@ -295,7 +296,7 @@ fun QuickSaveGroupSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceAlt)
-                        .clickable { creatingGroup = true }
+                        .tactilePress(scaleDown = 0.97f) { creatingGroup = true }
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -335,8 +336,7 @@ fun QuickSaveGroupSheet(
                                     if (isChecked) colors.accent.copy(alpha = 0.5f) else Color.Transparent,
                                     RoundedCornerShape(12.dp),
                                 )
-                                .clickable {
-                                    Haptics.tick(context)
+                                .tactilePress(scaleDown = 0.975f) {
                                     selected = if (isChecked) selected - summary.group.id else selected + summary.group.id
                                 }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -379,8 +379,11 @@ fun QuickSaveGroupSheet(
                     .fillMaxWidth()
                     .clip(Radius.pill)
                     .background(if (selected.isEmpty() && initialSelectedIds.isEmpty()) colors.surfaceAlt else colors.accent)
-                    .clickable(enabled = selected.isNotEmpty() || initialSelectedIds.isNotEmpty()) {
-                        Haptics.success(context)
+                    .tactilePress(
+                        enabled = selected.isNotEmpty() || initialSelectedIds.isNotEmpty(),
+                        scaleDown = 0.96f,
+                        cue = FeedbackCue.GENTLE_CONFIRM,
+                    ) {
                         onSave(selected, pinView)
                     }
                     .padding(vertical = 14.dp),
@@ -413,7 +416,7 @@ private fun CompactPillAction(
             .clip(Radius.pill)
             .background(if (active) colors.accent else colors.background)
             .border(1.dp, if (active) colors.accent else colors.hairline, Radius.pill)
-            .clickable(onClick = onClick)
+            .tactilePress(scaleDown = 0.92f, hapticOnClick = false, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),

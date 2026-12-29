@@ -32,8 +32,10 @@ import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Motion
 import app.simplifymy.browser.ui.theme.Radius
@@ -137,10 +139,7 @@ private fun QuickSaveButton(
         modifier = Modifier
             .size(if (compact) 34.dp else Space.hitTarget)
             .clip(Radius.pill)
-            .clickable(enabled = enabled) {
-                Haptics.click(context)
-                onClick()
-            }
+            .tactilePress(enabled = enabled, scaleDown = 0.84f, cue = FeedbackCue.WARM_CLICK, onClick = onClick)
             .semantics { contentDescription = "Save to Tab Groups" },
         contentAlignment = Alignment.Center,
     ) {
@@ -185,10 +184,7 @@ private fun TabCounter(count: Int, onClick: () -> Unit) {
         modifier = Modifier
             .size(Space.hitTarget)
             .clip(Radius.control)
-            .clickable {
-                Haptics.tick(context)
-                onClick()
-            }
+            .tactilePress(scaleDown = 0.86f, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

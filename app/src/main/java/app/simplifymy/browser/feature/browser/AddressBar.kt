@@ -97,8 +97,7 @@ fun AddressBar(
         modifier = modifier
             .height(Sizes.dropdown)
             .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
-            .clickable(enabled = !editing) {
-                Haptics.tick(context)
+            .tactilePress(enabled = !editing, scaleDown = 0.985f) {
                 onEditingChange(true)
             }
             .padding(start = Space.gutter, end = Space.base),
@@ -194,7 +193,7 @@ private fun LeadingMenu(
             modifier = Modifier
                 .size(Space.hitTarget - Space.base)
                 .clip(Radius.control)
-                .clickable(enabled = enabled) { open = true }
+                .tactilePress(enabled = enabled, scaleDown = 0.86f) { open = true }
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {

@@ -90,6 +90,7 @@ import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
@@ -433,7 +434,7 @@ fun TabSwitcherScreen(
                                     modifier = Modifier
                                         .clip(Radius.pill)
                                         .background(colors.background)
-                                        .clickable {
+                                        .tactilePress(scaleDown = 0.92f) {
                                             selectedTabIds = if (selectedTabIds.size == tabs.size) emptySet() else tabs.map { it.id }.toSet()
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -474,7 +475,7 @@ fun TabSwitcherScreen(
                                             .clip(Radius.pill)
                                             .background(colors.surfaceAlt)
                                             .border(1.dp, colors.hairline, Radius.pill)
-                                            .clickable { showColMenu = true }
+                                            .tactilePress(scaleDown = 0.92f) { showColMenu = true }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -574,7 +575,7 @@ fun TabSwitcherScreen(
                                                 }
                                             },
                                             onClose = { onClose(tab.id) },
-                                            modifier = Modifier.animateItem(),
+                                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
                                         )
                                     }
                                 }
@@ -634,8 +635,7 @@ fun TabSwitcherScreen(
                                                 .size(44.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(colors.background)
-                                                .clickable {
-                                                    Haptics.click(context)
+                                                .tactilePress(scaleDown = 0.88f, cue = FeedbackCue.WARM_CLICK) {
                                                     val ids = selectedTabIds.toList()
                                                     selectedTabIds = emptySet()
                                                     ids.forEach(onClose)
@@ -737,7 +737,7 @@ private fun GeneralDockButton(
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (primary) colors.accent else colors.background)
-            .clickable(onClick = onClick)
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
@@ -831,13 +831,13 @@ private fun TabCard(
 ) {
     val colors = BrowserTheme.colors
     val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
-    var cardBounds by remember { mutableStateOf<Rect?>(null) }
-    var loadedBitmap by remember(tab.id) { mutableStateOf<Bitmap?>(null) }
+    val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
+    val loadedBitmapRef = remember(tab.id) { arrayOfNulls<Bitmap>(1) }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
-            .clickable { onClick(cardBounds, loadedBitmap) },
+            .tactilePress(scaleDown = 0.965f, hapticOnClick = false) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
     ) {
         Box(
             modifier = Modifier
@@ -845,7 +845,7 @@ private fun TabCard(
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
                 .onGloballyPositioned {
                     val b = it.boundsInRoot()
-                    cardBounds = b
+                    cardBoundsRef[0] = b
                     if (b.width > 10f && b.height > 10f) onBoundsMeasured(b)
                 }
                 .clip(shape)
@@ -859,7 +859,7 @@ private fun TabCard(
                 tabId = tab.id,
                 private = tab.private,
                 modifier = Modifier.fillMaxSize(),
-                onBitmapLoaded = { loadedBitmap = it },
+                onBitmapLoaded = { loadedBitmapRef[0] = it },
             )
             if (multiSelect) {
                 Box(
@@ -877,7 +877,7 @@ private fun TabCard(
                         .size(if (columns >= 6) 18.dp else 22.dp)
                         .clip(CircleShape)
                         .background(Color(0xAA000000))
-                        .clickable(onClick = onClose),
+                        .tactilePress(scaleDown = 0.82f, onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -908,7 +908,7 @@ private fun TabCard(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onClose),
+                            .tactilePress(scaleDown = 0.82f, onClick = onClose),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(

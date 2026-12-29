@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
@@ -68,13 +69,13 @@ class PrismFeedbackEngine(
     private val hasAmplitudeControl = runCatching { vibrator?.hasAmplitudeControl() == true }.getOrDefault(false)
     private val isErmOnOffMotor = !supportsTick && !supportsClick && !supportsLowTick && !hasAmplitudeControl
 
-    private var soundPool: SoundPool? = null
-    private var softTickSoundId: Int = 0
-    private var warmClickSoundId: Int = 0
-    private var toggleOnSoundId: Int = 0
-    private var toggleOffSoundId: Int = 0
-    private var gentleConfirmSoundId: Int = 0
-    private var scrollTickSoundId: Int = 0
+    @Volatile private var soundPool: SoundPool? = null
+    @Volatile private var softTickSoundId: Int = 0
+    @Volatile private var warmClickSoundId: Int = 0
+    @Volatile private var toggleOnSoundId: Int = 0
+    @Volatile private var toggleOffSoundId: Int = 0
+    @Volatile private var gentleConfirmSoundId: Int = 0
+    @Volatile private var scrollTickSoundId: Int = 0
     private val loadedSoundIds = HashSet<Int>()
 
     private var lastHapticAtMs = 0L
@@ -82,7 +83,8 @@ class PrismFeedbackEngine(
     private var lastScrollSoundAtMs = 0L
 
     init {
-        initSoundPool()
+        // Offload WAV synthesis + SoundPool loading to a background thread so first tap NEVER stutters!
+        sfxExecutor.execute { initSoundPool() }
     }
 
     private fun initSoundPool() {
@@ -440,5 +442,8 @@ class PrismFeedbackEngine(
         private const val MIN_HAPTIC_INTERVAL_MS = 24L
         private const val MIN_SOUND_INTERVAL_MS = 32L
         private const val MIN_SCROLL_SOUND_INTERVAL_MS = 55L
+        private val sfxExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "prism-sfx-init").apply { isDaemon = true }
+        }
     }
 }

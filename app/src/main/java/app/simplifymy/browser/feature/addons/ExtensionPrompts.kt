@@ -27,6 +27,7 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.components
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.Checkbox
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
@@ -99,7 +100,7 @@ private fun PermissionsDialog(
         }
         if (askPrivate) {
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { private = !private }.padding(vertical = Space.base),
+                modifier = Modifier.fillMaxWidth().tactilePress(scaleDown = 0.98f) { private = !private }.padding(vertical = Space.base),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),
             ) {

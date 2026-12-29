@@ -44,6 +44,7 @@ import app.simplifymy.browser.ui.component.HeaderScreen
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.ListRow
 import app.simplifymy.browser.ui.component.SegmentedPicker
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
@@ -226,7 +227,7 @@ private fun RemoveDownloadDialog(download: DownloadState, onDismiss: () -> Unit,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(Radius.control)
-                    .clickable { deleteFile = !deleteFile }
+                    .tactilePress(scaleDown = 0.98f) { deleteFile = !deleteFile }
                     .padding(vertical = Space.base),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),

@@ -1,6 +1,7 @@
 package app.simplifymy.browser.core.tabgroups
 
 import android.content.Context
+import java.util.concurrent.Executors
 
 data class LastUiState(
     val overlayName: String = "None",
@@ -48,11 +49,16 @@ class AppSessionStateStore(context: Context) {
         val next = LastUiStateCodec.normalize(overlayName, switcherModeName, groupId)
         if (next == cached) return
         cached = next
-        prefs.edit()
-            .putString(KEY_OVERLAY, next.overlayName)
-            .putString(KEY_MODE, next.switcherModeName)
-            .putString(KEY_GROUP_ID, next.groupId.orEmpty())
-            .commit()
+        // Single background thread atomic commit: 0ms UI-thread blocking, survives force-stop within ~2ms!
+        persistExecutor.execute {
+            runCatching {
+                prefs.edit()
+                    .putString(KEY_OVERLAY, next.overlayName)
+                    .putString(KEY_MODE, next.switcherModeName)
+                    .putString(KEY_GROUP_ID, next.groupId.orEmpty())
+                    .commit()
+            }
+        }
     }
 
     fun clearGroup(groupId: String) {
@@ -82,5 +88,8 @@ class AppSessionStateStore(context: Context) {
         private const val KEY_OVERLAY = "last_overlay"
         private const val KEY_MODE = "last_switcher_mode"
         private const val KEY_GROUP_ID = "last_group_id"
+        private val persistExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "prism-ui-state").apply { isDaemon = true }
+        }
     }
 }

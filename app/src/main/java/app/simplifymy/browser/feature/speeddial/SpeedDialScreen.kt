@@ -54,6 +54,7 @@ import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.TabThumbnail
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
@@ -144,7 +145,7 @@ fun SpeedDialGrid(
                         },
                         onDrag = { change, amount ->
                             change.consume()
-                            drag.move(amount, gridState)
+                            if (drag.move(amount, gridState)) Haptics.scrubDetent(context)
                         },
                         onDragEnd = { drag.finish(onReorder) },
                         onDragCancel = { drag.finish(onReorder) },
@@ -191,22 +192,23 @@ private class TileDrag {
         travelled = 0f
     }
 
-    fun move(amount: Offset, grid: LazyGridState) {
-        val id = draggingId ?: return
+    fun move(amount: Offset, grid: LazyGridState): Boolean {
+        val id = draggingId ?: return false
         offset += amount
         travelled += amount.getDistance()
         val items = grid.layoutInfo.visibleItemsInfo
-        val dragged = items.firstOrNull { it.key == id } ?: return
+        val dragged = items.firstOrNull { it.key == id } ?: return false
         val center = dragged.offset.toOffset() + offset + Offset(dragged.size.width / 2f, dragged.size.height / 2f)
         val target = items.firstOrNull { info ->
             info.key != id && info.key is Long &&
                 center.x in info.offset.x.toFloat()..(info.offset.x + info.size.width).toFloat() &&
                 center.y in info.offset.y.toFloat()..(info.offset.y + info.size.height).toFloat()
-        } ?: return
+        } ?: return false
         val from = order.indexOfFirst { it.id == id }
         val to = order.indexOfFirst { it.id == target.key }
         order = order.toMutableList().apply { add(to, removeAt(from)) }
         offset += (dragged.offset - target.offset).toOffset()
+        return true
     }
 
     fun finish(onReorder: (List<SpeedDialTile>) -> Unit) {
@@ -307,7 +309,7 @@ private fun AddTile(style: SpeedDialStyle, onClick: () -> Unit) {
             .aspectRatio(if (style == SpeedDialStyle.Snapshot) SNAPSHOT_RATIO else 1f)
             .clip(tileShape())
             .background(BrowserTheme.colors.surface)
-            .combinedClickable(onClick = onClick),
+            .tactilePress(scaleDown = 0.94f, hapticOnClick = false, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

@@ -202,7 +202,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     var suppressOverlayAnim by remember { mutableStateOf(false) }
     var lastCardRect by remember { mutableStateOf<Rect?>(null) }
     val cardRectsByKey = remember { mutableMapOf<String, Rect>() }
-    var pageBounds by remember { mutableStateOf<Rect?>(null) }
+    val pageBoundsRef = remember { arrayOfNulls<Rect>(1) }
     var currentBgColor by remember { mutableStateOf(Color(0xFF0B0B0C)) }
     val morphHiddenKey = zoomRequest?.morphKey?.takeIf {
         val req = zoomRequest
@@ -382,7 +382,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 bitmap = cachedBmp,
                 cardRect = morphRect,
                 expanding = true,
-                targetRect = pageBounds,
+                targetRect = pageBoundsRef[0],
                 morphKey = saved.id,
                 resolveCardRect = { cardRectsByKey[saved.id] ?: morphRect },
                 fallbackTitle = saved.title.ifBlank { saved.domain },
@@ -467,7 +467,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     bitmap = bmp,
                     cardRect = resolvedRect,
                     expanding = false,
-                    targetRect = pageBounds,
+                    targetRect = pageBoundsRef[0],
                     morphKey = lookupKey,
                     resolveCardRect = { lookupKey?.let { cardRectsByKey[it] } ?: resolvedRect },
                 )
@@ -667,7 +667,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 onSubmit = {
                     if (it.trim().lowercase() in EXTENSIONS_SHORTCUTS) overlay = Overlay.Extensions else viewModel.submit(it)
                 },
-                onPageBoundsChanged = { pageBounds = it },
+                onPageBoundsChanged = { pageBoundsRef[0] = it },
             )
 
             // Frame-locked background parallax depth during TabZoomOverlay morph
@@ -748,7 +748,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     bitmap = cachedBmp,
                                     cardRect = morphRect,
                                     expanding = true,
-                                    targetRect = pageBounds,
+                                    targetRect = pageBoundsRef[0],
                                     morphKey = tabId,
                                     resolveCardRect = { cardRectsByKey[tabId] ?: morphRect },
                                     fallbackTitle = tabTitleText,

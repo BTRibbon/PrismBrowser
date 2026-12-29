@@ -1,5 +1,6 @@
 package app.simplifymy.browser.ui.component
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,10 +76,7 @@ private fun SettingRow(
             .heightIn(min = Space.hitTarget + 4.dp)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable {
-                        Haptics.tick(context)
-                        onClick()
-                    }
+                    Modifier.tactilePress(scaleDown = 0.985f, onClick = onClick)
                 } else {
                     Modifier
                 },
@@ -168,7 +166,7 @@ fun <T> DropdownSetting(
                 modifier = Modifier
                     .clip(Radius.control)
                     .background(colors.surface)
-                    .clickable { open = true }
+                    .tactilePress(scaleDown = 0.92f) { open = true }
                     .padding(start = Space.toolbarInset, end = Space.base, top = Space.base, bottom = Space.base),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -194,14 +192,14 @@ fun SwatchSetting(label: String, swatches: List<Color>, selected: Int, onSelect:
     Row(horizontalArrangement = Arrangement.spacedBy(Space.base), verticalAlignment = Alignment.CenterVertically) {
         swatches.forEachIndexed { index, color ->
             val chosen = index == selected
+            val swatchSize by animateDpAsState(if (chosen) 26.dp else 22.dp, label = "set_swatch")
             Box(
                 Modifier
-                    .size(if (chosen) 26.dp else 22.dp)
+                    .size(swatchSize)
                     .clip(Radius.pill)
                     .background(color)
                     .border(2.dp, if (chosen) BrowserTheme.colors.text else Color.Transparent, Radius.pill)
-                    .clickable {
-                        Haptics.tick(context)
+                    .tactilePress(scaleDown = 0.84f) {
                         onSelect(index)
                     },
             )
@@ -231,13 +229,14 @@ fun AppIconSetting(selected: AppIcon, hint: String, onSelect: (AppIcon) -> Unit)
         ) {
             AppIcon.entries.forEach { icon ->
                 val chosen = icon == selected
+                val iconSize by animateDpAsState(if (chosen) 26.dp else 22.dp, label = "app_icon_swatch")
                 Box(
                     Modifier
-                        .size(if (chosen) 26.dp else 22.dp)
+                        .size(iconSize)
                         .clip(Radius.pill)
                         .background(icon.background)
                         .border(2.dp, if (chosen) colors.text else Color.Transparent, Radius.pill)
-                        .clickable { onSelect(icon) },
+                        .tactilePress(scaleDown = 0.84f) { onSelect(icon) },
                 )
             }
         }
