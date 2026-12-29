@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -49,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +59,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,12 +78,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.simplifymy.browser.components
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.SavedTabInGroup
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.previews.HydrationProgress
+import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.PinchGridMath
 import app.simplifymy.browser.ui.component.BrowserDialog
@@ -88,6 +93,7 @@ import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
@@ -98,7 +104,11 @@ import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import mozilla.components.support.ktx.android.content.share
+import java.util.Locale
 
 @Composable
 fun TabGroupsHub(
@@ -436,7 +446,32 @@ private fun PhoneGroupsOverview(
                 GroupsEmptyCallout(onCreateGroup = onCreateGroup, onImport = onImport)
             }
         } else {
+            val overviewScrollStore = LocalContext.current.components.scrollPositionStore
+            val overviewKey = "groups_overview"
+            val initialOverviewPos = remember { overviewScrollStore.get(overviewKey) }
+            val overviewGrid = remember {
+                LazyGridState(initialOverviewPos?.first ?: 0, initialOverviewPos?.second ?: 0)
+            }
+            @OptIn(FlowPreview::class)
+            LaunchedEffect(overviewGrid) {
+                snapshotFlow { overviewGrid.firstVisibleItemIndex to overviewGrid.firstVisibleItemScrollOffset }
+                    .distinctUntilChanged()
+                    .debounce(100)
+                    .collect { (idx, off) ->
+                        if (groups.isNotEmpty()) overviewScrollStore.save(overviewKey, idx, off)
+                    }
+            }
+            DisposableEffect(overviewGrid) {
+                onDispose {
+                    overviewScrollStore.save(
+                        overviewKey,
+                        overviewGrid.firstVisibleItemIndex,
+                        overviewGrid.firstVisibleItemScrollOffset,
+                    )
+                }
+            }
             LazyVerticalGrid(
+                state = overviewGrid,
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(Space.toolbarInset),
@@ -874,9 +909,57 @@ private fun TabGroupDetailContent(
                 }
             }
 
-            val gridState = rememberLazyGridState()
+            val scrollStore = context.components.scrollPositionStore
+            val scrollKey = "group:${group.id}"
+            val initialSavedPos = remember(scrollKey) { scrollStore.get(scrollKey) }
+            val gridState = remember(scrollKey) {
+                LazyGridState(initialSavedPos?.first ?: 0, initialSavedPos?.second ?: 0)
+            }
+            var initializedKey by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(scrollKey, tabs.size) {
+                if (tabs.isNotEmpty() && initializedKey != scrollKey) {
+                    val saved = scrollStore.get(scrollKey)
+                    if (saved != null) {
+                        gridState.scrollToItem(
+                            saved.first.coerceIn(0, tabs.lastIndex),
+                            saved.second.coerceAtLeast(0),
+                        )
+                    } else {
+                        // Default to BOTTOM when entering a group for the first time!
+                        gridState.scrollToItem(tabs.lastIndex)
+                    }
+                    initializedKey = scrollKey
+                }
+            }
+
+            @OptIn(FlowPreview::class)
+            LaunchedEffect(scrollKey, gridState) {
+                snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                    .distinctUntilChanged()
+                    .debounce(100)
+                    .collect { (idx, off) ->
+                        if (initializedKey == scrollKey && tabs.isNotEmpty()) {
+                            scrollStore.save(scrollKey, idx, off)
+                        }
+                    }
+            }
+
+            DisposableEffect(scrollKey, gridState) {
+                onDispose {
+                    if (initializedKey == scrollKey) {
+                        scrollStore.save(
+                            scrollKey,
+                            gridState.firstVisibleItemIndex,
+                            gridState.firstVisibleItemScrollOffset,
+                        )
+                    }
+                }
+            }
+
             val latestTabs by rememberUpdatedState(tabs)
             val latestSelectedIds by rememberUpdatedState(selectedIds)
+            var suppressClickUntilMs by remember { mutableLongStateOf(0L) }
 
             // Long-press to select + drag across cards to multi-select!
             // Keys intentionally exclude selectedIds so gesture never cancels on first selection.
@@ -892,6 +975,7 @@ private fun TabGroupDetailContent(
                 }
                 detectDragGesturesAfterLongPress(
                     onDragStart = { startOffset ->
+                        suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 600L
                         val id = findTabIdAt(startOffset)
                         if (id != null) {
                             lastDraggedId = id
@@ -900,6 +984,7 @@ private fun TabGroupDetailContent(
                         }
                     },
                     onDrag = { change, _ ->
+                        suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 300L
                         val id = findTabIdAt(change.position)
                         if (id != null && id != lastDraggedId) {
                             lastDraggedId = id
@@ -909,8 +994,14 @@ private fun TabGroupDetailContent(
                             }
                         }
                     },
-                    onDragEnd = { lastDraggedId = null },
-                    onDragCancel = { lastDraggedId = null },
+                    onDragEnd = {
+                        suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
+                        lastDraggedId = null
+                    },
+                    onDragCancel = {
+                        suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
+                        lastDraggedId = null
+                    },
                 )
             }
 
@@ -952,11 +1043,17 @@ private fun TabGroupDetailContent(
                                 selected = isSelected,
                                 isActiveOpen = isActiveOpen,
                                 onClick = { rect ->
+                                    if (android.os.SystemClock.uptimeMillis() < suppressClickUntilMs) return@SavedTabGridCard
                                     if (multiSelect) {
                                         Haptics.tick(context)
                                         selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
                                     } else {
                                         Haptics.tick(context)
+                                        scrollStore.save(
+                                            scrollKey,
+                                            gridState.firstVisibleItemIndex,
+                                            gridState.firstVisibleItemScrollOffset,
+                                        )
                                         onOpenTab(item.tab, false, rect)
                                     }
                                 },
@@ -968,6 +1065,12 @@ private fun TabGroupDetailContent(
                             )
                         }
                     }
+
+                    GridScrollbarAndJumpOverlay(
+                        gridState = gridState,
+                        itemCount = tabs.size,
+                        bottomClearance = if (multiSelect) 84.dp else 16.dp,
+                    )
                 }
 
                 // Floating glass Bulk Action Dock (strictly narrow-row safe!)
@@ -1477,8 +1580,15 @@ private fun HydrationStatusBanner(
                     hydration.stage.startsWith("Rendering") -> stringResource(R.string.hydrating_rendering)
                     else -> hydration.stage
                 }
+                val isVi = Locale.getDefault().language == "vi"
+                val etaText = if (!hydration.paused) PreviewHydrator.formatEta(hydration.estimatedRemainingMs, isVi) else ""
+                val headerLine = if (etaText.isNotEmpty()) {
+                    "$localizedStage (${hydration.completed}/${hydration.total}) · $etaText"
+                } else {
+                    "$localizedStage (${hydration.completed}/${hydration.total})"
+                }
                 Text(
-                    "$localizedStage (${hydration.completed}/${hydration.total})",
+                    headerLine,
                     style = BrowserTheme.type.meta,
                     color = colors.text,
                     maxLines = 1,
@@ -1590,7 +1700,7 @@ private fun GroupEditorDialog(
 }
 
 @Composable
-private fun GroupPickerSheet(
+internal fun GroupPickerSheet(
     title: String,
     groups: List<TabGroupSummary>,
     multiSelect: Boolean,

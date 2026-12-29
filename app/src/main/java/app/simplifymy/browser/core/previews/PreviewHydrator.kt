@@ -1,6 +1,7 @@
 package app.simplifymy.browser.core.previews
 
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import app.simplifymy.browser.core.database.PreviewMode
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupDao
@@ -24,7 +25,10 @@ import mozilla.components.concept.fetch.Headers
 import mozilla.components.concept.fetch.MutableHeaders
 import mozilla.components.concept.fetch.Request
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToLong
 
 data class HydrationProgress(
     val active: Boolean = false,
@@ -33,20 +37,23 @@ data class HydrationProgress(
     val total: Int = 0,
     val currentTitle: String = "",
     val paused: Boolean = false,
+    val estimatedRemainingMs: Long? = null,
 )
 
 /**
- * 2-stage non-blocking preview hydrator:
- * - Stage 1 (Metadata): concurrent IO fetch of HTML `<head>` to extract `<title>` and `og:image`/`twitter:image`.
- *   Never overwrites existing AUTO_VIEWPORT, PINNED_VIEWPORT, CUSTOM_CROP, or CUSTOM_IMAGE previews.
- * - Stage 2 (Offscreen Gecko Render): publishes a live queue of URLs that an optional offscreen GeckoView
- *   renders one-at-a-time (8s timeout, pause/cancel supported) and unmounts immediately upon completion.
+ * 2-stage non-blocking, background-safe preview hydrator with ETA estimation:
+ * - Stage 1 (Metadata / OG image): concurrent IO fetch inside [scope] so it keeps running even
+ *   while the app is in the background. Never overwrites existing AUTO_VIEWPORT, PINNED_VIEWPORT,
+ *   CUSTOM_CROP, or CUSTOM_IMAGE previews.
+ * - Stage 2 (Offscreen Gecko Render): publishes a live queue of URLs that an optional offscreen
+ *   GeckoView renders one-at-a-time (pause/cancel/resume supported) and unmounts once done.
  */
 class PreviewHydrator(
     private val scope: CoroutineScope,
     private val client: Client,
     private val dao: TabGroupDao,
     private val previewStore: PermanentPreviewStore,
+    private val onHydrationStarted: (() -> Unit)? = null,
 ) {
     private val _progress = MutableStateFlow(HydrationProgress())
     val progress: StateFlow<HydrationProgress> = _progress.asStateFlow()
@@ -56,6 +63,35 @@ class PreviewHydrator(
 
     private val _paused = MutableStateFlow(false)
     private var metadataJob: Job? = null
+    private val renderedIds = ConcurrentHashMap.newKeySet<String>()
+
+    private var stageStartedMs = 0L
+    private var lastStepMs = 0L
+    private var ewmaMsPerItem = 0.0
+
+    private fun resetTiming(initialMsPerItem: Double) {
+        val now = SystemClock.elapsedRealtime()
+        stageStartedMs = now
+        lastStepMs = now
+        ewmaMsPerItem = initialMsPerItem
+    }
+
+    private fun computeEtaMs(completed: Int, total: Int): Long? {
+        val remaining = (total - completed).coerceAtLeast(0)
+        if (total <= 0) return null
+        if (remaining == 0) return 0L
+        val now = SystemClock.elapsedRealtime()
+        val avgMs = if (completed > 0) {
+            val cumulativeAvg = (now - stageStartedMs).coerceAtLeast(100L).toDouble() / completed.toDouble()
+            val stepDelta = (now - lastStepMs).coerceIn(50L, 15_000L).toDouble()
+            lastStepMs = now
+            ewmaMsPerItem = ewmaMsPerItem * 0.65 + stepDelta * 0.35
+            (cumulativeAvg * 0.55 + ewmaMsPerItem * 0.45).coerceAtLeast(150.0)
+        } else {
+            ewmaMsPerItem.coerceAtLeast(300.0)
+        }
+        return (remaining * avgMs).roundToLong().coerceAtLeast(0L)
+    }
 
     fun hydrateMetadataAsync(tabs: List<SavedTabEntity>? = null) {
         metadataJob?.cancel()
@@ -64,65 +100,89 @@ class PreviewHydrator(
                 .filter { PreviewOverwritePolicy.canMetadataOverwrite(it.parsedPreviewMode) }
             if (targets.isEmpty()) return@launch
 
+            resetTiming(initialMsPerItem = 1_500.0)
             _progress.value = HydrationProgress(
                 active = true,
                 stage = "Fetching previews",
                 completed = 0,
                 total = targets.size,
+                currentTitle = targets.first().title.ifBlank { targets.first().domain },
+                estimatedRemainingMs = computeEtaMs(0, targets.size),
             )
-            val semaphore = Semaphore(4)
-            var done = 0
-            try {
-                coroutineScope {
-                    targets.map { tab ->
-                        async {
-                            semaphore.withPermit {
-                                val meta = fetchMetadata(tab.url)
-                                if (meta.title != null && (tab.title.isBlank() || tab.title == tab.domain)) {
-                                    dao.updateTabTitle(tab.id, meta.title)
-                                }
-                                if (meta.imageUrl != null) {
-                                    val fresh = dao.findSavedTabById(tab.id)
-                                    if (fresh != null && PreviewOverwritePolicy.canMetadataOverwrite(fresh.parsedPreviewMode)) {
-                                        val bitmap = downloadBitmap(meta.imageUrl)
-                                        if (bitmap != null) {
-                                            try {
-                                                if (previewStore.saveTabPreview(fresh.previewKey, bitmap)) {
-                                                    dao.updatePreviewMetadata(
-                                                        fresh.id,
-                                                        PreviewMode.OG_IMAGE.name,
-                                                        System.currentTimeMillis(),
-                                                        0f,
-                                                    )
-                                                }
-                                            } finally {
-                                                bitmap.recycle()
-                                            }
-                                        }
-                                    }
-                                }
-                                done++
-                                _progress.value = HydrationProgress(
-                                    active = true,
-                                    stage = "Fetching previews",
-                                    completed = done,
-                                    total = targets.size,
-                                    currentTitle = meta.title ?: tab.title.ifBlank { tab.domain },
-                                )
-                            }
-                        }
-                    }.awaitAll()
-                }
-            } catch (_: CancellationException) {
-                // cleanly cancelled
-            } finally {
-                if (_renderQueue.value.isEmpty()) {
-                    _progress.value = HydrationProgress()
-                }
+            onHydrationStarted?.invoke()
+            runMetadataBatch(targets)
+            if (_renderQueue.value.isEmpty()) {
+                _progress.value = HydrationProgress()
             }
         }
     }
 
+    private suspend fun runMetadataBatch(targets: List<SavedTabEntity>): List<SavedTabEntity> {
+        val semaphore = Semaphore(3)
+        val done = AtomicInteger(0)
+        val stillMissing = ConcurrentHashMap.newKeySet<String>()
+        try {
+            coroutineScope {
+                targets.map { tab ->
+                    async {
+                        semaphore.withPermit {
+                            waitWhilePaused()
+                            val meta = fetchMetadata(tab.url)
+                            var savedImage = false
+                            if (meta.title != null && (tab.title.isBlank() || tab.title == tab.domain)) {
+                                dao.updateTabTitle(tab.id, meta.title)
+                            }
+                            if (meta.imageUrl != null) {
+                                val fresh = dao.findSavedTabById(tab.id)
+                                if (fresh != null && PreviewOverwritePolicy.canMetadataOverwrite(fresh.parsedPreviewMode)) {
+                                    val bitmap = downloadBitmap(meta.imageUrl)
+                                    if (bitmap != null) {
+                                        try {
+                                            if (previewStore.saveTabPreview(fresh.previewKey, bitmap)) {
+                                                dao.updatePreviewMetadata(
+                                                    fresh.id,
+                                                    PreviewMode.OG_IMAGE.name,
+                                                    System.currentTimeMillis(),
+                                                    0f,
+                                                )
+                                                savedImage = true
+                                            }
+                                        } finally {
+                                            if (!bitmap.isRecycled) bitmap.recycle()
+                                        }
+                                    }
+                                }
+                            }
+                            if (!savedImage) {
+                                stillMissing.add(tab.id)
+                            }
+                            val completed = done.incrementAndGet()
+                            _progress.value = HydrationProgress(
+                                active = true,
+                                stage = "Fetching previews",
+                                completed = completed,
+                                total = targets.size,
+                                currentTitle = meta.title ?: tab.title.ifBlank { tab.domain },
+                                paused = _paused.value,
+                                estimatedRemainingMs = computeEtaMs(completed, targets.size),
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+        } catch (_: CancellationException) {
+            return emptyList()
+        }
+        return targets.filter { it.id in stillMissing }
+    }
+
+    /**
+     * 2-phase background-safe preview loader:
+     * - If [onlyMissing] is true, Phase A runs lightweight IO metadata/og:image fetching first
+     *   (works even when app is backgrounded!), then Phase B queues only tabs still lacking a
+     *   preview for live offscreen GeckoView capture.
+     * - If [onlyMissing] is false, queues all unpinned eligible tabs directly for fresh render.
+     */
     fun startLiveRenderQueue(tabs: List<SavedTabEntity>, onlyMissing: Boolean = true) {
         val eligible = tabs.filter { tab ->
             if (onlyMissing) {
@@ -132,19 +192,67 @@ class PreviewHydrator(
             }
         }
         if (eligible.isEmpty()) return
+
+        metadataJob?.cancel()
+        renderedIds.clear()
         _paused.value = false
-        _renderQueue.value = eligible
-        _progress.value = HydrationProgress(
-            active = true,
-            stage = "Rendering live previews",
-            completed = 0,
-            total = eligible.size,
-            currentTitle = eligible.first().title.ifBlank { eligible.first().domain },
-        )
+
+        if (onlyMissing) {
+            resetTiming(initialMsPerItem = 1_500.0)
+            _progress.value = HydrationProgress(
+                active = true,
+                stage = "Fetching previews",
+                completed = 0,
+                total = eligible.size,
+                currentTitle = eligible.first().title.ifBlank { eligible.first().domain },
+                estimatedRemainingMs = computeEtaMs(0, eligible.size),
+            )
+            onHydrationStarted?.invoke()
+            metadataJob = scope.launch(Dispatchers.IO) {
+                val remaining = runMetadataBatch(eligible)
+                if (remaining.isEmpty()) {
+                    _progress.value = HydrationProgress()
+                    return@launch
+                }
+                resetTiming(initialMsPerItem = 3_500.0)
+                _renderQueue.value = remaining
+                _progress.value = HydrationProgress(
+                    active = true,
+                    stage = "Rendering live previews",
+                    completed = 0,
+                    total = remaining.size,
+                    currentTitle = remaining.first().title.ifBlank { remaining.first().domain },
+                    estimatedRemainingMs = computeEtaMs(0, remaining.size),
+                )
+            }
+        } else {
+            resetTiming(initialMsPerItem = 3_500.0)
+            _renderQueue.value = eligible
+            _progress.value = HydrationProgress(
+                active = true,
+                stage = "Rendering live previews",
+                completed = 0,
+                total = eligible.size,
+                currentTitle = eligible.first().title.ifBlank { eligible.first().domain },
+                estimatedRemainingMs = computeEtaMs(0, eligible.size),
+            )
+            onHydrationStarted?.invoke()
+        }
     }
+
+    fun isAlreadyRendered(tabId: String): Boolean = tabId in renderedIds
+
+    fun markRendered(tabId: String) {
+        renderedIds.add(tabId)
+    }
+
+    fun completedRenderedCount(): Int = renderedIds.size
 
     fun setPaused(paused: Boolean) {
         _paused.value = paused
+        if (!paused) {
+            lastStepMs = SystemClock.elapsedRealtime()
+        }
         _progress.value = _progress.value.copy(paused = paused)
     }
 
@@ -158,10 +266,12 @@ class PreviewHydrator(
             total = total,
             currentTitle = currentTitle,
             paused = _paused.value,
+            estimatedRemainingMs = computeEtaMs(completed, total),
         )
     }
 
     fun finishLiveRenderQueue() {
+        renderedIds.clear()
         _renderQueue.value = emptyList()
         _paused.value = false
         _progress.value = HydrationProgress()
@@ -265,5 +375,19 @@ class PreviewHydrator(
         private val OG_IMAGE_REGEX = Regex("<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
         private val OG_IMAGE_REV_REGEX = Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image[\"']", RegexOption.IGNORE_CASE)
         private val TWITTER_IMAGE_REGEX = Regex("<meta[^>]+(?:name|property)=[\"']twitter:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+
+        fun formatEta(ms: Long?, isVietnamese: Boolean): String {
+            if (ms == null) return ""
+            val totalSec = (ms / 1000L).coerceAtLeast(0L)
+            if (totalSec < 2L) return if (isVietnamese) "~1 giây" else "~1s"
+            val hours = totalSec / 3600L
+            val minutes = (totalSec % 3600L) / 60L
+            val seconds = totalSec % 60L
+            return when {
+                hours > 0 -> if (isVietnamese) "~$hours giờ $minutes phút" else "~${hours}h ${minutes}m"
+                minutes > 0 -> if (isVietnamese) "~$minutes phút $seconds giây" else "~${minutes}m ${seconds}s"
+                else -> if (isVietnamese) "~$seconds giây" else "~${seconds}s"
+            }
+        }
     }
 }

@@ -28,6 +28,8 @@ private fun icon(pathData: String, filled: Boolean = false): ImageVector =
 object BrowserIcons {
     val Back = icon("M12 4L6 10L12 16")
     val Forward = icon("M8 4L14 10L8 16")
+    val ArrowUp = icon("M10 15V5M5.5 9.5L10 5l4.5 4.5")
+    val ArrowDown = icon("M10 5v10M5.5 10.5L10 15l4.5-4.5")
     val Reload = icon("M16 10a6 6 0 1 1-1.76-4.24M16 3.5v3.25h-3.25")
     val Close = icon("M5 5l10 10M15 5L5 15")
     val Search = icon("M9 3a6 6 0 1 0 0 12a6 6 0 1 0 0-12M13.5 13.5L17 17")

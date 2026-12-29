@@ -1,11 +1,17 @@
 package app.simplifymy.browser.feature.tabs
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,27 +26,33 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -53,16 +65,20 @@ import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
+import app.simplifymy.browser.components
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.tabgroups.PinchGridMath
 import app.simplifymy.browser.feature.browser.TabItem
 import app.simplifymy.browser.feature.browser.tabTitle
+import app.simplifymy.browser.feature.tabgroups.GroupPickerSheet
 import app.simplifymy.browser.feature.tabgroups.TabGroupsHub
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.MenuRow
@@ -72,6 +88,9 @@ import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 enum class TabSwitcherMode { Groups, Tabs, Private }
 
@@ -91,6 +110,8 @@ fun TabSwitcherScreen(
     onSelect: (tabId: String, cardRect: Rect?) -> Unit,
     onClose: (String) -> Unit,
     onNewTab: (private: Boolean) -> Unit,
+    onNewTabInGroup: (TabGroupEntity) -> Unit = {},
+    onSaveGeneralTabsToGroups: (tabs: List<TabItem>, groupIds: Set<String>, removeFromGeneral: Boolean) -> Unit = { _, _, _ -> },
     onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
@@ -101,11 +122,27 @@ fun TabSwitcherScreen(
 ) {
     var mode by remember(startMode) { mutableStateOf(startMode) }
     var showColMenu by remember { mutableStateOf(false) }
+    var selectedTabIds by remember { mutableStateOf(setOf<String>()) }
+    var pickerRemoveFromGeneral by remember { mutableStateOf<Boolean?>(null) }
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
+    val activeGroup by groupsViewModel.activeGroup.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = BrowserTheme.colors
     val currentColumns by rememberUpdatedState(generalColumns.coerceIn(PinchGridMath.MIN_COLUMNS, PinchGridMath.MAX_COLUMNS))
-    BackHandler(onBack = onDismiss)
+    val multiSelect = mode != TabSwitcherMode.Groups && selectedTabIds.isNotEmpty()
+
+    LaunchedEffect(mode) {
+        selectedTabIds = emptySet()
+        pickerRemoveFromGeneral = null
+    }
+
+    BackHandler(enabled = true) {
+        when {
+            pickerRemoveFromGeneral != null -> pickerRemoveFromGeneral = null
+            multiSelect -> selectedTabIds = emptySet()
+            else -> onDismiss()
+        }
+    }
 
     LaunchedEffect(startMode, initialGroupId) {
         if (startMode == TabSwitcherMode.Groups && initialGroupId != null) {
@@ -162,7 +199,15 @@ fun TabSwitcherScreen(
             IconAction(
                 BrowserIcons.Plus,
                 stringResource(R.string.action_new_tab),
-                { onNewTab(mode == TabSwitcherMode.Private) },
+                {
+                    Haptics.tick(context)
+                    val openGroup = activeGroup
+                    if (mode == TabSwitcherMode.Groups && openGroup != null) {
+                        onNewTabInGroup(openGroup)
+                    } else {
+                        onNewTab(mode == TabSwitcherMode.Private)
+                    }
+                },
             )
         }
     }
@@ -194,9 +239,46 @@ fun TabSwitcherScreen(
                 TabSwitcherMode.Tabs, TabSwitcherMode.Private -> {
                     val tabs = if (mode == TabSwitcherMode.Private) privateTabs else normalTabs
                     val cols = currentColumns
-                    val grid = rememberLazyGridState(
-                        initialFirstVisibleItemIndex = tabs.indexOfFirst { it.id == selectedId }.coerceAtLeast(0),
-                    )
+                    val scrollStore = context.components.scrollPositionStore
+                    val scrollKey = if (mode == TabSwitcherMode.Private) "private_tabs" else "general_tabs"
+                    val initialPos = remember(scrollKey) { scrollStore.get(scrollKey) }
+                    val fallbackIndex = remember(scrollKey, selectedId) {
+                        tabs.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+                    }
+                    val grid = remember(scrollKey) {
+                        LazyGridState(
+                            firstVisibleItemIndex = initialPos?.first?.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+                                ?: fallbackIndex,
+                            firstVisibleItemScrollOffset = initialPos?.second ?: 0,
+                        )
+                    }
+
+                    @OptIn(FlowPreview::class)
+                    LaunchedEffect(scrollKey, grid) {
+                        snapshotFlow { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }
+                            .distinctUntilChanged()
+                            .debounce(100)
+                            .collect { (idx, off) ->
+                                if (tabs.isNotEmpty()) scrollStore.save(scrollKey, idx, off)
+                            }
+                    }
+
+                    DisposableEffect(scrollKey, grid) {
+                        onDispose {
+                            if (tabs.isNotEmpty()) {
+                                scrollStore.save(
+                                    scrollKey,
+                                    grid.firstVisibleItemIndex,
+                                    grid.firstVisibleItemScrollOffset,
+                                )
+                            }
+                        }
+                    }
+
+                    val latestTabs by rememberUpdatedState(tabs)
+                    val latestSelectedIds by rememberUpdatedState(selectedTabIds)
+                    var suppressClickUntilMs by remember { mutableLongStateOf(0L) }
+
                     val pinchModifier = Modifier.pointerInput(mode) {
                         awaitEachGesture {
                             var zoomAcc = 1f
@@ -222,95 +304,276 @@ fun TabSwitcherScreen(
                             }
                         }
                     }
+
+                    // Long-press to select + drag across cards to multi-select!
+                    val dragMultiSelectModifier = Modifier.pointerInput(mode, grid) {
+                        var lastDraggedId: String? = null
+                        fun findTabIdAt(pos: Offset): String? {
+                            val info = grid.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                val left = item.offset.x.toFloat()
+                                val top = item.offset.y.toFloat()
+                                pos.x in left..(left + item.size.width) && pos.y in top..(top + item.size.height)
+                            } ?: return null
+                            return info.key as? String ?: latestTabs.getOrNull(info.index)?.id
+                        }
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 600L
+                                val id = findTabIdAt(startOffset)
+                                if (id != null) {
+                                    lastDraggedId = id
+                                    Haptics.click(context)
+                                    selectedTabIds = latestSelectedIds + id
+                                }
+                            },
+                            onDrag = { change, _ ->
+                                suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 300L
+                                val id = findTabIdAt(change.position)
+                                if (id != null && id != lastDraggedId) {
+                                    lastDraggedId = id
+                                    if (id !in latestSelectedIds) {
+                                        Haptics.scrubDetent(context)
+                                        selectedTabIds = latestSelectedIds + id
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
+                                lastDraggedId = null
+                            },
+                            onDragCancel = {
+                                suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
+                                lastDraggedId = null
+                            },
+                        )
+                    }
+
                     Column(Modifier.fillMaxSize()) {
-                        // Compact 2×..8× grid zoom bar matching Tab Groups!
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = Space.toolbarInset, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
-                                style = BrowserTheme.type.meta,
-                                color = colors.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box {
-                                Row(
+                        if (multiSelect) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.surfaceAlt)
+                                    .padding(horizontal = Space.gutter, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), { selectedTabIds = emptySet() })
+                                Text(
+                                    stringResource(R.string.general_selected_count, selectedTabIds.size),
+                                    style = BrowserTheme.type.title,
+                                    color = colors.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                                )
+                                Box(
                                     modifier = Modifier
                                         .clip(Radius.pill)
-                                        .background(colors.surfaceAlt)
-                                        .border(1.dp, colors.hairline, Radius.pill)
-                                        .clickable { showColMenu = true }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        .background(colors.background)
+                                        .clickable {
+                                            selectedTabIds = if (selectedTabIds.size == tabs.size) emptySet() else tabs.map { it.id }.toSet()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
                                 ) {
-                                    Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                                    Text("${cols}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                                    Text(
+                                        stringResource(
+                                            if (selectedTabIds.size == tabs.size) R.string.general_select_none
+                                            else R.string.general_select_all,
+                                        ),
+                                        style = BrowserTheme.type.label,
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
                                 }
-                                DropdownMenu(
-                                    expanded = showColMenu,
-                                    onDismissRequest = { showColMenu = false },
-                                    shape = Radius.card,
-                                    containerColor = colors.surfaceAlt,
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
-                                ) {
-                                    (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
-                                        MenuRow(
-                                            label = stringResource(R.string.columns_format, col),
-                                            onClick = {
-                                                showColMenu = false
-                                                Haptics.tick(context)
-                                                onGeneralColumnsChange(col)
-                                            },
-                                            value = if (col == cols) "✓" else null,
-                                        )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                        } else {
+                            // Compact 2×..8× grid zoom bar matching Tab Groups!
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Space.toolbarInset, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
+                                    style = BrowserTheme.type.meta,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(Radius.pill)
+                                            .background(colors.surfaceAlt)
+                                            .border(1.dp, colors.hairline, Radius.pill)
+                                            .clickable { showColMenu = true }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                                        Text("${cols}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showColMenu,
+                                        onDismissRequest = { showColMenu = false },
+                                        shape = Radius.card,
+                                        containerColor = colors.surfaceAlt,
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
+                                    ) {
+                                        (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
+                                            MenuRow(
+                                                label = stringResource(R.string.columns_format, col),
+                                                onClick = {
+                                                    showColMenu = false
+                                                    Haptics.tick(context)
+                                                    onGeneralColumnsChange(col)
+                                                },
+                                                value = if (col == cols) "✓" else null,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        if (tabs.isEmpty()) {
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                EmptyState(stringResource(R.string.tabs_empty))
+                        Box(Modifier.weight(1f).fillMaxWidth().then(pinchModifier)) {
+                            if (tabs.isEmpty()) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    EmptyState(stringResource(R.string.tabs_empty))
+                                }
+                            } else {
+                                val spacing = when {
+                                    cols >= 6 -> 4.dp
+                                    cols >= 4 -> 7.dp
+                                    else -> 11.dp
+                                }
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(cols),
+                                    modifier = Modifier.fillMaxSize().then(dragMultiSelectModifier),
+                                    state = grid,
+                                    contentPadding = PaddingValues(
+                                        start = if (cols >= 6) 6.dp else Space.toolbarInset,
+                                        end = if (cols >= 6) 6.dp else Space.toolbarInset,
+                                        top = 4.dp,
+                                        bottom = if (multiSelect) 92.dp else 16.dp,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                                    verticalArrangement = Arrangement.spacedBy(spacing),
+                                ) {
+                                    items(tabs, key = { it.id }) { tab ->
+                                        val isSelected = tab.id in selectedTabIds
+                                        TabCard(
+                                            tab = tab,
+                                            columns = cols,
+                                            selected = tab.id == selectedId,
+                                            multiSelect = multiSelect,
+                                            checked = isSelected,
+                                            onClick = { rect ->
+                                                if (android.os.SystemClock.uptimeMillis() < suppressClickUntilMs) return@TabCard
+                                                if (multiSelect) {
+                                                    Haptics.tick(context)
+                                                    selectedTabIds = if (isSelected) selectedTabIds - tab.id else selectedTabIds + tab.id
+                                                } else {
+                                                    Haptics.tick(context)
+                                                    scrollStore.save(
+                                                        scrollKey,
+                                                        grid.firstVisibleItemIndex,
+                                                        grid.firstVisibleItemScrollOffset,
+                                                    )
+                                                    onSelect(tab.id, rect)
+                                                }
+                                            },
+                                            onClose = { onClose(tab.id) },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
+
+                                GridScrollbarAndJumpOverlay(
+                                    gridState = grid,
+                                    itemCount = tabs.size,
+                                    bottomClearance = if (multiSelect) 84.dp else 16.dp,
+                                )
                             }
-                        } else {
-                            val spacing = when {
-                                cols >= 6 -> 4.dp
-                                cols >= 4 -> 7.dp
-                                else -> 11.dp
-                            }
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(cols),
-                                modifier = Modifier.weight(1f).fillMaxWidth().then(pinchModifier),
-                                state = grid,
-                                contentPadding = PaddingValues(
-                                    start = if (cols >= 6) 6.dp else Space.toolbarInset,
-                                    end = if (cols >= 6) 6.dp else Space.toolbarInset,
-                                    top = 4.dp,
-                                    bottom = 16.dp,
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(spacing),
-                                verticalArrangement = Arrangement.spacedBy(spacing),
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = multiSelect,
+                                enter = slideInVertically { it } + fadeIn(),
+                                exit = slideOutVertically { it } + fadeOut(),
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp),
                             ) {
-                                items(tabs, key = { it.id }) { tab ->
-                                    TabCard(
-                                        tab = tab,
-                                        columns = cols,
-                                        selected = tab.id == selectedId,
-                                        onClick = { rect ->
-                                            Haptics.tick(context)
-                                            onSelect(tab.id, rect)
-                                        },
-                                        onClose = { onClose(tab.id) },
-                                        modifier = Modifier.animateItem(),
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(colors.surfaceAlt)
+                                        .border(1.dp, colors.hairline, RoundedCornerShape(18.dp))
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (mode == TabSwitcherMode.Tabs) {
+                                        GeneralDockButton(
+                                            icon = BrowserIcons.Layers,
+                                            label = stringResource(R.string.general_save_to_groups),
+                                            primary = false,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                Haptics.tick(context)
+                                                pickerRemoveFromGeneral = false
+                                            },
+                                        )
+                                        GeneralDockButton(
+                                            icon = BrowserIcons.Move,
+                                            label = stringResource(R.string.general_move_to_groups),
+                                            primary = true,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                Haptics.tick(context)
+                                                pickerRemoveFromGeneral = true
+                                            },
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colors.background)
+                                                .clickable {
+                                                    Haptics.click(context)
+                                                    val ids = selectedTabIds.toList()
+                                                    selectedTabIds = emptySet()
+                                                    ids.forEach(onClose)
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                BrowserIcons.Delete,
+                                                contentDescription = stringResource(R.string.general_close_selected),
+                                                tint = colors.text,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    } else {
+                                        GeneralDockButton(
+                                            icon = BrowserIcons.Delete,
+                                            label = "${stringResource(R.string.general_close_selected)} (${selectedTabIds.size})",
+                                            primary = true,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                Haptics.click(context)
+                                                val ids = selectedTabIds.toList()
+                                                selectedTabIds = emptySet()
+                                                ids.forEach(onClose)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -323,6 +586,60 @@ fun TabSwitcherScreen(
             Box(Modifier.fillMaxWidth().height(Sizes.hairline).background(colors.hairline.copy(alpha = 0.7f)))
             switcherBar()
         }
+    }
+
+    pickerRemoveFromGeneral?.let { removeAfterSave ->
+        val chosenTabs = normalTabs.filter { it.id in selectedTabIds }
+        GroupPickerSheet(
+            title = stringResource(
+                if (removeAfterSave) R.string.general_move_groups_title else R.string.general_save_groups_title,
+                chosenTabs.size,
+            ),
+            groups = groups,
+            multiSelect = true,
+            onCreateGroup = { name, color, cb ->
+                groupsViewModel.createGroup(name, color) { created -> cb(created.id) }
+            },
+            onConfirm = { targetGroupIds ->
+                if (targetGroupIds.isNotEmpty() && chosenTabs.isNotEmpty()) {
+                    onSaveGeneralTabsToGroups(chosenTabs, targetGroupIds, removeAfterSave)
+                    selectedTabIds = emptySet()
+                }
+                pickerRemoveFromGeneral = null
+            },
+            onDismiss = { pickerRemoveFromGeneral = null },
+        )
+    }
+}
+
+@Composable
+private fun GeneralDockButton(
+    icon: ImageVector,
+    label: String,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Row(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (primary) colors.accent else colors.background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(icon, contentDescription = label, tint = if (primary) colors.onAccent else colors.text, modifier = Modifier.size(15.dp))
+        Text(
+            label,
+            style = BrowserTheme.type.label,
+            color = if (primary) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -378,6 +695,8 @@ private fun TabCard(
     tab: TabItem,
     columns: Int,
     selected: Boolean,
+    multiSelect: Boolean = false,
+    checked: Boolean = false,
     onClick: (Rect?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -397,8 +716,8 @@ private fun TabCard(
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
                 .clip(shape)
                 .border(
-                    if (selected) 2.5.dp else 1.dp,
-                    if (selected) colors.accent else colors.hairline.copy(alpha = 0.75f),
+                    if (checked || (!multiSelect && selected)) 2.5.dp else 1.dp,
+                    if (checked || (!multiSelect && selected)) colors.accent else colors.hairline.copy(alpha = 0.75f),
                     shape,
                 ),
         ) {
@@ -407,7 +726,15 @@ private fun TabCard(
                 private = tab.private,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (columns >= 4) {
+            if (multiSelect) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (columns >= 6) 3.dp else 6.dp),
+                ) {
+                    Checkbox(checked = checked)
+                }
+            } else if (columns >= 4) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -441,19 +768,21 @@ private fun TabCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        BrowserIcons.Close,
-                        contentDescription = stringResource(R.string.action_close_tab),
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(14.dp),
-                    )
+                if (!multiSelect) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            BrowserIcons.Close,
+                            contentDescription = stringResource(R.string.action_close_tab),
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         } else if (columns <= 5) {

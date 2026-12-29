@@ -21,6 +21,7 @@ import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
+import app.simplifymy.browser.core.tabgroups.ScrollPositionStore
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
 import app.simplifymy.browser.ui.component.PrismFeedbackEngine
 import kotlinx.coroutines.CompletableDeferred
@@ -107,6 +108,8 @@ class Components(private val context: Context) {
 
     val groupSessionTracker by lazy { GroupSessionTracker(context) }
 
+    val scrollPositionStore by lazy { ScrollPositionStore(context) }
+
     val appIcons by lazy { AppIconManager(context) }
 
     val database by lazy { BrowserDatabase.create(context) }
@@ -138,7 +141,15 @@ class Components(private val context: Context) {
 
     val previewStore by lazy { PermanentPreviewStore(context) }
 
-    val previewHydrator by lazy { PreviewHydrator(scope, client, database.tabGroups(), previewStore) }
+    val previewHydrator by lazy {
+        PreviewHydrator(
+            scope = scope,
+            client = client,
+            dao = database.tabGroups(),
+            previewStore = previewStore,
+            onHydrationStarted = { PreviewHydrationService.startSafely(context) },
+        )
+    }
 
     val tabGroupRepository by lazy { TabGroupRepository(database.tabGroups(), previewStore, previewHydrator) }
 

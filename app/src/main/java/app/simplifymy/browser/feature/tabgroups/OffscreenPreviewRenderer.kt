@@ -16,16 +16,19 @@ import app.simplifymy.browser.components
 import app.simplifymy.browser.core.database.PreviewMode
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.previews.PreviewOverwritePolicy
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mozilla.components.concept.engine.EngineSession
 import kotlin.coroutines.resume
 
 /**
  * Mounted ONLY while `renderQueue` is non-empty!
- * Renders queued URLs sequentially in a non-interactive offscreen GeckoView, captures
- * permanent WebP previews, and releases 100% RAM immediately once done or paused/cancelled.
+ * Renders queued URLs sequentially in a non-interactive offscreen GeckoView, compresses & saves
+ * permanent WebP previews off the main thread (`Dispatchers.IO`), tracks rendered IDs to resume
+ * cleanly after recomposition/backgrounding, and releases 100% RAM immediately once done.
  */
 @Composable
 fun OffscreenPreviewRenderer(
@@ -52,21 +55,23 @@ fun OffscreenPreviewRenderer(
 
     LaunchedEffect(queue) {
         val total = queue.size
-        queue.forEachIndexed { index, tab ->
+        queue.forEach { tab ->
+            if (hydrator.isAlreadyRendered(tab.id)) return@forEach
             hydrator.waitWhilePaused()
-            hydrator.reportRenderStep(index, total, tab.title.ifBlank { tab.domain })
+            val doneBefore = hydrator.completedRenderedCount().coerceIn(0, total)
+            hydrator.reportRenderStep(doneBefore, total, tab.title.ifBlank { tab.domain })
 
             val loaded = withTimeoutOrNull(8_000L) {
                 loadAndWait(session, tab.url)
             } ?: false
 
             if (loaded) {
-                delay(1_200L)
+                delay(1_000L)
             } else {
-                delay(400L)
+                delay(350L)
             }
 
-            val fresh = dao.findSavedTabById(tab.id)
+            val fresh = withContext(Dispatchers.IO) { dao.findSavedTabById(tab.id) }
             if (fresh != null && PreviewOverwritePolicy.canAutoOverwrite(fresh.parsedPreviewMode)) {
                 val bitmap: Bitmap? = withTimeoutOrNull(2_500L) {
                     suspendCancellableCoroutine { cont ->
@@ -76,28 +81,41 @@ fun OffscreenPreviewRenderer(
                     }
                 }
                 if (bitmap != null && !bitmap.isRecycled) {
-                    try {
-                        if (previewStore.saveTabPreview(fresh.previewKey, bitmap)) {
-                            dao.updatePreviewMetadata(
-                                fresh.id,
-                                PreviewMode.AUTO_VIEWPORT.name,
-                                System.currentTimeMillis(),
-                                0f,
-                            )
+                    withContext(Dispatchers.IO) {
+                        try {
+                            if (previewStore.saveTabPreview(fresh.previewKey, bitmap)) {
+                                dao.updatePreviewMetadata(
+                                    fresh.id,
+                                    PreviewMode.AUTO_VIEWPORT.name,
+                                    System.currentTimeMillis(),
+                                    0f,
+                                )
+                            }
+                        } finally {
+                            if (!bitmap.isRecycled) bitmap.recycle()
                         }
-                    } finally {
-                        if (!bitmap.isRecycled) bitmap.recycle()
                     }
                 }
             }
-            hydrator.reportRenderStep(index + 1, total, tab.title.ifBlank { tab.domain })
+            hydrator.markRendered(tab.id)
+            hydrator.reportRenderStep(
+                hydrator.completedRenderedCount().coerceIn(0, total),
+                total,
+                tab.title.ifBlank { tab.domain },
+            )
         }
         hydrator.finishLiveRenderQueue()
     }
 
     Box(modifier = modifier.size(width = 360.dp, height = 600.dp).alpha(0f)) {
         AndroidView(
-            factory = { engineView.asView() },
+            factory = {
+                engineView.asView().apply {
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                }
+            },
             modifier = Modifier.size(width = 360.dp, height = 600.dp),
         )
     }

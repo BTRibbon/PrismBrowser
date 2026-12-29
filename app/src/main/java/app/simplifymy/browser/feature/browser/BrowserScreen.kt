@@ -58,6 +58,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.simplifymy.browser.R
+import app.simplifymy.browser.SPEED_DIAL_URL
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.database.SavedTabEntity
@@ -219,6 +220,42 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }.collectAsState(initial = emptyList())
 
     val close = { overlay = Overlay.None }
+
+    // Auto-save when a blank new tab opened inside a group navigates to a real URL.
+    LaunchedEffect(state.selectedTabId, state.url, state.title, activeGroupContext) {
+        val ctx = activeGroupContext ?: return@LaunchedEffect
+        val liveId = state.selectedTabId ?: return@LaunchedEffect
+        if (ctx.savedTabId.isEmpty() && state.url.isNotBlank() && state.url != SPEED_DIAL_URL && !state.private) {
+            groupsViewModel.savePageToGroups(
+                url = state.url,
+                title = state.title.ifBlank { state.url },
+                liveTabId = liveId,
+                selectedGroupIds = setOf(ctx.groupId),
+                liveBitmap = null,
+                pinCurrentView = false,
+            ) { saved ->
+                context.components.groupSessionTracker.bind(
+                    liveId,
+                    ctx.copy(savedTabId = saved.id),
+                )
+            }
+        }
+    }
+
+    val openNewTabInGroup: (TabGroupEntity) -> Unit = { group ->
+        val tracker = context.components.groupSessionTracker
+        val newId = context.components.tabsUseCases.addTab(SPEED_DIAL_URL, selectTab = true)
+        tracker.bind(
+            newId,
+            ActiveGroupContext(
+                groupId = group.id,
+                savedTabId = "",
+                groupName = group.name,
+                groupColorArgb = group.colorArgb,
+            ),
+        )
+        close()
+    }
 
     val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, _, cardRect ->
         if (cardRect != null) lastCardRect = cardRect
@@ -444,6 +481,15 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     overlay = Overlay.Groups
                 },
                 onQuickSave = openQuickSave,
+                onNewTabAction = {
+                    val g = activeGroupEntity
+                    if (g != null && !state.private) {
+                        openNewTabInGroup(g)
+                    } else {
+                        viewModel.captureThumbnail(engineView)
+                        viewModel.newTab(state.private)
+                    }
+                },
                 onTabs = {
                     if (activeGroupContext != null) {
                         openSwitcherWithMorph(Overlay.Groups, activeGroupContext.groupId)
@@ -509,6 +555,35 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         },
                         onClose = viewModel::closeTab,
                         onNewTab = { viewModel.newTab(it); close() },
+                        onNewTabInGroup = { group -> openNewTabInGroup(group) },
+                        onSaveGeneralTabsToGroups = { chosenTabs, targetGroupIds, removeFromGeneral ->
+                            val entries = chosenTabs
+                                .filter { !it.speedDial && it.url.isNotBlank() && it.url != SPEED_DIAL_URL }
+                                .map { Triple(it.id, it.url, it.title) }
+                            if (entries.isEmpty()) {
+                                notice = Notice("Không có trang web để lưu vào nhóm")
+                            } else {
+                                groupsViewModel.saveGeneralTabsToGroups(
+                                    entries = entries,
+                                    targetGroupIds = targetGroupIds,
+                                    bitmapProvider = { tabId ->
+                                        context.components.previewStore.peekCachedLiveBitmap(tabId)
+                                    },
+                                ) { count ->
+                                    if (removeFromGeneral) {
+                                        chosenTabs.forEach { viewModel.closeTab(it.id) }
+                                    }
+                                    Haptics.success(context)
+                                    notice = Notice(
+                                        if (removeFromGeneral) {
+                                            "Đã chuyển $count thẻ vào ${targetGroupIds.size} nhóm"
+                                        } else {
+                                            "Đã lưu $count thẻ vào ${targetGroupIds.size} nhóm"
+                                        },
+                                    )
+                                }
+                            }
+                        },
                         onOpenGroupUrl = { group, saved, openInNewTab, cardRect ->
                             openGroupTab(group, saved, openInNewTab, cardRect)
                         },
@@ -689,6 +764,7 @@ private fun BrowserChrome(
     onOpenActiveGroup: () -> Unit,
     onOpenAllGroups: () -> Unit,
     onQuickSave: () -> Unit,
+    onNewTabAction: () -> Unit,
     onTabs: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
@@ -767,10 +843,7 @@ private fun BrowserChrome(
             onOpenActiveGroup = onOpenActiveGroup,
             onSelect = onStripSelect,
             onClose = onStripClose,
-            onNewTab = {
-                viewModel.captureThumbnail(engineView)
-                viewModel.newTab(state.private)
-            },
+            onNewTab = onNewTabAction,
         )
     }
     val hasTopChrome = stripTop || top
@@ -828,10 +901,7 @@ private fun BrowserChrome(
                         activeGroup = activeGroup,
                         onBack = viewModel::goBack,
                         onForward = viewModel::goForward,
-                        onNewTab = {
-                            viewModel.captureThumbnail(engineView)
-                            viewModel.newTab(state.private)
-                        },
+                        onNewTab = onNewTabAction,
                         onTabs = onTabs,
                         onOpenAllGroups = onOpenAllGroups,
                         menu = {

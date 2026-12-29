@@ -123,6 +123,36 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
         }
     }
 
+    fun saveGeneralTabsToGroups(
+        entries: List<Triple<String, String, String>>, // (liveTabId, url, title)
+        targetGroupIds: Set<String>,
+        bitmapProvider: (String) -> Bitmap?,
+        onDone: ((Int) -> Unit)? = null,
+    ) {
+        if (entries.isEmpty() || targetGroupIds.isEmpty()) {
+            onDone?.invoke(0)
+            return
+        }
+        viewModelScope.launch {
+            var savedCount = 0
+            entries.forEach { (liveTabId, url, title) ->
+                val bmp = bitmapProvider(liveTabId)
+                runCatching {
+                    repo.savePageToGroups(
+                        url = url,
+                        title = title.ifBlank { url },
+                        liveTabId = liveTabId,
+                        selectedGroupIds = targetGroupIds,
+                        liveBitmap = bmp,
+                        pinCurrentView = false,
+                    )
+                    savedCount++
+                }
+            }
+            onDone?.invoke(savedCount)
+        }
+    }
+
     fun ensureSavedTab(url: String, title: String, liveTabId: String?, onDone: (SavedTabEntity) -> Unit) {
         viewModelScope.launch {
             val saved = repo.ensureSavedTab(url, title, liveTabId)

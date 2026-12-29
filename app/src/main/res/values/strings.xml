@@ -277,4 +277,20 @@
     <string name="load_preview_selected">Load preview (%1$d)</string>
     <string name="remove_from_group_count">Remove from group (%1$d)</string>
     <string name="delete_everywhere_count">Delete from all groups (%1$d)</string>
+    <string name="general_save_to_groups">Save to</string>
+    <string name="general_move_to_groups">Move to</string>
+    <string name="general_close_selected">Close</string>
+    <string name="general_selected_count">%1$d selected</string>
+    <string name="general_select_all">All</string>
+    <string name="general_select_none">None</string>
+    <string name="general_save_groups_title">Save %1$d tab(s) to groups</string>
+    <string name="general_move_groups_title">Move %1$d tab(s) to groups</string>
+    <string name="hydration_notif_channel">Preview Loading</string>
+    <string name="hydration_notif_title">Loading previews (%1$d/%2$d)</string>
+    <string name="hydration_notif_paused">Paused (%1$d/%2$d)</string>
+    <string name="hydration_pause">Pause</string>
+    <string name="hydration_resume">Resume</string>
+    <string name="hydration_eta_left">%1$s left</string>
+    <string name="jump_to_top">Jump to top</string>
+    <string name="jump_to_bottom">Jump to bottom</string>
 </resources>
