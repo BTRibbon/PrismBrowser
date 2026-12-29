@@ -71,10 +71,26 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
+            // Always-on built-in persistent webpage scroll restore across restarts & tab evictions
+            runCatching {
+                engine.installBuiltInWebExtension(
+                    id = PRISM_SCROLL_RESTORE_ID,
+                    url = "resource://android/assets/extensions/prism-scroll-restore/",
+                    onSuccess = { ext ->
+                        engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                    },
+                    onError = { _ -> },
+                )
+            }
             scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
             scope.launch {
                 if (settings.settings.first().restoreTabs) runCatching { tabsUseCases.restore(sessionStorage) }
+                // ONLY prune dead group bindings AFTER SessionStorage restore has actually populated store.state.tabs!
+                val aliveIds = store.state.tabs.map { it.id }.toSet()
+                if (aliveIds.isNotEmpty()) {
+                    groupSessionTracker.pruneDeadTabs(aliveIds)
+                }
                 tabsRestored.complete(Unit)
                 sessionStorage.autoSave(store).periodicallyInForeground().whenGoingToBackground().whenSessionsChange()
             }
@@ -105,5 +121,6 @@ class BrowserApp : Application() {
 
     private companion object {
         const val PRISM_ADBLOCK_ID = "prism-adblock@btr.com"
+        const val PRISM_SCROLL_RESTORE_ID = "prism-scroll-restore@btr.com"
     }
 }

@@ -351,11 +351,20 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    override fun onPause() {
+        super.onPause()
+        components.groupSessionTracker.flushSync()
+        components.appSessionState.flushSync()
+        components.scope.launch { runCatching { components.persistAllState() } }
+    }
+
     override fun onStop() {
         super.onStop()
         components.openedFromLink.value = false
         components.appIcons.flush()
-        components.scope.launch { runCatching { components.persistGroupTabStates() } }
+        components.groupSessionTracker.flushSync()
+        components.appSessionState.flushSync()
+        components.scope.launch { runCatching { components.persistAllState() } }
     }
 
     override fun onDestroy() {

@@ -21,6 +21,7 @@ import app.simplifymy.browser.core.settings.AppIconManager
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.SettingsRepository
+import app.simplifymy.browser.core.tabgroups.AppSessionStateStore
 import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
 import app.simplifymy.browser.core.tabgroups.ScrollPositionStore
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 import mozilla.components.browser.engine.gecko.GeckoEngine
 import mozilla.components.browser.engine.gecko.fetch.GeckoViewFetchClient
 import mozilla.components.browser.icons.BrowserIcons
@@ -110,6 +112,8 @@ class Components(private val context: Context) {
 
     val groupSessionTracker by lazy { GroupSessionTracker(context) }
 
+    val appSessionState by lazy { AppSessionStateStore(context) }
+
     val scrollPositionStore by lazy { ScrollPositionStore(context) }
 
     val tabStateVault by lazy { TabStateDiskVault(context, engine) }
@@ -118,10 +122,20 @@ class Components(private val context: Context) {
         val bindings = groupSessionTracker.bindings.value
         val tabs = store.state.tabs
         tabs.forEach { tab ->
-            val savedId = bindings[tab.id]?.savedTabId?.takeIf { it.isNotEmpty() } ?: return@forEach
+            if (tab.content.private) return@forEach
             val sessionState = tab.engineState.engineSessionState ?: return@forEach
-            tabStateVault.saveState(savedId, sessionState)
+            val savedId = bindings[tab.id]?.savedTabId?.takeIf { it.isNotEmpty() }
+            tabStateVault.saveState(savedId ?: tab.id, sessionState)
         }
+    }
+
+    suspend fun persistAllState() {
+        groupSessionTracker.flushSync()
+        appSessionState.flushSync()
+        withContext(Dispatchers.IO) {
+            runCatching { sessionStorage.save(store.state) }
+        }
+        runCatching { persistGroupTabStates() }
     }
 
     val appIcons by lazy { AppIconManager(context) }
@@ -257,11 +271,32 @@ class Components(private val context: Context) {
     }
 
     fun closeTab(id: String) {
+        val closedBinding = groupSessionTracker.get(id)
+        val closedPrivate = store.state.tabs.firstOrNull { it.id == id }?.content?.private == true
         groupSessionTracker.unbind(id)
         tabsUseCases.removeTab(id)
         if (store.state.selectedTabId != null) return
-        val next = store.state.tabs.lastOrNull { !it.content.private }
-        if (next != null) tabsUseCases.selectTab(next.id) else tabsUseCases.addTab(SPEED_DIAL_URL)
+        val aliveBindings = groupSessionTracker.bindings.value
+        val next = when {
+            closedPrivate -> store.state.tabs.lastOrNull { it.content.private }
+                ?: store.state.tabs.lastOrNull { !it.content.private }
+            closedBinding != null -> store.state.tabs.lastOrNull {
+                !it.content.private && aliveBindings[it.id]?.groupId == closedBinding.groupId
+            } ?: store.state.tabs.lastOrNull { !it.content.private && it.id !in aliveBindings }
+            else -> store.state.tabs.lastOrNull { !it.content.private && it.id !in aliveBindings }
+                ?: store.state.tabs.lastOrNull { !it.content.private }
+        }
+        if (next != null) {
+            tabsUseCases.selectTab(next.id)
+        } else {
+            val newId = tabsUseCases.addTab(SPEED_DIAL_URL, selectTab = true)
+            if (closedBinding != null) {
+                groupSessionTracker.bind(
+                    newId,
+                    closedBinding.copy(savedTabId = "", normalizedUrl = "", lastUsedAt = System.currentTimeMillis()),
+                )
+            }
+        }
     }
 
     val contextMenuUseCases by lazy { ContextMenuUseCases(store) }

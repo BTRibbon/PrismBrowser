@@ -100,10 +100,14 @@ import app.simplifymy.browser.ui.component.Snackbar
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import mozilla.components.concept.engine.EngineView
+import mozilla.components.lib.state.ext.flow
 import mozilla.components.support.ktx.android.content.share
 import java.io.File
 import kotlin.math.roundToInt
@@ -156,10 +160,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val renderQueue by groupsViewModel.renderQueue.collectAsStateWithLifecycle()
     val offerDefaultBrowser by viewModel.showDefaultBrowserOffer.collectAsStateWithLifecycle()
 
-    // Prune closed live tabs from group bindings so counts stay accurate
-    LaunchedEffect(state.tabs) {
-        val aliveIds = state.tabs.map { it.id }.toSet()
-        context.components.groupSessionTracker.pruneDeadTabs(aliveIds)
+    // Prune dead group bindings ONLY AFTER SessionStorage restore finishes, checking ALL tabs (normal + private)!
+    LaunchedEffect(state.normalTabs, state.privateTabs) {
+        context.components.tabsRestored.await()
+        val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
+        if (aliveIds.isNotEmpty()) {
+            context.components.groupSessionTracker.pruneDeadTabs(aliveIds)
+        }
     }
 
     val activeGroupContext = state.selectedTabId?.let { groupBindings[it] }
@@ -202,23 +209,80 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         req != null && (req.expanding || zoomProgress > 0.06f)
     }
 
-    // Continuously persist active group tab's EngineSessionState to disk so state survives exit/reboot!
+    // Continuously persist active non-private tab's EngineSessionState to disk so state survives exit/reboot!
     val activeEngineSessionState = state.selectedTabId?.let { id ->
         context.components.store.state.tabs.firstOrNull { it.id == id }?.engineState?.engineSessionState
     }
-    LaunchedEffect(activeGroupContext?.savedTabId, activeEngineSessionState) {
-        val savedId = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+    LaunchedEffect(state.selectedTabId, state.private, activeGroupContext?.savedTabId, activeEngineSessionState) {
+        if (state.private) return@LaunchedEffect
         val engineState = activeEngineSessionState ?: return@LaunchedEffect
-        context.components.tabStateVault.saveState(savedId, engineState)
+        val diskKey = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: state.selectedTabId ?: return@LaunchedEffect
+        context.components.tabStateVault.saveState(diskKey, engineState)
     }
 
     val pendingImport by context.components.pendingImportPayload.collectAsState()
     val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
+    val initialUi = remember { context.components.appSessionState.load() }
+    val activeGroupId by groupsViewModel.activeGroupId.collectAsStateWithLifecycle()
 
     var offeringDefaultBrowser by rememberSaveable { mutableStateOf(false) }
     val defaultBrowserRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
-    var overlay by remember { mutableStateOf(Overlay.None) }
+    var overlay by remember {
+        val start = if (context.components.openedFromLink.value || !pendingImport.isNullOrBlank() || !pendingImportFile.isNullOrBlank()) {
+            Overlay.None
+        } else {
+            when (initialUi.overlayName) {
+                "Groups" -> Overlay.Groups
+                "Tabs" -> Overlay.Tabs
+                else -> Overlay.None
+            }
+        }
+        mutableStateOf(start)
+    }
+    var lastSwitcherModeName by remember { mutableStateOf(initialUi.switcherModeName) }
+    var returnOverlayAfterSettings by remember { mutableStateOf(Overlay.None) }
+    var uiRestoreDone by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
+
+    // Restore open group ID when cold-starting back into Groups overlay before persisting updates
+    LaunchedEffect(Unit) {
+        if (overlay == Overlay.Groups && !initialUi.groupId.isNullOrBlank()) {
+            groupsViewModel.selectGroup(initialUi.groupId)
+        }
+        uiRestoreDone = true
+    }
+
+    // Persist top-level UI context (None / Groups / Tabs + active group) across force-stops & restarts
+    LaunchedEffect(uiRestoreDone, overlay, lastSwitcherModeName, activeGroupId) {
+        if (!uiRestoreDone) return@LaunchedEffect
+        when (overlay) {
+            Overlay.None -> {
+                context.components.appSessionState.save(
+                    overlayName = Overlay.None.name,
+                    switcherModeName = lastSwitcherModeName,
+                    groupId = if (lastSwitcherModeName == TabSwitcherMode.Groups.name) activeGroupId else null,
+                )
+            }
+            Overlay.Groups, Overlay.Tabs -> {
+                val effectiveOverlay = if (lastSwitcherModeName == TabSwitcherMode.Groups.name) {
+                    Overlay.Groups.name
+                } else {
+                    Overlay.Tabs.name
+                }
+                context.components.appSessionState.save(
+                    overlayName = effectiveOverlay,
+                    switcherModeName = lastSwitcherModeName,
+                    groupId = if (lastSwitcherModeName == TabSwitcherMode.Groups.name) activeGroupId else null,
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    val openSettingsFrom: (Overlay) -> Unit = { from ->
+        returnOverlayAfterSettings = from
+        overlay = Overlay.Settings
+    }
 
     // Quick-Save & Custom Preview states
     var showQuickSave by remember { mutableStateOf(false) }
@@ -266,7 +330,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             ) { saved ->
                 context.components.groupSessionTracker.bind(
                     liveId,
-                    ctx.copy(savedTabId = saved.id),
+                    ctx.copy(savedTabId = saved.id, normalizedUrl = saved.normalizedUrl),
                 )
             }
         }
@@ -296,10 +360,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val liveTabs = context.components.store.state.tabs
         val aliveIds = liveTabs.map { it.id }.toSet()
 
-        // 1. Check direct group binding; 2. Fallback to ANY live non-private tab with matching normalized URL (zero redundant reload!)
+        // 1. Check direct group binding; 2. Fallback to another ALREADY-GROUP-BOUND live tab with matching URL
+        //    (NEVER silently kidnap a loose General tab into a Group!).
+        val currentBindings = tracker.bindings.value
         val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
             ?: liveTabs.firstOrNull { tab ->
                 !tab.content.private &&
+                    tab.id in currentBindings &&
                     tab.content.url.isNotBlank() &&
                     UrlNormalizer.normalize(tab.content.url) == saved.normalizedUrl
             }?.id
@@ -354,14 +421,17 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     }
                 }
             }
-            // Restore saved scroll/history/form state from disk vault if this tab was visited before!
+            // Restore saved scroll/history/form state from disk vault after EngineSession initializes!
             scope.launch {
                 val diskState = context.components.tabStateVault.loadState(saved.id)
                 if (diskState != null) {
-                    val liveSession = context.components.store.state.tabs
-                        .firstOrNull { it.id == newId }
-                        ?.engineState
-                        ?.engineSession
+                    val liveSession = withTimeoutOrNull(1500L) {
+                        context.components.store.flow()
+                            .mapNotNull { st ->
+                                st.tabs.firstOrNull { it.id == newId }?.engineState?.engineSession
+                            }
+                            .first()
+                    }
                     if (liveSession != null) {
                         runCatching { liveSession.restoreState(diskState) }
                     }
@@ -376,6 +446,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 savedTabId = saved.id,
                 groupName = group.name,
                 groupColorArgb = group.colorArgb,
+                normalizedUrl = saved.normalizedUrl,
             ),
         )
         groupsViewModel.recordVisit(saved.id, targetLiveId)
@@ -388,6 +459,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: fallback
         context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
             if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
+            lastSwitcherModeName = if (targetOverlay == Overlay.Groups) TabSwitcherMode.Groups.name else TabSwitcherMode.Tabs.name
             suppressOverlayAnim = true
             if (bmp != null) {
                 zoomProgress = 1f
@@ -457,6 +529,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         },
         open = {
             Haptics.tick(context)
+            if (it == Overlay.Settings) returnOverlayAfterSettings = Overlay.None
             overlay = it
         },
         pinPreview = pinCurrentViewNow,
@@ -634,14 +707,28 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         startMode = when {
                             currentOverlay == Overlay.Groups -> TabSwitcherMode.Groups
                             state.private -> TabSwitcherMode.Private
+                            lastSwitcherModeName == TabSwitcherMode.Private.name -> TabSwitcherMode.Private
                             else -> TabSwitcherMode.Tabs
                         },
                         groupsViewModel = groupsViewModel,
                         currentLiveUrl = state.url,
-                        initialGroupId = if (currentOverlay == Overlay.Groups) activeGroupContext?.groupId else null,
+                        initialGroupId = if (currentOverlay == Overlay.Groups) (activeGroupContext?.groupId ?: initialUi.groupId) else null,
                         activeSavedTabId = activeGroupContext?.savedTabId,
                         hiddenMorphKey = morphHiddenKey,
                         onCardBoundsReported = { key, rect -> cardRectsByKey[key] = rect },
+                        onModeChanged = { newMode ->
+                            if (!uiRestoreDone) return@TabSwitcherScreen
+                            lastSwitcherModeName = newMode.name
+                            val mappedOverlay = if (newMode == TabSwitcherMode.Groups) Overlay.Groups else Overlay.Tabs
+                            if (overlay == Overlay.Groups || overlay == Overlay.Tabs) {
+                                context.components.appSessionState.save(
+                                    overlayName = mappedOverlay.name,
+                                    switcherModeName = newMode.name,
+                                    groupId = if (newMode == TabSwitcherMode.Groups) activeGroupId else null,
+                                )
+                            }
+                        },
+                        onOpenSettings = { openSettingsFrom(currentOverlay) },
                         barAtBottom = settings.switcherBarPosition == ToolbarPosition.Bottom,
                         generalColumns = settings.generalTabsColumns,
                         onGeneralColumnsChange = { cols ->
@@ -750,9 +837,12 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     Overlay.Extensions -> AddonsScreen(addons, close)
                     Overlay.Settings -> SettingsScreen(
                         viewModel = viewModel(factory = SettingsViewModel.Factory),
-                        onOpenUrl = { viewModel.newTab(false); viewModel.open(it); close() },
+                        onOpenUrl = { viewModel.newTab(false); viewModel.open(it); returnOverlayAfterSettings = Overlay.None; close() },
                         onOpenImport = { overlay = Overlay.Import },
-                        onBack = close,
+                        onBack = {
+                            overlay = returnOverlayAfterSettings
+                            returnOverlayAfterSettings = Overlay.None
+                        },
                     )
                     else -> LibraryScreen(
                         viewModel = viewModel(factory = LibraryViewModel.Factory),

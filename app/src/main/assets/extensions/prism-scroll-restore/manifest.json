@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Prism Scroll Restore",
+  "version": "1.0.0",
+  "description": "Persists and restores webpage scroll positions across restarts and tab evictions.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "prism-scroll-restore@btr.com"
+    }
+  },
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["scroll_restore.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

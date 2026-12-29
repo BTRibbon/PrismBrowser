@@ -135,6 +135,7 @@ fun TabGroupsHub(
     hiddenMorphKey: String? = null,
     onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     onOpenImport: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onNotice: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -183,6 +184,7 @@ fun TabGroupsHub(
                             modifier = Modifier.weight(1f),
                         )
                         IconAction(BrowserIcons.Import, "Import", onOpenImport, tint = BrowserTheme.colors.textMuted)
+                        IconAction(BrowserIcons.Settings, stringResource(R.string.action_settings), onOpenSettings, tint = BrowserTheme.colors.textMuted)
                         IconAction(BrowserIcons.Plus, "New Group", { showCreateDialog = true }, tint = BrowserTheme.colors.accent)
                     }
                     if (groups.isEmpty()) {
@@ -238,6 +240,7 @@ fun TabGroupsHub(
                             onTogglePauseHydration = viewModel::togglePauseHydration,
                             onCancelHydration = viewModel::cancelHydration,
                             onOpenImport = onOpenImport,
+                            onOpenSettings = onOpenSettings,
                             onOpenTab = { saved, newTab, rect, bmp ->
                                 viewModel.recordVisit(saved.id, null)
                                 onOpenUrl(currentGroup, saved, newTab, rect, bmp)
@@ -320,6 +323,7 @@ fun TabGroupsHub(
                     onTogglePauseHydration = viewModel::togglePauseHydration,
                     onCancelHydration = viewModel::cancelHydration,
                     onOpenImport = onOpenImport,
+                    onOpenSettings = onOpenSettings,
                     onOpenTab = { saved, newTab, rect, bmp ->
                         viewModel.recordVisit(saved.id, null)
                         onOpenUrl(currentGroup, saved, newTab, rect, bmp)
@@ -359,6 +363,7 @@ fun TabGroupsHub(
                     onEditGroup = { editingGroup = it.group },
                     onCreateGroup = { showCreateDialog = true },
                     onImport = onOpenImport,
+                    onOpenSettings = onOpenSettings,
                     onHydrateAllMissing = {
                         hydrateChoiceTargetGroupId = null
                         showHydrateChoiceDialog = true
@@ -424,12 +429,43 @@ private fun PhoneGroupsOverview(
     onEditGroup: (TabGroupSummary) -> Unit,
     onCreateGroup: () -> Unit,
     onImport: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onHydrateAllMissing: () -> Unit,
     onTogglePauseHydration: () -> Unit,
     onCancelHydration: () -> Unit,
 ) {
     val colors = BrowserTheme.colors
     Column(Modifier.fillMaxSize()) {
+        // Compact header with Settings access directly from Tab Groups
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Space.toolbarInset, end = Space.toolbarInset, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.tab_groups_title),
+                style = BrowserTheme.type.title,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
+                    .tactilePress(scaleDown = 0.88f, onClick = onOpenSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    BrowserIcons.Settings,
+                    contentDescription = stringResource(R.string.action_settings),
+                    tint = colors.text,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         // Quick actions row (max 3 pills, never wraps!)
         Row(
             modifier = Modifier
@@ -500,24 +536,31 @@ private fun PhoneGroupsOverview(
             }
             BindGridScrollFeedback(overviewGrid)
             val overviewHaze = LocalHazeState.current
-            LazyVerticalGrid(
-                state = overviewGrid,
-                columns = GridCells.Fixed(2),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .then(if (overviewHaze != null) Modifier.hazeSource(overviewHaze) else Modifier),
-                contentPadding = PaddingValues(start = Space.toolbarInset, end = Space.toolbarInset, top = Space.toolbarInset, bottom = 96.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(groups, key = { it.group.id }) { summary ->
-                    GroupFolderCard(
-                        summary = summary,
-                        onClick = { onSelectGroup(summary) },
-                        onLongClick = { onEditGroup(summary) },
-                    )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyVerticalGrid(
+                    state = overviewGrid,
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (overviewHaze != null) Modifier.hazeSource(overviewHaze) else Modifier),
+                    contentPadding = PaddingValues(start = Space.toolbarInset, end = Space.toolbarInset, top = Space.toolbarInset, bottom = 118.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(groups, key = { it.group.id }) { summary ->
+                        GroupFolderCard(
+                            summary = summary,
+                            onClick = { onSelectGroup(summary) },
+                            onLongClick = { onEditGroup(summary) },
+                        )
+                    }
                 }
+                GridScrollbarAndJumpOverlay(
+                    gridState = overviewGrid,
+                    itemCount = groups.size,
+                    columns = 2,
+                    bottomClearance = 88.dp,
+                )
             }
         }
     }
@@ -664,6 +707,7 @@ private fun TabGroupDetailContent(
     onTogglePauseHydration: () -> Unit,
     onCancelHydration: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onOpenTab: (SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit,
     onMoveTabs: (List<String>, String) -> Unit,
     onAddTabsToGroups: (List<String>, Collection<String>) -> Unit,
@@ -735,7 +779,7 @@ private fun TabGroupDetailContent(
                 ) {
                     IconAction(BrowserIcons.Close, "Clear selection", { selectedIds = emptySet() })
                     Text(
-                        "${selectedIds.size} selected",
+                        stringResource(R.string.general_selected_count, selectedIds.size),
                         style = BrowserTheme.type.title,
                         color = colors.text,
                         maxLines = 1,
@@ -752,7 +796,10 @@ private fun TabGroupDetailContent(
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Text(
-                            if (selectedIds.size == tabs.size) "None" else "All",
+                            stringResource(
+                                if (selectedIds.size == tabs.size) R.string.general_select_none
+                                else R.string.general_select_all,
+                            ),
                             style = BrowserTheme.type.label,
                             color = colors.accent,
                             maxLines = 1,
@@ -773,7 +820,7 @@ private fun TabGroupDetailContent(
                     InputField(
                         value = searchQuery,
                         onValueChange = onSearchChange,
-                        placeholder = "Search in ${group.name}…",
+                        placeholder = stringResource(R.string.search_in_group, group.name),
                         modifier = Modifier.weight(1f).focusRequester(searchFocus),
                     )
                     if (searchQuery.isNotEmpty()) {
@@ -821,6 +868,8 @@ private fun TabGroupDetailContent(
                             if (tabs.isNotEmpty()) {
                                 MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
                             }
+                            MenuDivider()
+                            MenuRow(stringResource(R.string.action_settings), { showOverflow = false; onOpenSettings() }, icon = BrowserIcons.Settings)
                             MenuDivider()
                             MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete, destructive = true)
                         }

@@ -311,4 +311,5 @@
     <string name="backup_imported_full">Đã nhập %1$d nhóm, %2$d thẻ, %3$d dấu trang, %4$d ảnh preview</string>
     <string name="setting_scroll_feedback">Rung &amp; âm thanh khi cuộn</string>
     <string name="setting_scroll_feedback_hint">Mặc định tắt — kéo thanh cuộn bên phải vẫn có rung nhẹ</string>
+    <string name="search_in_group">Tìm trong %1$s…</string>
 </resources>

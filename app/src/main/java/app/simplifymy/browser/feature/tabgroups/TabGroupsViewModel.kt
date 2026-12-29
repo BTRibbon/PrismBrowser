@@ -90,12 +90,17 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
     }
 
     fun updateGroupInfo(groupId: String, name: String, colorArgb: Long, isPinned: Boolean) {
-        viewModelScope.launch { repo.updateGroupInfo(groupId, name, colorArgb, isPinned) }
+        viewModelScope.launch {
+            repo.updateGroupInfo(groupId, name, colorArgb, isPinned)
+            components.groupSessionTracker.updateGroupMeta(groupId, name, colorArgb)
+        }
     }
 
     fun deleteGroup(groupId: String) {
         viewModelScope.launch {
             if (_activeGroupId.value == groupId) _activeGroupId.value = null
+            components.groupSessionTracker.unbindGroup(groupId)
+            components.appSessionState.clearGroup(groupId)
             repo.deleteGroup(groupId)
         }
     }

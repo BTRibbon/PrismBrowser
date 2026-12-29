@@ -125,6 +125,8 @@ fun TabSwitcherScreen(
     activeSavedTabId: String? = null,
     hiddenMorphKey: String? = null,
     onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
+    onModeChanged: (TabSwitcherMode) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     barAtBottom: Boolean = true,
     generalColumns: Int = 2,
     onGeneralColumnsChange: (Int) -> Unit = {},
@@ -155,6 +157,7 @@ fun TabSwitcherScreen(
     LaunchedEffect(mode) {
         selectedTabIds = emptySet()
         pickerRemoveFromGeneral = null
+        onModeChanged(mode)
     }
 
     BackHandler(enabled = true) {
@@ -290,6 +293,7 @@ fun TabSwitcherScreen(
                     hiddenMorphKey = hiddenMorphKey,
                     onCardBoundsReported = onCardBoundsReported,
                     onOpenImport = onOpenImport,
+                    onOpenSettings = onOpenSettings,
                     onNotice = onNotice,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -494,6 +498,20 @@ fun TabSwitcherScreen(
                                             )
                                         }
                                     }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
+                                        .tactilePress(scaleDown = 0.88f, onClick = onOpenSettings),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        BrowserIcons.Settings,
+                                        contentDescription = stringResource(R.string.action_settings),
+                                        tint = colors.text,
+                                        modifier = Modifier.size(17.dp),
+                                    )
                                 }
                             }
                         }
