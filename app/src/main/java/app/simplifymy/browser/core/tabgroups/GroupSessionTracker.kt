@@ -128,7 +128,7 @@ class GroupSessionTracker(context: Context) {
     }
 
     companion object {
-        const val MAX_WARM_GROUP_TABS = 5
+        const val MAX_WARM_GROUP_TABS = 15
         private const val PREFS_NAME = "prism_group_sessions"
         private const val KEY_BINDINGS = "bindings_v1"
     }

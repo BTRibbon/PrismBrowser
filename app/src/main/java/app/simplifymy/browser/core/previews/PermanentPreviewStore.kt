@@ -208,6 +208,34 @@ class PermanentPreviewStore(private val context: Context) {
         evictMemoryPrefix("live_$tabId")
     }
 
+    fun listSavedPreviewFiles(): List<File> =
+        savedDir.listFiles { file -> file.isFile && file.name.endsWith(".webp") && file.length() > 0L }.orEmpty().toList()
+
+    suspend fun importSavedPreviewBytes(fileName: String, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) return@withContext false
+        val cleanName = fileName.substringAfterLast('/').substringAfterLast('\\')
+        if (!cleanName.endsWith(".webp")) return@withContext false
+        val safeKey = safeKey(cleanName.removeSuffix(".webp"))
+        val target = File(savedDir, "$safeKey.webp")
+        val tmp = File(savedDir, "$safeKey.tmp")
+        val ok = runCatching {
+            FileOutputStream(tmp).use { it.write(bytes) }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            true
+        }.getOrElse {
+            tmp.delete()
+            false
+        }
+        if (ok) {
+            evictMemoryPrefix(safeKey)
+            bumpVersion(safeKey)
+        }
+        ok
+    }
+
     private fun writeBitmapAtomic(target: File, bitmap: Bitmap, maxWidthPx: Int): Boolean {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return false
         val scaled = if (bitmap.width > maxWidthPx) {

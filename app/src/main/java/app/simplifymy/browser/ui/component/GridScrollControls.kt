@@ -132,16 +132,14 @@ fun GridScrollbarAndJumpOverlay(
             )
         }
 
-        // Compact frosted Jump Top / Bottom pill
+        // Compact Liquid Glass Jump Top / Bottom pill
         val canUp = gridState.canScrollBackward
         val canDown = gridState.canScrollForward
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = bottomClearance)
-                .clip(Radius.pill)
-                .background(colors.surfaceAlt.copy(alpha = 0.92f))
-                .border(1.dp, colors.hairline.copy(alpha = 0.9f), Radius.pill)
+                .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.88f)
                 .padding(vertical = 3.dp, horizontal = 3.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -150,8 +148,7 @@ fun GridScrollbarAndJumpOverlay(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = canUp) {
-                        Haptics.tick(context)
+                    .tactilePress(enabled = canUp, scaleDown = 0.84f) {
                         scope.launch {
                             if (gridState.firstVisibleItemIndex > 35) {
                                 gridState.scrollToItem(0)
@@ -173,14 +170,13 @@ fun GridScrollbarAndJumpOverlay(
                 modifier = Modifier
                     .width(20.dp)
                     .height(1.dp)
-                    .background(colors.hairline.copy(alpha = 0.7f)),
+                    .background(colors.hairline.copy(alpha = 0.55f)),
             )
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = canDown) {
-                        Haptics.tick(context)
+                    .tactilePress(enabled = canDown, scaleDown = 0.84f) {
                         val target = (itemCount - 1).coerceAtLeast(0)
                         scope.launch {
                             if (abs(target - gridState.firstVisibleItemIndex) > 35) {

@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +57,10 @@ import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.component.BitmapImage
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.MenuRow
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
@@ -87,13 +91,15 @@ fun AddressBar(
     leadingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = BrowserTheme.colors
+    val context = LocalContext.current
     Row(
         modifier = modifier
             .height(Sizes.dropdown)
-            .clip(Radius.pill)
-            .background(colors.surface)
-            .border(Sizes.hairline, colors.hairline.copy(alpha = 0.72f), Radius.pill)
-            .clickable(enabled = !editing) { onEditingChange(true) }
+            .liquidGlass(shape = Radius.pill, elevated = false, surfaceAlpha = 0.88f)
+            .clickable(enabled = !editing) {
+                Haptics.tick(context)
+                onEditingChange(true)
+            }
             .padding(start = Space.gutter, end = Space.base),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.gutter),
@@ -118,7 +124,7 @@ fun AddressBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(Radius.pill)
-                        .clickable(onClick = onStop),
+                        .tactilePress(scaleDown = 0.88f, onClick = onStop),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -133,7 +139,7 @@ fun AddressBar(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(Radius.pill)
-                        .clickable(onClick = onReload),
+                        .tactilePress(scaleDown = 0.88f, onClick = onReload),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

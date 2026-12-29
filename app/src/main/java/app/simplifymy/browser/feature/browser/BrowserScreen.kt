@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,6 +70,7 @@ import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.core.tabgroups.ActiveGroupContext
 import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
+import app.simplifymy.browser.core.tabgroups.UrlNormalizer
 import app.simplifymy.browser.feature.addons.AddonsScreen
 import app.simplifymy.browser.feature.addons.AddonsViewModel
 import app.simplifymy.browser.feature.addons.ExtensionPopup
@@ -178,8 +181,9 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         state.normalTabs.filter { groupBindings[it.id]?.groupId == gid }
     }
 
-    // Samsung Internet style card <-> fullscreen morph state
+    // Samsung Internet / Safari style GPU card <-> fullscreen morph state + background parallax depth
     var zoomRequest by remember { mutableStateOf<TabZoomRequest?>(null) }
+    var zoomProgress by remember { mutableFloatStateOf(0f) }
     var lastCardRect by remember { mutableStateOf<Rect?>(null) }
 
     val pendingImport by context.components.pendingImportPayload.collectAsState()
@@ -260,28 +264,40 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, _, cardRect ->
         if (cardRect != null) lastCardRect = cardRect
         val tracker = context.components.groupSessionTracker
-        val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
-        // Trigger synchronous 0ms card -> fullscreen morph BEFORE closing overlay!
+        val liveTabs = context.components.store.state.tabs
+        val aliveIds = liveTabs.map { it.id }.toSet()
+
+        // 1. Check direct group binding; 2. Fallback to ANY live non-private tab with matching normalized URL (zero redundant reload!)
+        val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
+            ?: liveTabs.firstOrNull { tab ->
+                !tab.content.private &&
+                    tab.content.url.isNotBlank() &&
+                    UrlNormalizer.normalize(tab.content.url) == saved.normalizedUrl
+            }?.id
+
+        // Trigger zero-relayout GPU card -> fullscreen morph BEFORE closing overlay!
         if (cardRect != null) {
             val cachedBmp = context.components.previewStore.peekCachedSavedBitmap(saved.previewKey)
+            zoomProgress = 0f
             zoomRequest = TabZoomRequest(
                 bitmap = cachedBmp,
                 cardRect = cardRect,
                 expanding = true,
                 fallbackTitle = saved.title.ifBlank { saved.domain },
+                holdBeforeFadeMs = if (existingForSaved != null) 35L else 120L,
             )
         }
-        val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
         val targetLiveId: String = if (existingForSaved != null) {
             // Instant warm switch — zero reload, zero previous-tab flash!
             viewModel.selectTab(existingForSaved)
             tracker.touch(existingForSaved)
             existingForSaved
         } else {
-            // Open fresh session so previous tab NEVER flashes! LRU pool caps RAM at 5 warm tabs.
+            // Open fresh session so previous tab NEVER flashes! Configurable LRU warm pool keeps RAM clean.
             val newId = context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+            val maxWarm = settings.maxWarmGroupTabs.coerceIn(3, 30)
             val evicted = tracker.evictLruBeyond(
-                maxWarmTabs = GroupSessionTracker.MAX_WARM_GROUP_TABS,
+                maxWarmTabs = maxWarm,
                 aliveTabIds = aliveIds + newId,
                 protectedTabId = newId,
             )
@@ -305,6 +321,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val fallbackRect = lastCardRect ?: Rect(160f, 540f, 700f, 1180f)
         context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
             if (bmp != null) {
+                zoomProgress = 1f
                 zoomRequest = TabZoomRequest(bmp, fallbackRect, expanding = false)
             }
             if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
@@ -502,15 +519,26 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 },
             )
 
-            // Clean fade transition when TabZoomOverlay is driving card <-> fullscreen morph
+            // Frame-locked background parallax depth during TabZoomOverlay morph
+            val isMorphing = zoomRequest != null
+            val morphParallaxModifier = Modifier.graphicsLayer {
+                if (isMorphing) {
+                    val depth = zoomProgress.coerceIn(0f, 1f)
+                    val s = lerp(1f, 0.93f, depth)
+                    scaleX = s
+                    scaleY = s
+                    alpha = lerp(1f, 0.55f, depth)
+                }
+            }
             AnimatedContent(
                 targetState = overlay,
+                modifier = morphParallaxModifier,
                 transitionSpec = {
                     when {
                         targetState == Overlay.None ->
-                            fadeIn(tween(150)) togetherWith fadeOut(tween(170))
+                            fadeIn(tween(120)) togetherWith fadeOut(tween(130))
                         targetState == Overlay.Groups || targetState == Overlay.Tabs ->
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            fadeIn(tween(140)) togetherWith fadeOut(tween(110))
                         else ->
                             (fadeIn(tween(190)) + slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it / 6 }) togetherWith
                                 (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 8 })
@@ -725,7 +753,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             }
             popup?.let { extension -> ExtensionPopup(extension) { addons.closePopup(extension) } }
             zoomRequest?.let { req ->
-                TabZoomOverlay(request = req, onFinished = { if (zoomRequest?.id == req.id) zoomRequest = null })
+                TabZoomOverlay(
+                    request = req,
+                    onProgressChanged = { zoomProgress = it },
+                    onFinished = {
+                        if (zoomRequest?.id == req.id) {
+                            zoomRequest = null
+                            zoomProgress = 0f
+                        }
+                    },
+                )
             }
             if (offeringDefaultBrowser) {
                 DefaultBrowserOffer(

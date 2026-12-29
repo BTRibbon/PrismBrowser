@@ -58,8 +58,10 @@ fun OffscreenPreviewRenderer(
         queue.forEach { tab ->
             if (hydrator.isAlreadyRendered(tab.id)) return@forEach
             hydrator.waitWhilePaused()
+            val titleLabel = tab.title.ifBlank { tab.domain }
+            hydrator.awaitRateLimit(tab.url, titleLabel)
             val doneBefore = hydrator.completedRenderedCount().coerceIn(0, total)
-            hydrator.reportRenderStep(doneBefore, total, tab.title.ifBlank { tab.domain })
+            hydrator.reportRenderStep(doneBefore, total, titleLabel)
 
             val loaded = withTimeoutOrNull(8_000L) {
                 loadAndWait(session, tab.url)

@@ -38,6 +38,7 @@ data class HydrationProgress(
     val currentTitle: String = "",
     val paused: Boolean = false,
     val estimatedRemainingMs: Long? = null,
+    val cooldownNote: String = "",
 )
 
 /**
@@ -54,6 +55,7 @@ class PreviewHydrator(
     private val dao: TabGroupDao,
     private val previewStore: PermanentPreviewStore,
     private val onHydrationStarted: (() -> Unit)? = null,
+    private val rateLimitProvider: () -> PreviewRateLimitConfig = { PreviewRateLimitConfig() },
 ) {
     private val _progress = MutableStateFlow(HydrationProgress())
     val progress: StateFlow<HydrationProgress> = _progress.asStateFlow()
@@ -64,6 +66,8 @@ class PreviewHydrator(
     private val _paused = MutableStateFlow(false)
     private var metadataJob: Job? = null
     private val renderedIds = ConcurrentHashMap.newKeySet<String>()
+    private val lastRequestByDomain = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastGlobalRequestMs = 0L
 
     private var stageStartedMs = 0L
     private var lastStepMs = 0L
@@ -81,14 +85,15 @@ class PreviewHydrator(
         if (total <= 0) return null
         if (remaining == 0) return 0L
         val now = SystemClock.elapsedRealtime()
+        val rateDelayFloor = rateLimitProvider().defaultDelayMs.toDouble()
         val avgMs = if (completed > 0) {
             val cumulativeAvg = (now - stageStartedMs).coerceAtLeast(100L).toDouble() / completed.toDouble()
-            val stepDelta = (now - lastStepMs).coerceIn(50L, 15_000L).toDouble()
+            val stepDelta = (now - lastStepMs).coerceIn(50L, 35_000L).toDouble()
             lastStepMs = now
             ewmaMsPerItem = ewmaMsPerItem * 0.65 + stepDelta * 0.35
-            (cumulativeAvg * 0.55 + ewmaMsPerItem * 0.45).coerceAtLeast(150.0)
+            (cumulativeAvg * 0.55 + ewmaMsPerItem * 0.45).coerceAtLeast(maxOf(150.0, rateDelayFloor * 0.5))
         } else {
-            ewmaMsPerItem.coerceAtLeast(300.0)
+            (ewmaMsPerItem + rateDelayFloor).coerceAtLeast(300.0)
         }
         return (remaining * avgMs).roundToLong().coerceAtLeast(0L)
     }
@@ -127,6 +132,7 @@ class PreviewHydrator(
                     async {
                         semaphore.withPermit {
                             waitWhilePaused()
+                            awaitRateLimit(tab.url, tab.title.ifBlank { tab.domain })
                             val meta = fetchMetadata(tab.url)
                             var savedImage = false
                             if (meta.title != null && (tab.title.isBlank() || tab.title == tab.domain)) {
@@ -286,6 +292,47 @@ class PreviewHydrator(
     suspend fun waitWhilePaused() {
         while (_paused.value) {
             delay(250L)
+        }
+    }
+
+    /**
+     * Honors global and per-domain cooldowns before issuing a preview request so sites like
+     * youtube.com never get hammered or rate-limited. Sleeps in 150ms slices for instant Pause/Cancel.
+     */
+    suspend fun awaitRateLimit(url: String, title: String) {
+        val cfg = rateLimitProvider()
+        val delayMs = cfg.delayForUrl(url)
+        if (delayMs <= 0L) {
+            lastGlobalRequestMs = SystemClock.elapsedRealtime()
+            PreviewRateLimitConfig.extractNormalizedHost(url)?.let { lastRequestByDomain[it] = lastGlobalRequestMs }
+            return
+        }
+        val host = PreviewRateLimitConfig.extractNormalizedHost(url)
+        val matchedRule = cfg.matchedRuleHost(url)
+        val domainKey = matchedRule ?: host
+        val lastForDomain = if (domainKey != null) lastRequestByDomain[domainKey] ?: 0L else 0L
+        val lastRef = if (matchedRule != null) lastForDomain else maxOf(lastGlobalRequestMs, lastForDomain)
+
+        val now = SystemClock.elapsedRealtime()
+        var waitRemaining = if (lastRef == 0L) 0L else (lastRef + delayMs - now).coerceAtLeast(0L)
+        while (waitRemaining > 0L) {
+            waitWhilePaused()
+            val sec = ((waitRemaining + 999L) / 1000L).coerceAtLeast(1L)
+            val label = matchedRule ?: host ?: ""
+            val note = if (label.isNotEmpty()) "Chờ ${sec}s ($label)…" else "Chờ ${sec}s…"
+            _progress.value = _progress.value.copy(
+                currentTitle = title,
+                cooldownNote = note,
+            )
+            val slice = minOf(150L, waitRemaining)
+            delay(slice)
+            waitRemaining -= slice
+        }
+        val stamp = SystemClock.elapsedRealtime()
+        lastGlobalRequestMs = stamp
+        if (domainKey != null) lastRequestByDomain[domainKey] = stamp
+        if (_progress.value.cooldownNote.isNotEmpty()) {
+            _progress.value = _progress.value.copy(cooldownNote = "")
         }
     }
 

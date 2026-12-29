@@ -47,7 +47,11 @@ class SettingsViewModel(private val components: Components) : ViewModel() {
     private val _backup = MutableStateFlow<BackupResult?>(null)
     val backup: StateFlow<BackupResult?> = _backup.asStateFlow()
 
-    fun export(uri: Uri) = runBackup { BackupResult.Exported(components.backup.export(uri)) }
+    fun export(uri: Uri) = runBackup { BackupResult.Exported(components.backup.exportFullJson(uri)) }
+
+    fun exportFullZip(uri: Uri) = runBackup { BackupResult.Exported(components.backup.exportFullZip(uri)) }
+
+    fun exportNetscapeHtml(uri: Uri) = runBackup { BackupResult.Exported(components.backup.exportNetscapeHtml(uri)) }
 
     fun import(uri: Uri) = runBackup { BackupResult.Imported(components.backup.import(uri)) }
 

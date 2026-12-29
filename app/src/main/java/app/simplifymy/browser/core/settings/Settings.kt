@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.simplifymy.browser.R
@@ -65,6 +66,9 @@ data class BrowserSettings(
     val soundEffectsEnabled: Boolean = true,
     val speedDialColumns: Int = 3,
     val speedDialStyle: SpeedDialStyle = SpeedDialStyle.IconAndTitle,
+    val previewDefaultDelayMs: Long = 1_000L,
+    val previewDomainDelaysJson: String = "{}",
+    val maxWarmGroupTabs: Int = 15,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -94,6 +98,9 @@ private object Keys {
     val soundEffectsEnabled = booleanPreferencesKey("sound_effects_enabled")
     val speedDialColumns = intPreferencesKey("speed_dial_columns")
     val speedDialStyle = stringPreferencesKey("speed_dial_style")
+    val previewDefaultDelayMs = longPreferencesKey("preview_default_delay_ms")
+    val previewDomainDelaysJson = stringPreferencesKey("preview_domain_delays_json")
+    val maxWarmGroupTabs = intPreferencesKey("max_warm_group_tabs")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
 }
@@ -138,6 +145,9 @@ class SettingsRepository(private val context: Context) {
             soundEffectsEnabled = p[Keys.soundEffectsEnabled] ?: defaults.soundEffectsEnabled,
             speedDialColumns = p[Keys.speedDialColumns] ?: defaults.speedDialColumns,
             speedDialStyle = p.enum(Keys.speedDialStyle, defaults.speedDialStyle),
+            previewDefaultDelayMs = (p[Keys.previewDefaultDelayMs] ?: defaults.previewDefaultDelayMs).coerceIn(0L, 60_000L),
+            previewDomainDelaysJson = p[Keys.previewDomainDelaysJson] ?: defaults.previewDomainDelaysJson,
+            maxWarmGroupTabs = (p[Keys.maxWarmGroupTabs] ?: defaults.maxWarmGroupTabs).coerceIn(3, 30),
         )
     }
 
@@ -186,6 +196,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAdBlockEnabled(value: Boolean) = put(Keys.adBlockEnabled, value)
     suspend fun setHapticsEnabled(value: Boolean) = put(Keys.hapticsEnabled, value)
     suspend fun setSoundEffectsEnabled(value: Boolean) = put(Keys.soundEffectsEnabled, value)
+    suspend fun setPreviewDefaultDelayMs(value: Long) = put(Keys.previewDefaultDelayMs, value.coerceIn(0L, 60_000L))
+    suspend fun setPreviewDomainDelaysJson(value: String) = put(Keys.previewDomainDelaysJson, value)
+    suspend fun setMaxWarmGroupTabs(value: Int) = put(Keys.maxWarmGroupTabs, value.coerceIn(3, 30))
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

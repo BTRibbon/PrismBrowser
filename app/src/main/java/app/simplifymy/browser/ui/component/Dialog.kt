@@ -51,8 +51,7 @@ private fun DialogCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(Radius.card)
-            .background(BrowserTheme.colors.surfaceAlt)
+            .liquidGlass(shape = Radius.card, elevated = true, surfaceAlpha = 0.94f)
             .padding(Space.screen),
         verticalArrangement = Arrangement.spacedBy(Space.toolbarInset),
     ) {

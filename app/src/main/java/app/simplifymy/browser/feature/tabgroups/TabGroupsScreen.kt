@@ -100,6 +100,8 @@ import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.MenuDivider
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.SavedTabPreview
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
@@ -1083,9 +1085,7 @@ private fun TabGroupDetailContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.surfaceAlt)
-                            .border(1.dp, colors.hairline, RoundedCornerShape(18.dp))
+                            .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.92f)
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1364,7 +1364,6 @@ private fun SavedTabGridCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
             .clickable { onClick(cardBounds) },
@@ -1373,6 +1372,7 @@ private fun SavedTabGridCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
+                .onGloballyPositioned { cardBounds = it.boundsInRoot() }
                 .clip(shape)
                 .border(
                     width = if (selected || isActiveOpen) 2.5.dp else 1.dp,
@@ -1524,10 +1524,14 @@ private fun HeaderActionPill(
     val colors = BrowserTheme.colors
     Row(
         modifier = modifier
-            .clip(Radius.pill)
-            .background(if (accent) colors.accent else colors.surfaceAlt)
-            .border(1.dp, if (accent) colors.accent else colors.hairline, Radius.pill)
-            .clickable(onClick = onClick)
+            .then(
+                if (accent) {
+                    Modifier.clip(Radius.pill).background(colors.accent)
+                } else {
+                    Modifier.liquidGlass(shape = Radius.pill, elevated = false)
+                },
+            )
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
@@ -1567,9 +1571,7 @@ private fun HydrationStatusBanner(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceAlt)
-            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = false, surfaceAlpha = 0.90f)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1594,11 +1596,16 @@ private fun HydrationStatusBanner(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (hydration.currentTitle.isNotBlank()) {
+                val subLine = when {
+                    hydration.cooldownNote.isNotBlank() -> "${hydration.cooldownNote} · ${hydration.currentTitle}".trimEnd(' ', '·')
+                    hydration.currentTitle.isNotBlank() -> hydration.currentTitle
+                    else -> ""
+                }
+                if (subLine.isNotBlank()) {
                     Text(
-                        hydration.currentTitle,
+                        subLine,
                         style = BrowserTheme.type.meta,
-                        color = colors.textMuted,
+                        color = if (hydration.cooldownNote.isNotBlank()) colors.accent else colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

@@ -56,4 +56,26 @@ class BackupTest {
     fun `missing array imports nothing`() {
         assertEquals(emptyList<Pair<String, String>>(), Backup.importedLinks(null))
     }
+
+    @Test
+    fun `netscape html round-trips groups and root bookmarks`() {
+        val html = Backup.buildNetscapeHtml(
+            groupFolders = listOf(
+                "Study & Docs" to listOf(
+                    "Example" to "https://example.com",
+                    "Kotlin" to "https://kotlinlang.org",
+                ),
+                "Media" to listOf("Wikipedia" to "https://en.wikipedia.org/wiki/Main_Page"),
+            ),
+            bookmarks = listOf("GitHub" to "https://github.com"),
+            speedDial = listOf("Mozilla" to "https://www.mozilla.org"),
+        )
+        val parsed = Backup.parseNetscapeHtml(html)
+        assertEquals(3, parsed.folders.size)
+        assertEquals("Study & Docs", parsed.folders[0].first)
+        assertEquals(2, parsed.folders[0].second.size)
+        assertEquals("Media", parsed.folders[1].first)
+        assertEquals("Speed Dial", parsed.folders[2].first)
+        assertEquals(listOf("GitHub" to "https://github.com"), parsed.rootLinks)
+    }
 }

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,11 +61,21 @@ private fun SettingRow(
     onClick: (() -> Unit)? = null,
     control: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = Space.hitTarget + 4.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable {
+                        Haptics.tick(context)
+                        onClick()
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = Space.screen, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),
@@ -109,9 +120,8 @@ private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(30.dp)
-            .clip(Radius.control)
-            .background(BrowserTheme.colors.surface)
-            .clickable(enabled = enabled, onClick = onClick),
+            .liquidGlass(shape = Radius.control, elevated = false)
+            .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(glyph, style = BrowserTheme.type.label, color = if (enabled) BrowserTheme.colors.text else BrowserTheme.colors.textFaint)
@@ -161,6 +171,7 @@ fun <T> DropdownSetting(
 
 @Composable
 fun SwatchSetting(label: String, swatches: List<Color>, selected: Int, onSelect: (Int) -> Unit) = SettingRow(label) {
+    val context = LocalContext.current
     Row(horizontalArrangement = Arrangement.spacedBy(Space.base), verticalAlignment = Alignment.CenterVertically) {
         swatches.forEachIndexed { index, color ->
             val chosen = index == selected
@@ -170,7 +181,10 @@ fun SwatchSetting(label: String, swatches: List<Color>, selected: Int, onSelect:
                     .clip(Radius.pill)
                     .background(color)
                     .border(2.dp, if (chosen) BrowserTheme.colors.text else Color.Transparent, Radius.pill)
-                    .clickable { onSelect(index) },
+                    .clickable {
+                        Haptics.tick(context)
+                        onSelect(index)
+                    },
             )
         }
     }

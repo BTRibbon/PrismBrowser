@@ -57,16 +57,12 @@ fun IconAction(
     tint: Color = BrowserTheme.colors.text,
     enabled: Boolean = true,
 ) {
-    val context = LocalContext.current
     Box(
         modifier = modifier
             .size(Space.hitTarget)
             .alpha(if (enabled) 1f else States.DISABLED)
             .clip(Radius.control)
-            .clickable(enabled = enabled) {
-                Haptics.tick(context)
-                onClick()
-            },
+            .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(Sizes.icon))
@@ -107,16 +103,16 @@ fun TextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
         modifier = modifier
             .sizeIn(minHeight = Sizes.button)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .clip(Radius.control)
+            .clip(Radius.pill)
             .background(if (primary) colors.accent else colors.surfaceAlt)
-            .clickable(enabled = enabled) {
+            .tactilePress(enabled = enabled, scaleDown = 0.94f, hapticOnClick = false) {
                 Haptics.click(context)
                 onClick()
             }
             .padding(horizontal = Space.toolbarInset),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = BrowserTheme.type.label, color = if (primary) colors.onAccent else colors.text)
+        Text(label, style = BrowserTheme.type.label, color = if (primary) colors.onAccent else colors.text, maxLines = 1, softWrap = false)
     }
 }
 
@@ -203,29 +199,25 @@ fun <T> SegmentedPicker(
     modifier: Modifier = Modifier,
     label: @Composable (T) -> String,
 ) {
-    val context = LocalContext.current
     val colors = BrowserTheme.colors
-    Row(
-        modifier = modifier.clip(Radius.card).background(colors.surface).padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        options.forEach { option ->
-            val on = option == selected
-            Box(
-                modifier = Modifier
-                    .sizeIn(minWidth = 28.dp, minHeight = 32.dp)
-                    .clip(Radius.control)
-                    .background(if (on) colors.accent else Color.Transparent)
-                    .clickable {
-                        Haptics.tick(context)
-                        onSelect(option)
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label(option), style = BrowserTheme.type.label, color = if (on) colors.onAccent else colors.textMuted)
-            }
-        }
+    val selectedIdx = options.indexOf(selected).coerceAtLeast(0)
+    LiquidGlassSegmentedBar(
+        items = options,
+        selectedIndex = selectedIdx,
+        onSelect = { _, option -> onSelect(option) },
+        modifier = modifier,
+        height = 36.dp,
+        pillShape = Radius.pill,
+    ) { option, on ->
+        Text(
+            label(option),
+            style = BrowserTheme.type.label,
+            color = if (on) colors.onAccent else colors.textMuted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        )
     }
 }
 

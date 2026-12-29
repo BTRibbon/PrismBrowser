@@ -6,11 +6,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,11 +25,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.history.HistoryPeriod
+import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.Language
@@ -38,8 +43,11 @@ import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.feature.library.HistoryPeriodSetting
 import app.simplifymy.browser.ui.component.AppIconSetting
 import app.simplifymy.browser.ui.component.BrowserDialog
+import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.DropdownSetting
 import app.simplifymy.browser.ui.component.HeaderScreen
+import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.LinkSetting
 import app.simplifymy.browser.ui.component.PickerSetting
 import app.simplifymy.browser.ui.component.SegmentedPicker
@@ -63,7 +71,11 @@ import org.mozilla.geckoview.BuildConfig as GeckoBuildConfig
 import java.time.LocalDate
 
 private const val BACKUP_MIME = "application/json"
-private val BACKUP_OPEN_TYPES = arrayOf("application/json", "text/plain", "application/octet-stream")
+private const val BACKUP_ZIP_MIME = "application/zip"
+private const val BACKUP_HTML_MIME = "text/html"
+private val BACKUP_OPEN_TYPES = arrayOf("application/zip", "application/json", "text/html", "text/plain", "application/octet-stream")
+private val PREVIEW_DELAY_OPTIONS = listOf(0L, 1_000L, 2_000L, 3_000L, 5_000L, 10_000L)
+private val WARM_POOL_OPTIONS = listOf(5, 10, 15, 25)
 private const val CONTACT_URL = "https://www.simplifymy.app/contact/"
 private const val LICENSES_URL = "about:license"
 
@@ -72,8 +84,14 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val engines by viewModel.searchEngines.collectAsStateWithLifecycle()
     val backup by viewModel.backup.collectAsStateWithLifecycle()
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
+    val exporterJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
         uri?.let(viewModel::export)
+    }
+    val exporterZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_ZIP_MIME)) { uri ->
+        uri?.let(viewModel::exportFullZip)
+    }
+    val exporterHtml = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_HTML_MIME)) { uri ->
+        uri?.let(viewModel::exportNetscapeHtml)
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::import)
@@ -92,7 +110,9 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         },
         backupMessage = backup?.message(),
         onBackupShown = viewModel::backupShown,
-        onExport = { exporter.launch("browser-backup-${LocalDate.now()}.json") },
+        onExport = { exporterJson.launch("prismbrowser-backup-${LocalDate.now()}.json") },
+        onExportZip = { exporterZip.launch("prismbrowser-full-${LocalDate.now()}.zip") },
+        onExportHtml = { exporterHtml.launch("prismbrowser-bookmarks-${LocalDate.now()}.html") },
         onImport = { importer.launch(BACKUP_OPEN_TYPES) },
         settings = settings,
         engines = engines,
@@ -113,6 +133,8 @@ fun SettingsContent(
     backupMessage: String?,
     onBackupShown: () -> Unit,
     onExport: () -> Unit,
+    onExportZip: () -> Unit = {},
+    onExportHtml: () -> Unit = {},
     onImport: () -> Unit,
     settings: BrowserSettings,
     engines: SearchEngines,
@@ -127,6 +149,10 @@ fun SettingsContent(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     var clearing by remember { mutableStateOf(false) }
+    var addingDomainRule by remember { mutableStateOf(false) }
+    val rateConfig = remember(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson) {
+        PreviewRateLimitConfig.fromJson(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson)
+    }
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
 
     Box(Modifier.fillMaxSize()) {
@@ -310,9 +336,66 @@ fun SettingsContent(
                     LinkSetting(stringResource(R.string.setting_clear_data), { clearing = true }, stringResource(R.string.setting_clear_data_hint))
                 }
 
+                SettingsSection(stringResource(R.string.section_preview_perf)) {
+                    DropdownSetting(
+                        label = stringResource(R.string.setting_preview_default_delay),
+                        options = PREVIEW_DELAY_OPTIONS,
+                        selected = settings.previewDefaultDelayMs,
+                        onSelect = { update { setPreviewDefaultDelayMs(it) } },
+                        hint = stringResource(R.string.setting_preview_default_delay_hint),
+                    ) { ms -> if (ms == 0L) stringResource(R.string.delay_none) else "${ms / 1000}s" }
+
+                    LinkSetting(
+                        label = stringResource(R.string.setting_preview_add_domain),
+                        onClick = { addingDomainRule = true },
+                        hint = stringResource(R.string.setting_preview_add_domain_hint),
+                    )
+
+                    rateConfig.domainDelaysMs.toSortedMap().forEach { (host, ms) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Space.screen, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Space.base),
+                        ) {
+                            Text(
+                                host,
+                                style = BrowserTheme.type.body,
+                                color = BrowserTheme.colors.text,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "${ms / 1000}s",
+                                style = BrowserTheme.type.value,
+                                color = BrowserTheme.colors.accent,
+                            )
+                            IconAction(
+                                icon = BrowserIcons.Close,
+                                label = stringResource(R.string.action_close),
+                                onClick = {
+                                    val updated = rateConfig.domainDelaysMs - host
+                                    val nextJson = rateConfig.copy(domainDelaysMs = updated).toJson()
+                                    update { setPreviewDomainDelaysJson(nextJson) }
+                                },
+                            )
+                        }
+                    }
+
+                    DropdownSetting(
+                        label = stringResource(R.string.setting_warm_pool),
+                        options = WARM_POOL_OPTIONS,
+                        selected = WARM_POOL_OPTIONS.minBy { kotlin.math.abs(it - settings.maxWarmGroupTabs) },
+                        onSelect = { update { setMaxWarmGroupTabs(it) } },
+                        hint = stringResource(R.string.setting_warm_pool_hint),
+                    ) { count -> stringResource(R.string.warm_pool_count, count) }
+                }
+
                 SettingsSection(stringResource(R.string.section_backup)) {
                     LinkSetting(stringResource(R.string.import_settings_row), onOpenImport, stringResource(R.string.import_settings_hint))
+                    LinkSetting(stringResource(R.string.backup_export_zip), onExportZip, stringResource(R.string.backup_export_zip_hint))
                     LinkSetting(stringResource(R.string.backup_export), onExport, stringResource(R.string.backup_export_hint))
+                    LinkSetting(stringResource(R.string.backup_export_html), onExportHtml, stringResource(R.string.backup_export_html_hint))
                     LinkSetting(stringResource(R.string.backup_import), onImport, stringResource(R.string.backup_import_hint))
                 }
 
@@ -331,6 +414,50 @@ fun SettingsContent(
     }
 
     if (clearing) ClearDataDialog(onDismiss = { clearing = false }, onClear = { h, s, c -> onClearData(h, s, c); clearing = false })
+
+    if (addingDomainRule) {
+        AddDomainDelayDialog(
+            onDismiss = { addingDomainRule = false },
+            onSave = { host, seconds ->
+                val clean = PreviewRateLimitConfig.normalizeHost(host)
+                if (clean.isNotEmpty()) {
+                    val updated = rateConfig.domainDelaysMs + (clean to (seconds.coerceIn(0, 60) * 1000L))
+                    val nextJson = rateConfig.copy(domainDelaysMs = updated).toJson()
+                    update { setPreviewDomainDelaysJson(nextJson) }
+                }
+                addingDomainRule = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddDomainDelayDialog(
+    onDismiss: () -> Unit,
+    onSave: (host: String, seconds: Int) -> Unit,
+) {
+    var domain by remember { mutableStateOf("") }
+    var seconds by remember { mutableStateOf(5) }
+    BrowserDialog(
+        title = stringResource(R.string.setting_preview_add_domain),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_save),
+        onConfirm = { onSave(domain, seconds) },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        InputField(
+            value = domain,
+            onValueChange = { domain = it },
+            placeholder = "youtube.com, pixiv.net…",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        StepperSetting(
+            label = stringResource(R.string.setting_preview_delay_seconds),
+            value = seconds,
+            range = 0..60,
+            onChange = { seconds = it },
+        )
+    }
 }
 
 @Composable
@@ -378,7 +505,19 @@ private fun SettingsContentPreview() {
 
 @Composable
 private fun BackupResult.message() = when (this) {
-    is BackupResult.Exported -> stringResource(R.string.backup_exported, counts.tiles, counts.bookmarks)
-    is BackupResult.Imported -> stringResource(R.string.backup_imported, counts.tiles, counts.bookmarks)
+    is BackupResult.Exported -> stringResource(
+        R.string.backup_exported_full,
+        counts.groups,
+        counts.savedTabs,
+        counts.bookmarks,
+        counts.previews,
+    )
+    is BackupResult.Imported -> stringResource(
+        R.string.backup_imported_full,
+        counts.groups,
+        counts.savedTabs,
+        counts.bookmarks,
+        counts.previews,
+    )
     BackupResult.Failed -> stringResource(R.string.backup_failed)
 }

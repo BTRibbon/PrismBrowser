@@ -293,4 +293,20 @@
     <string name="hydration_eta_left">Còn %1$s</string>
     <string name="jump_to_top">Lên đầu</string>
     <string name="jump_to_bottom">Xuống cuối</string>
+    <string name="section_preview_perf">Preview &amp; Hiệu năng</string>
+    <string name="setting_preview_default_delay">Thời gian chờ mặc định mỗi preview</string>
+    <string name="setting_preview_default_delay_hint">Tránh bị giới hạn tốc độ (rate limit) trên mọi trang web</string>
+    <string name="delay_none">Không chờ</string>
+    <string name="setting_preview_add_domain">Thêm quy tắc chờ cho web riêng</string>
+    <string name="setting_preview_add_domain_hint">Ví dụ: youtube.com chờ 5s mỗi lần tải preview</string>
+    <string name="setting_preview_delay_seconds">Thời gian chờ (giây)</string>
+    <string name="setting_warm_pool">Số tab giữ sống trong RAM</string>
+    <string name="setting_warm_pool_hint">Mở lại tab đã vào ngay lập tức, không tải lại từ đầu</string>
+    <string name="warm_pool_count">%1$d thẻ</string>
+    <string name="backup_export_zip">Xuất toàn bộ (.zip — gồm ảnh preview)</string>
+    <string name="backup_export_zip_hint">Gồm nhóm thẻ, bookmark, lịch sử, cài đặt &amp; toàn bộ ảnh preview</string>
+    <string name="backup_export_html">Xuất HTML cho trình duyệt khác</string>
+    <string name="backup_export_html_hint">Nhập trực tiếp vào Chrome, Edge, Firefox, Safari, Brave</string>
+    <string name="backup_exported_full">Đã xuất %1$d nhóm, %2$d thẻ, %3$d dấu trang, %4$d ảnh preview</string>
+    <string name="backup_imported_full">Đã nhập %1$d nhóm, %2$d thẻ, %3$d dấu trang, %4$d ảnh preview</string>
 </resources>

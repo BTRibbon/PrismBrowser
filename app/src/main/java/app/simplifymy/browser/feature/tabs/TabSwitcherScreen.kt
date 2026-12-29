@@ -81,9 +81,12 @@ import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.LiquidGlassSegmentedBar
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.Screen
 import app.simplifymy.browser.ui.component.TabThumbnail
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
@@ -151,56 +154,35 @@ fun TabSwitcherScreen(
     }
 
     val switcherBar: @Composable () -> Unit = {
+        val modes = remember { listOf(TabSwitcherMode.Groups, TabSwitcherMode.Tabs, TabSwitcherMode.Private) }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Space.gutter, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true, surfaceAlpha = 0.88f)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconAction(BrowserIcons.Close, stringResource(R.string.action_close), onDismiss)
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-                    .clip(Radius.pill)
-                    .background(colors.surface)
-                    .border(1.dp, colors.hairline, Radius.pill)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                ModePill(
-                    label = stringResource(R.string.tab_groups_tab),
-                    count = groups.size,
-                    selected = mode == TabSwitcherMode.Groups,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Haptics.tick(context)
-                    mode = TabSwitcherMode.Groups
+            LiquidGlassSegmentedBar(
+                items = modes,
+                selectedIndex = modes.indexOf(mode).coerceAtLeast(0),
+                onSelect = { _, picked -> mode = picked },
+                modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                height = 38.dp,
+                pillShape = Radius.pill,
+            ) { tabMode, selected ->
+                val (label, count) = when (tabMode) {
+                    TabSwitcherMode.Groups -> stringResource(R.string.tab_groups_tab) to groups.size
+                    TabSwitcherMode.Tabs -> stringResource(R.string.action_tabs) to normalTabs.size
+                    TabSwitcherMode.Private -> stringResource(R.string.private_label) to privateTabs.size
                 }
-                ModePill(
-                    label = stringResource(R.string.action_tabs),
-                    count = normalTabs.size,
-                    selected = mode == TabSwitcherMode.Tabs,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Haptics.tick(context)
-                    mode = TabSwitcherMode.Tabs
-                }
-                ModePill(
-                    label = stringResource(R.string.private_label),
-                    count = privateTabs.size,
-                    selected = mode == TabSwitcherMode.Private,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Haptics.tick(context)
-                    mode = TabSwitcherMode.Private
-                }
+                ModePillLabel(label = label, count = count, selected = selected)
             }
             IconAction(
                 BrowserIcons.Plus,
                 stringResource(R.string.action_new_tab),
                 {
-                    Haptics.tick(context)
                     val openGroup = activeGroup
                     if (mode == TabSwitcherMode.Groups && openGroup != null) {
                         onNewTabInGroup(openGroup)
@@ -512,9 +494,7 @@ fun TabSwitcherScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(colors.surfaceAlt)
-                                        .border(1.dp, colors.hairline, RoundedCornerShape(18.dp))
+                                        .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.92f)
                                         .padding(horizontal = 8.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -583,7 +563,6 @@ fun TabSwitcherScreen(
         }
 
         if (barAtBottom) {
-            Box(Modifier.fillMaxWidth().height(Sizes.hairline).background(colors.hairline.copy(alpha = 0.7f)))
             switcherBar()
         }
     }
@@ -644,20 +623,14 @@ private fun GeneralDockButton(
 }
 
 @Composable
-private fun ModePill(
+private fun ModePillLabel(
     label: String,
     count: Int,
     selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
 ) {
     val colors = BrowserTheme.colors
     Row(
-        modifier = modifier
-            .clip(Radius.pill)
-            .background(if (selected) colors.accent else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 7.dp),
+        modifier = Modifier.padding(horizontal = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -673,7 +646,7 @@ private fun ModePill(
             modifier = Modifier
                 .clip(Radius.pill)
                 .background(
-                    if (selected) colors.onAccent.copy(alpha = 0.22f)
+                    if (selected) colors.onAccent.copy(alpha = 0.24f)
                     else colors.surfaceAlt,
                 )
                 .padding(horizontal = 5.dp, vertical = 1.dp),
@@ -707,13 +680,13 @@ private fun TabCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
             .clickable { onClick(cardBounds) },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
+                .onGloballyPositioned { cardBounds = it.boundsInRoot() }
                 .clip(shape)
                 .border(
                     if (checked || (!multiSelect && selected)) 2.5.dp else 1.dp,

@@ -15,6 +15,7 @@ import app.simplifymy.browser.core.intent.AppRequestInterceptor
 import app.simplifymy.browser.core.icons.DeclaredIcons
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
+import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
 import app.simplifymy.browser.core.search.ADDITIONAL_SEARCH_ENGINES
 import app.simplifymy.browser.core.settings.AppIconManager
 import app.simplifymy.browser.core.settings.BrowserSettings
@@ -114,7 +115,17 @@ class Components(private val context: Context) {
 
     val database by lazy { BrowserDatabase.create(context) }
 
-    val backup by lazy { Backup(context.contentResolver, database.speedDial(), bookmarks, settings) }
+    val backup by lazy {
+        Backup(
+            resolver = context.contentResolver,
+            speedDial = database.speedDial(),
+            bookmarks = bookmarks,
+            settings = settings,
+            tabGroupDao = database.tabGroups(),
+            previewStore = previewStore,
+            historyStorage = history,
+        )
+    }
 
     val runtime: GeckoRuntime by lazy { GeckoRuntime.create(context) }
 
@@ -148,6 +159,10 @@ class Components(private val context: Context) {
             dao = database.tabGroups(),
             previewStore = previewStore,
             onHydrationStarted = { PreviewHydrationService.startSafely(context) },
+            rateLimitProvider = {
+                val s = currentSettings.value
+                PreviewRateLimitConfig.fromJson(s.previewDefaultDelayMs, s.previewDomainDelaysJson)
+            },
         )
     }
 

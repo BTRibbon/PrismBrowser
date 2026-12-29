@@ -293,4 +293,20 @@
     <string name="hydration_eta_left">%1$s left</string>
     <string name="jump_to_top">Jump to top</string>
     <string name="jump_to_bottom">Jump to bottom</string>
+    <string name="section_preview_perf">Previews &amp; Performance</string>
+    <string name="setting_preview_default_delay">Default delay per preview</string>
+    <string name="setting_preview_default_delay_hint">Prevents rate-limiting across all websites</string>
+    <string name="delay_none">No delay</string>
+    <string name="setting_preview_add_domain">Add website delay rule</string>
+    <string name="setting_preview_add_domain_hint">Custom cooldown for specific domains (e.g. youtube.com)</string>
+    <string name="setting_preview_delay_seconds">Cooldown (seconds)</string>
+    <string name="setting_warm_pool">Kept-alive tabs pool</string>
+    <string name="setting_warm_pool_hint">Re-opens recently visited tabs instantly without reloading</string>
+    <string name="warm_pool_count">%1$d tabs</string>
+    <string name="backup_export_zip">Export full backup (.zip)</string>
+    <string name="backup_export_zip_hint">Includes all groups, tabs, bookmarks, history &amp; preview images</string>
+    <string name="backup_export_html">Export HTML for other browsers</string>
+    <string name="backup_export_html_hint">Importable into Chrome, Edge, Firefox, Safari &amp; Brave</string>
+    <string name="backup_exported_full">Exported %1$d groups, %2$d tabs, %3$d bookmarks, %4$d previews</string>
+    <string name="backup_imported_full">Imported %1$d groups, %2$d tabs, %3$d bookmarks, %4$d previews</string>
 </resources>
