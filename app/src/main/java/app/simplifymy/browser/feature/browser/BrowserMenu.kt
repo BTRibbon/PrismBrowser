@@ -35,6 +35,7 @@ class MenuActions(
     val newTab: (private: Boolean) -> Unit,
     val open: (Overlay) -> Unit,
     val pinPreview: () -> Unit,
+    val toggleAdBlock: (Boolean) -> Unit,
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
@@ -45,7 +46,13 @@ class MenuActions(
 )
 
 @Composable
-fun BrowserMenu(state: BrowserUiState, extensionActions: () -> List<ExtensionAction>, actions: MenuActions) {
+fun BrowserMenu(
+    state: BrowserUiState,
+    adBlockEnabled: Boolean,
+    blockedCount: Int,
+    extensionActions: () -> List<ExtensionAction>,
+    actions: MenuActions,
+) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
     val page = state.url.isNotEmpty()
@@ -80,11 +87,18 @@ fun BrowserMenu(state: BrowserUiState, extensionActions: () -> List<ExtensionAct
                 checked = !state.desktopMode,
             )
             MenuDivider()
-            MenuRow("Tab Groups", run { actions.open(Overlay.Groups) }, icon = BrowserIcons.Folder)
-            MenuRow("Import Chrome / Edge", run { actions.open(Overlay.Import) }, icon = BrowserIcons.Import)
+            MenuRow(stringResource(R.string.tab_groups_title), run { actions.open(Overlay.Groups) }, icon = BrowserIcons.Folder)
+            MenuRow(stringResource(R.string.menu_import_chrome_edge), run { actions.open(Overlay.Import) }, icon = BrowserIcons.Import)
             if (page && !state.private) {
-                MenuRow("Pin View as Preview", run(actions.pinPreview), icon = BrowserIcons.Pin)
+                MenuRow(stringResource(R.string.menu_pin_preview), run(actions.pinPreview), icon = BrowserIcons.Pin)
             }
+            MenuRow(
+                label = stringResource(R.string.menu_adblock),
+                onClick = run { actions.toggleAdBlock(!adBlockEnabled) },
+                icon = BrowserIcons.Secure,
+                value = if (blockedCount > 0) blockedCount.toString() else null,
+                checked = adBlockEnabled,
+            )
             MenuDivider()
             MenuRow(stringResource(R.string.action_bookmarks), run { actions.open(Overlay.Bookmarks) }, icon = BrowserIcons.Bookmark)
             MenuRow(stringResource(R.string.action_history), run { actions.open(Overlay.History) }, icon = BrowserIcons.History)

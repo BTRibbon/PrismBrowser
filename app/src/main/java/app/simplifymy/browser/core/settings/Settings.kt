@@ -50,6 +50,7 @@ data class BrowserSettings(
     val hideToolbarOnScroll: Boolean = false,
     val restoreTabs: Boolean = true,
     val searchSuggestions: Boolean = true,
+    val adBlockEnabled: Boolean = true,
     val speedDialColumns: Int = 3,
     val speedDialStyle: SpeedDialStyle = SpeedDialStyle.IconAndTitle,
 )
@@ -72,6 +73,7 @@ private object Keys {
     val hideToolbarOnScroll = booleanPreferencesKey("hide_toolbar_on_scroll")
     val restoreTabs = booleanPreferencesKey("restore_tabs")
     val searchSuggestions = booleanPreferencesKey("search_suggestions")
+    val adBlockEnabled = booleanPreferencesKey("ad_block_enabled")
     val speedDialColumns = intPreferencesKey("speed_dial_columns")
     val speedDialStyle = stringPreferencesKey("speed_dial_style")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
@@ -100,6 +102,7 @@ class SettingsRepository(private val context: Context) {
             hideToolbarOnScroll = p[Keys.hideToolbarOnScroll] ?: defaults.hideToolbarOnScroll,
             restoreTabs = p[Keys.restoreTabs] ?: defaults.restoreTabs,
             searchSuggestions = p[Keys.searchSuggestions] ?: defaults.searchSuggestions,
+            adBlockEnabled = p[Keys.adBlockEnabled] ?: defaults.adBlockEnabled,
             speedDialColumns = p[Keys.speedDialColumns] ?: defaults.speedDialColumns,
             speedDialStyle = p.enum(Keys.speedDialStyle, defaults.speedDialStyle),
         )
@@ -126,6 +129,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHideToolbarOnScroll(value: Boolean) = put(Keys.hideToolbarOnScroll, value)
     suspend fun setRestoreTabs(value: Boolean) = put(Keys.restoreTabs, value)
     suspend fun setSearchSuggestions(value: Boolean) = put(Keys.searchSuggestions, value)
+    suspend fun setAdBlockEnabled(value: Boolean) = put(Keys.adBlockEnabled, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

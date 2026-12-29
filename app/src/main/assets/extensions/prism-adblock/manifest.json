@@ -1,0 +1,27 @@
+{
+  "manifest_version": 2,
+  "name": "Prism AdBlock",
+  "version": "1.0.0",
+  "description": "Built-in zero-lag ad, tracker, popunder & cosmetic blocker for PrismBrowser.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "prism-adblock@btr.com"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "css": ["cosmetic.css"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

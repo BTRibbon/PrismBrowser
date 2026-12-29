@@ -6,7 +6,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -44,9 +56,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import app.simplifymy.browser.R
 import app.simplifymy.browser.components
+import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.ToolbarPosition
@@ -67,15 +79,18 @@ import app.simplifymy.browser.feature.tabgroups.QuickSaveGroupSheet
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.feature.tabs.TabSwitcherMode
 import app.simplifymy.browser.feature.tabs.TabSwitcherScreen
+import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.Snackbar
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Motion
 import app.simplifymy.browser.ui.theme.ThemeMode
-import app.simplifymy.browser.ui.theme.enterTween
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mozilla.components.concept.engine.EngineView
 import mozilla.components.support.ktx.android.content.share
+import java.io.File
+import kotlin.math.roundToInt
 
 private val EXTENSIONS_SHORTCUTS = setOf("addons", "about:addons")
 private val NOTICE_OFFSET = 112.dp
@@ -106,7 +121,7 @@ private data class CropTarget(
 )
 
 @Composable
-fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
+fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLayout) {
     val viewModel: BrowserViewModel = viewModel(factory = BrowserViewModel.Factory)
     val addons: AddonsViewModel = viewModel(factory = AddonsViewModel.Factory)
     val groupsViewModel: TabGroupsViewModel = viewModel(factory = TabGroupsViewModel.Factory)
@@ -114,6 +129,7 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
     val progress = viewModel.progress.collectAsStateWithLifecycle()
     val extensionActions = viewModel.extensionActions.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val blockedCount by AdBlocker.blockedCount.collectAsStateWithLifecycle()
     val prompt by addons.prompt.collectAsStateWithLifecycle()
     val popup by addons.popup.collectAsStateWithLifecycle()
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
@@ -124,6 +140,7 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val pendingImport by context.components.pendingImportPayload.collectAsState()
+    val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
 
     var offeringDefaultBrowser by rememberSaveable { mutableStateOf(false) }
     val defaultBrowserRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -143,13 +160,13 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
         if (target != null) {
             photoPickerTarget = null
             groupsViewModel.saveCustomImage(target.id, uri) { ok ->
-                notice = Notice(if (ok) "Custom preview photo saved" else "Couldn't load photo")
+                notice = Notice(if (ok) "Đã lưu ảnh xem trước riêng" else "Không tải được ảnh")
             }
         } else if (photoPickerForCurrentPage && state.url.isNotEmpty()) {
             photoPickerForCurrentPage = false
             groupsViewModel.ensureSavedTab(state.url, state.title, state.selectedTabId) { saved ->
                 groupsViewModel.saveCustomImage(saved.id, uri) { ok ->
-                    notice = Notice(if (ok) "Custom preview photo saved" else "Couldn't load photo")
+                    notice = Notice(if (ok) "Đã lưu ảnh xem trước riêng" else "Không tải được ảnh")
                 }
             }
         }
@@ -161,10 +178,24 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
 
     val close = { overlay = Overlay.None }
 
-    // Auto-open Import screen if user shared multiple URLs or an HTML/JSON file from Chrome/Edge Android.
     LaunchedEffect(pendingImport) {
         if (!pendingImport.isNullOrBlank()) {
             overlay = Overlay.Import
+        }
+    }
+
+    // Load local migration JSON file pushed via ADB
+    LaunchedEffect(pendingImportFile) {
+        val path = pendingImportFile ?: return@LaunchedEffect
+        val text = withContext(Dispatchers.IO) {
+            runCatching { File(path).takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull()
+        }
+        context.components.pendingImportFilePath.value = null
+        if (!text.isNullOrBlank()) {
+            context.components.pendingImportPayload.value = text
+            overlay = Overlay.Import
+        } else {
+            notice = Notice("Không đọc được tệp: $path")
         }
     }
 
@@ -183,7 +214,8 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
                 if (bmp != null) {
                     groupsViewModel.ensureSavedTab(state.url, state.title, state.selectedTabId) { saved ->
                         groupsViewModel.pinViewportPreview(saved.id, bmp) { ok ->
-                            notice = Notice(if (ok) "Pinned exact view as permanent preview" else "Failed to pin preview")
+                            if (ok) Haptics.success(context)
+                            notice = Notice(if (ok) "Đã ghim đúng vị trí hiện tại" else "Không thể ghim ảnh")
                         }
                     }
                 }
@@ -193,11 +225,20 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
 
     val menuActions = MenuActions(
         newTab = {
+            Haptics.tick(context)
             viewModel.captureThumbnail(engineView)
             viewModel.newTab(it)
         },
-        open = { overlay = it },
+        open = {
+            Haptics.tick(context)
+            overlay = it
+        },
         pinPreview = pinCurrentViewNow,
+        toggleAdBlock = { enabled ->
+            Haptics.click(context)
+            scope.launch { context.components.settings.setAdBlockEnabled(enabled) }
+            notice = Notice(if (enabled) "Đã bật Chặn quảng cáo Native" else "Đã tạm tắt Chặn quảng cáo")
+        },
         forward = viewModel::goForward,
         savePage = viewModel::savePage,
         mobileView = viewModel::setMobileView,
@@ -240,7 +281,6 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
     ) {
         SystemBars()
         Box(Modifier.fillMaxSize()) {
-            // Offscreen GeckoView hydrator mounted ONLY while actively rendering queued previews.
             if (renderQueue.isNotEmpty()) {
                 OffscreenPreviewRenderer(queue = renderQueue)
             }
@@ -249,6 +289,8 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
                 state = state,
                 showTabStrip = settings.showTabStrip,
                 hideOnScroll = settings.hideToolbarOnScroll,
+                adBlockEnabled = settings.adBlockEnabled,
+                blockedCount = blockedCount,
                 progress = { progress.value },
                 extensionActions = { extensionActions.value },
                 viewModel = viewModel,
@@ -266,81 +308,101 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
                 },
             )
 
-            when (overlay) {
-                Overlay.None -> Unit
-                Overlay.Groups, Overlay.Tabs -> TabSwitcherScreen(
-                    normalTabs = state.normalTabs,
-                    privateTabs = state.privateTabs,
-                    selectedId = state.selectedTabId,
-                    startMode = when {
-                        overlay == Overlay.Groups -> TabSwitcherMode.Groups
-                        state.private -> TabSwitcherMode.Private
-                        else -> TabSwitcherMode.Tabs
-                    },
-                    groupsViewModel = groupsViewModel,
-                    currentLiveUrl = state.url,
-                    onSelect = { viewModel.selectTab(it); close() },
-                    onClose = viewModel::closeTab,
-                    onNewTab = { viewModel.newTab(it); close() },
-                    onOpenGroupUrl = { url, newTab, _ ->
-                        if (newTab) {
-                            context.components.tabsUseCases.addTab(url, selectTab = true)
-                        } else {
-                            viewModel.open(url)
-                        }
-                        close()
-                    },
-                    onCropSavedTab = { savedTab ->
-                        scope.launch {
-                            val full = groupsViewModel.loadFullPreviewForCrop(savedTab.previewKey)
-                            if (full != null) {
-                                cropTarget = CropTarget(savedTab.id, savedTab.title, savedTab.url, full)
+            // Silky 120fps spring transitions for all overlays
+            AnimatedContent(
+                targetState = overlay,
+                transitionSpec = {
+                    when {
+                        targetState == Overlay.None ->
+                            (fadeIn(tween(120)) togetherWith
+                                (fadeOut(tween(180)) + scaleOut(spring(stiffness = Spring.StiffnessMediumLow), targetScale = 0.96f)))
+                        targetState == Overlay.Groups || targetState == Overlay.Tabs ->
+                            (fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.88f, stiffness = 420f), initialScale = 0.95f)) togetherWith
+                                fadeOut(tween(150))
+                        else ->
+                            (fadeIn(tween(190)) + slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it / 6 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 8 })
+                    }
+                },
+                label = "overlay_transition",
+            ) { currentOverlay ->
+                when (currentOverlay) {
+                    Overlay.None -> Box(Modifier.fillMaxSize())
+                    Overlay.Groups, Overlay.Tabs -> TabSwitcherScreen(
+                        normalTabs = state.normalTabs,
+                        privateTabs = state.privateTabs,
+                        selectedId = state.selectedTabId,
+                        startMode = when {
+                            currentOverlay == Overlay.Groups -> TabSwitcherMode.Groups
+                            state.private -> TabSwitcherMode.Private
+                            else -> TabSwitcherMode.Tabs
+                        },
+                        groupsViewModel = groupsViewModel,
+                        currentLiveUrl = state.url,
+                        onSelect = { viewModel.selectTab(it); close() },
+                        onClose = viewModel::closeTab,
+                        onNewTab = { viewModel.newTab(it); close() },
+                        onOpenGroupUrl = { url, newTab, _ ->
+                            if (newTab) {
+                                context.components.tabsUseCases.addTab(url, selectTab = true)
                             } else {
-                                notice = Notice("Open this page or refresh preview first to crop")
+                                viewModel.open(url)
                             }
-                        }
-                    },
-                    onPickPhotoForSavedTab = { savedTab ->
-                        photoPickerTarget = savedTab
-                        pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    onPinCurrentViewForSavedTab = { savedTab ->
-                        context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
-                            if (bmp != null) {
-                                groupsViewModel.pinViewportPreview(savedTab.id, bmp) { ok ->
-                                    notice = Notice(if (ok) "Pinned current view" else "Failed to pin view")
+                            close()
+                        },
+                        onCropSavedTab = { savedTab ->
+                            scope.launch {
+                                val full = groupsViewModel.loadFullPreviewForCrop(savedTab.previewKey)
+                                if (full != null) {
+                                    cropTarget = CropTarget(savedTab.id, savedTab.title, savedTab.url, full)
+                                } else {
+                                    notice = Notice("Mở trang hoặc cập nhật preview trước khi cắt")
                                 }
                             }
-                        }
-                    },
-                    onOpenImport = { overlay = Overlay.Import },
-                    onNotice = { notice = Notice(it) },
-                    onDismiss = close,
-                )
-                Overlay.Import -> ImportTabsScreen(
-                    groupsViewModel = groupsViewModel,
-                    initialPayload = pendingImport,
-                    onConsumeInitialPayload = { context.components.pendingImportPayload.value = null },
-                    onImported = { gCount, tCount ->
-                        notice = Notice("Imported $tCount tab(s) into $gCount group(s). Fetching previews…")
-                        overlay = Overlay.Groups
-                    },
-                    onBack = { overlay = Overlay.Groups },
-                )
-                Overlay.Extensions -> AddonsScreen(addons, close)
-                Overlay.Settings -> SettingsScreen(
-                    viewModel = viewModel(factory = SettingsViewModel.Factory),
-                    onOpenUrl = { viewModel.newTab(false); viewModel.open(it); close() },
-                    onOpenImport = { overlay = Overlay.Import },
-                    onBack = close,
-                )
-                else -> LibraryScreen(
-                    viewModel = viewModel(factory = LibraryViewModel.Factory),
-                    start = overlay.section!!,
-                    onOpen = { viewModel.open(it); close() },
-                    onNotice = { notice = Notice(it) },
-                    onBack = close,
-                )
+                        },
+                        onPickPhotoForSavedTab = { savedTab ->
+                            photoPickerTarget = savedTab
+                            pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onPinCurrentViewForSavedTab = { savedTab ->
+                            context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+                                if (bmp != null) {
+                                    groupsViewModel.pinViewportPreview(savedTab.id, bmp) { ok ->
+                                        if (ok) Haptics.success(context)
+                                        notice = Notice(if (ok) "Đã ghim vị trí hiện tại" else "Lỗi ghim ảnh")
+                                    }
+                                }
+                            }
+                        },
+                        onOpenImport = { overlay = Overlay.Import },
+                        onNotice = { notice = Notice(it) },
+                        onDismiss = close,
+                    )
+                    Overlay.Import -> ImportTabsScreen(
+                        groupsViewModel = groupsViewModel,
+                        initialPayload = pendingImport,
+                        onConsumeInitialPayload = { context.components.pendingImportPayload.value = null },
+                        onImported = { summaryMsg ->
+                            notice = Notice(summaryMsg)
+                            overlay = Overlay.Groups
+                        },
+                        onBack = { overlay = Overlay.Groups },
+                    )
+                    Overlay.Extensions -> AddonsScreen(addons, close)
+                    Overlay.Settings -> SettingsScreen(
+                        viewModel = viewModel(factory = SettingsViewModel.Factory),
+                        onOpenUrl = { viewModel.newTab(false); viewModel.open(it); close() },
+                        onOpenImport = { overlay = Overlay.Import },
+                        onBack = close,
+                    )
+                    else -> LibraryScreen(
+                        viewModel = viewModel(factory = LibraryViewModel.Factory),
+                        start = currentOverlay.section!!,
+                        onOpen = { viewModel.open(it); close() },
+                        onNotice = { notice = Notice(it) },
+                        onBack = close,
+                    )
+                }
             }
 
             if (showQuickSave) {
@@ -380,9 +442,9 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
                             pinCurrentView = pinView,
                         ) {
                             val msg = when {
-                                selectedIds.isEmpty() -> "Removed from Tab Groups"
-                                pinView -> "Saved to ${selectedIds.size} group(s) with pinned view"
-                                else -> "Saved to ${selectedIds.size} group(s)"
+                                selectedIds.isEmpty() -> "Đã bỏ khỏi mọi nhóm thẻ"
+                                pinView -> "Đã lưu vào ${selectedIds.size} nhóm (ghim vị trí)"
+                                else -> "Đã lưu vào ${selectedIds.size} nhóm"
                             }
                             notice = Notice(msg)
                         }
@@ -400,12 +462,12 @@ fun BrowserScreen(engineView: EngineView, pageView: SwipeRefreshLayout) {
                         val savedId = target.savedTabId
                         if (savedId != null) {
                             groupsViewModel.saveCroppedPreview(savedId, target.bitmap, l, t, r, b) { ok ->
-                                notice = Notice(if (ok) "Custom cropped preview saved" else "Crop failed")
+                                notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
                             }
                         } else {
                             groupsViewModel.ensureSavedTab(target.url, target.title, state.selectedTabId) { saved ->
                                 groupsViewModel.saveCroppedPreview(saved.id, target.bitmap, l, t, r, b) { ok ->
-                                    notice = Notice(if (ok) "Custom cropped preview saved" else "Crop failed")
+                                    notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
                                 }
                             }
                         }
@@ -443,11 +505,13 @@ private fun BrowserChrome(
     state: BrowserUiState,
     showTabStrip: Boolean,
     hideOnScroll: Boolean,
+    adBlockEnabled: Boolean,
+    blockedCount: Int,
     progress: () -> Float,
     extensionActions: () -> List<ExtensionAction>,
     viewModel: BrowserViewModel,
     engineView: EngineView,
-    pageView: SwipeRefreshLayout,
+    pageView: ScrollTrackingSwipeRefreshLayout,
     menuActions: MenuActions,
     savedGroupCount: Int,
     onQuickSave: () -> Unit,
@@ -455,12 +519,38 @@ private fun BrowserChrome(
     onSubmit: (String) -> Unit,
 ) {
     val top = state.position == ToolbarPosition.Top
-    val chrome = rememberChromeVisibility(engineView, hideOnScroll, state.url)
-    val showChrome = chrome.present && !state.fullScreen
     var editing by remember { mutableStateOf(false) }
     val completion = viewModel.completion.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     LaunchedEffect(editing) { if (!editing) viewModel.setQuery("") }
+
+    // Wire real scroll tracking for Hide Toolbar on Scroll
+    val activeScrollHide = hideOnScroll && !state.speedDial && !editing && !state.fullScreen && state.pageError == null
+    LaunchedEffect(activeScrollHide, state.url) {
+        pageView.scrollHideEnabled = activeScrollHide
+        pageView.resetVisible()
+    }
+    val scrolledHidden by pageView.toolbarHidden.collectAsStateWithLifecycle()
+    val targetVisible = if (state.fullScreen) 0f else if (activeScrollHide && scrolledHidden) 0f else 1f
+    val visibleFraction by animateFloatAsState(
+        targetValue = targetVisible,
+        animationSpec = spring(dampingRatio = 0.9f, stiffness = 440f),
+        label = "chrome_collapse",
+    )
+
+    val chromeCollapseModifier = Modifier
+        .graphicsLayer {
+            alpha = visibleFraction.coerceIn(0f, 1f)
+            translationY = if (top) -(1f - visibleFraction) * 28f else (1f - visibleFraction) * 28f
+        }
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val collapsedHeight = (placeable.height * visibleFraction).roundToInt().coerceAtLeast(0)
+            layout(placeable.width, collapsedHeight) {
+                placeable.place(0, if (top) collapsedHeight - placeable.height else 0)
+            }
+        }
+
     val toolbar = @Composable {
         BrowserToolbar(
             state = state,
@@ -470,7 +560,7 @@ private fun BrowserChrome(
             onQuickSave = onQuickSave,
             savedGroupCount = savedGroupCount,
             onTabs = onTabs,
-            menu = { BrowserMenu(state, extensionActions, menuActions) },
+            menu = { BrowserMenu(state, adBlockEnabled, blockedCount, extensionActions, menuActions) },
             editing = editing,
             onEditingChange = { editing = it },
             completion = completion.value,
@@ -499,8 +589,8 @@ private fun BrowserChrome(
             .background(BrowserTheme.colors.background)
             .then(if (state.fullScreen) Modifier else Modifier.windowInsetsPadding(ChromeInsets)),
     ) {
-        if (top && showChrome) {
-            Column(Modifier.graphicsLayer { alpha = chrome.alpha() }) {
+        if (top && visibleFraction > 0.01f) {
+            Column(chromeCollapseModifier) {
                 if (showTabStrip) strip()
                 toolbar()
             }
@@ -534,8 +624,8 @@ private fun BrowserChrome(
                 )
             }
         }
-        if (!top && showChrome) {
-            Column(Modifier.graphicsLayer { alpha = chrome.alpha() }) {
+        if (!top && visibleFraction > 0.01f) {
+            Column(chromeCollapseModifier) {
                 toolbar()
                 if (showTabStrip) strip()
             }
@@ -554,19 +644,6 @@ private fun SystemBars() {
             isAppearanceLightNavigationBars = light
         }
     }
-}
-
-private class ChromeVisibility(val present: Boolean, val alpha: () -> Float)
-
-@Composable
-private fun rememberChromeVisibility(engineView: EngineView, enabled: Boolean, url: String): ChromeVisibility {
-    var hidden by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled, url) {
-        hidden = false
-        if (enabled) hidden = false
-    }
-    val alpha = animateFloatAsState(if (hidden) 0f else 1f, enterTween(Motion.TOKEN), label = "chrome")
-    return ChromeVisibility(present = !hidden || alpha.value > 0f, alpha = { alpha.value })
 }
 
 private fun ThemeMode.nightMode() = when (this) {

@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.res.stringResource
+import app.simplifymy.browser.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -347,21 +350,21 @@ private fun PhoneGroupsOverview(
         ) {
             HeaderActionPill(
                 icon = BrowserIcons.Plus,
-                label = "New Group",
+                label = stringResource(R.string.tab_groups_new),
                 accent = true,
                 modifier = Modifier.weight(1f),
                 onClick = onCreateGroup,
             )
             HeaderActionPill(
                 icon = BrowserIcons.Import,
-                label = "Import",
+                label = stringResource(R.string.tab_groups_import),
                 accent = false,
                 modifier = Modifier.weight(1f),
                 onClick = onImport,
             )
             HeaderActionPill(
                 icon = BrowserIcons.Photo,
-                label = "Previews",
+                label = stringResource(R.string.tab_groups_previews),
                 accent = false,
                 modifier = Modifier.weight(1f),
                 onClick = onHydrateAllMissing,
@@ -669,7 +672,7 @@ private fun TabGroupDetailContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${if (tabs.size == 1) "1 tab" else "${tabs.size} tabs"} · pinch to zoom",
+                            "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
                             style = BrowserTheme.type.meta,
                             color = colors.textMuted,
                             maxLines = 1,
@@ -687,14 +690,14 @@ private fun TabGroupDetailContent(
                             tonalElevation = 0.dp,
                             shadowElevation = 0.dp,
                         ) {
-                            MenuRow("Render Live Previews", { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
-                            MenuRow("Import Tabs", { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
-                            MenuRow("Edit Group", { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
+                            MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
+                            MenuRow(stringResource(R.string.tab_groups_import), { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
+                            MenuRow(stringResource(R.string.tab_groups_edit), { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
                             if (tabs.isNotEmpty()) {
-                                MenuRow("Select Tabs", { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
+                                MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
                             }
                             MenuDivider()
-                            MenuRow("Delete Group", { showOverflow = false; onDeleteGroup() }, icon = BrowserIcons.Delete)
+                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; onDeleteGroup() }, icon = BrowserIcons.Delete)
                         }
                     }
                 }
@@ -718,7 +721,7 @@ private fun TabGroupDetailContent(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(BrowserIcons.Sort, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp))
-                            Text(sortMode.label, style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                            Text(sortMode.localizedLabel(), style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
                         }
                         DropdownMenu(
                             expanded = showSortMenu,
@@ -730,7 +733,7 @@ private fun TabGroupDetailContent(
                         ) {
                             TabGroupSortMode.entries.forEach { mode ->
                                 MenuRow(
-                                    label = mode.label,
+                                    label = mode.localizedLabel(),
                                     onClick = {
                                         showSortMenu = false
                                         Haptics.tick(context)
@@ -885,7 +888,7 @@ private fun TabGroupDetailContent(
                     ) {
                         BulkDockButton(
                             icon = BrowserIcons.Move,
-                            label = "Move",
+                            label = stringResource(R.string.tab_groups_move),
                             primary = true,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -895,7 +898,7 @@ private fun TabGroupDetailContent(
                         )
                         BulkDockButton(
                             icon = BrowserIcons.Layers,
-                            label = "Add to",
+                            label = stringResource(R.string.tab_groups_add_to),
                             primary = false,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -905,7 +908,7 @@ private fun TabGroupDetailContent(
                         )
                         BulkDockButton(
                             icon = BrowserIcons.ExternalOpenFallback,
-                            label = "Open",
+                            label = stringResource(R.string.tab_groups_open),
                             primary = false,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -993,7 +996,7 @@ private fun TabGroupDetailContent(
     // Move to Group Sheet (single target)
     if (showMoveSheet) {
         GroupPickerSheet(
-            title = "Move ${targetIdsForPicker.size} tab(s) to…",
+            title = stringResource(R.string.move_tabs_title, targetIdsForPicker.size),
             groups = allGroups.filter { it.group.id != group.id },
             multiSelect = false,
             onCreateGroup = onCreateGroup,
@@ -1012,7 +1015,7 @@ private fun TabGroupDetailContent(
     // Add to Multiple Groups Sheet
     if (showAddGroupsSheet) {
         GroupPickerSheet(
-            title = "Add ${targetIdsForPicker.size} tab(s) to groups",
+            title = stringResource(R.string.add_tabs_title, targetIdsForPicker.size),
             groups = allGroups,
             multiSelect = true,
             onCreateGroup = onCreateGroup,
@@ -1227,6 +1230,18 @@ private fun HeaderActionPill(
 }
 
 @Composable
+private fun TabGroupSortMode.localizedLabel(): String = when (this) {
+    TabGroupSortMode.MANUAL -> stringResource(R.string.sort_manual)
+    TabGroupSortMode.ADDED_DESC -> stringResource(R.string.sort_newest)
+    TabGroupSortMode.ADDED_ASC -> stringResource(R.string.sort_oldest)
+    TabGroupSortMode.VISITED_DESC -> stringResource(R.string.sort_visited)
+    TabGroupSortMode.TITLE_ASC -> stringResource(R.string.sort_title_asc)
+    TabGroupSortMode.TITLE_DESC -> stringResource(R.string.sort_title_desc)
+    TabGroupSortMode.DOMAIN_ASC -> stringResource(R.string.sort_domain)
+    TabGroupSortMode.CUSTOM_PREVIEW_FIRST -> stringResource(R.string.sort_pinned)
+}
+
+@Composable
 private fun HydrationStatusBanner(
     hydration: HydrationProgress,
     onTogglePause: () -> Unit,
@@ -1245,8 +1260,13 @@ private fun HydrationStatusBanner(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
+                val localizedStage = when {
+                    hydration.stage.startsWith("Fetching") -> stringResource(R.string.hydrating_fetching)
+                    hydration.stage.startsWith("Rendering") -> stringResource(R.string.hydrating_rendering)
+                    else -> hydration.stage
+                }
                 Text(
-                    "${hydration.stage} (${hydration.completed}/${hydration.total})",
+                    "$localizedStage (${hydration.completed}/${hydration.total})",
                     style = BrowserTheme.type.meta,
                     color = colors.text,
                     maxLines = 1,
@@ -1478,7 +1498,8 @@ private fun GroupPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (selected.isEmpty()) "Select Groups" else "Add to ${selected.size} Group(s)",
+                        if (selected.isEmpty()) stringResource(R.string.select_groups_cta)
+                        else stringResource(R.string.add_to_n_groups_cta, selected.size),
                         style = BrowserTheme.type.label,
                         color = if (selected.isEmpty()) colors.textFaint else colors.onAccent,
                         maxLines = 1,
@@ -1544,28 +1565,28 @@ private fun SingleTabActionSheet(
             }
             MenuDivider()
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-                item { MenuRow("Open", onOpen, icon = BrowserIcons.Forward) }
-                item { MenuRow("Open in New Tab", onOpenNewTab, icon = BrowserIcons.Plus) }
-                item { MenuRow("Select Multiple", onSelectMultiple, icon = BrowserIcons.Check) }
-                item { MenuRow("Move to Group…", onMove, icon = BrowserIcons.Move) }
-                item { MenuRow("Add to More Groups…", onAddToGroups, icon = BrowserIcons.Layers) }
+                item { MenuRow(stringResource(R.string.tab_groups_open), onOpen, icon = BrowserIcons.Forward) }
+                item { MenuRow(stringResource(R.string.tab_groups_open_new_tab), onOpenNewTab, icon = BrowserIcons.Plus) }
+                item { MenuRow(stringResource(R.string.tab_groups_select_multiple), onSelectMultiple, icon = BrowserIcons.Check) }
+                item { MenuRow(stringResource(R.string.tab_groups_move_ellipsis), onMove, icon = BrowserIcons.Move) }
+                item { MenuRow(stringResource(R.string.tab_groups_add_more_ellipsis), onAddToGroups, icon = BrowserIcons.Layers) }
                 item { MenuDivider() }
                 if (isCurrentLive) {
-                    item { MenuRow("Pin Current View as Preview", onPinCurrentView, icon = BrowserIcons.Pin) }
+                    item { MenuRow(stringResource(R.string.tab_groups_pin_current), onPinCurrentView, icon = BrowserIcons.Pin) }
                 }
-                item { MenuRow("Crop Custom Preview Region", onCropPreview, icon = BrowserIcons.Crop) }
-                item { MenuRow("Pick Custom Preview Photo", onPickPhoto, icon = BrowserIcons.Photo) }
-                item { MenuRow("Refresh Live Preview", onRefreshPreview, icon = BrowserIcons.Reload) }
+                item { MenuRow(stringResource(R.string.tab_groups_crop_region), onCropPreview, icon = BrowserIcons.Crop) }
+                item { MenuRow(stringResource(R.string.tab_groups_pick_photo), onPickPhoto, icon = BrowserIcons.Photo) }
+                item { MenuRow(stringResource(R.string.tab_groups_refresh_preview), onRefreshPreview, icon = BrowserIcons.Reload) }
                 if (item.tab.parsedPreviewMode.isCustomLocked) {
-                    item { MenuRow("Unlock Auto Preview", onResetAutoPreview, icon = BrowserIcons.Reload) }
+                    item { MenuRow(stringResource(R.string.tab_groups_unlock_preview), onResetAutoPreview, icon = BrowserIcons.Reload) }
                 }
                 item { MenuDivider() }
-                item { MenuRow("Rename", onRename, icon = BrowserIcons.Edit) }
-                item { MenuRow("Copy URL", onCopyUrl, icon = BrowserIcons.Copy) }
-                item { MenuRow("Share", onShare, icon = BrowserIcons.Share) }
+                item { MenuRow(stringResource(R.string.tab_groups_rename), onRename, icon = BrowserIcons.Edit) }
+                item { MenuRow(stringResource(R.string.tab_groups_copy_url), onCopyUrl, icon = BrowserIcons.Copy) }
+                item { MenuRow(stringResource(R.string.action_share), onShare, icon = BrowserIcons.Share) }
                 item { MenuDivider() }
-                item { MenuRow("Remove from This Group", onRemoveFromGroup, icon = BrowserIcons.Close) }
-                item { MenuRow("Delete from All Groups", onDeleteEverywhere, icon = BrowserIcons.Delete) }
+                item { MenuRow(stringResource(R.string.tab_groups_remove_from_group), onRemoveFromGroup, icon = BrowserIcons.Close) }
+                item { MenuRow(stringResource(R.string.tab_groups_delete_all), onDeleteEverywhere, icon = BrowserIcons.Delete) }
             }
         }
     }

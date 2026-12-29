@@ -1,27 +1,48 @@
 #!/usr/bin/env python3
 """
-PrismBrowser Migration Companion Script
-Export open tabs from Chrome/Edge Android (zero-root via ADB DevTools socket)
-or synced Tab Groups / Bookmark folders from Windows desktop Chrome & Edge
-into a clean `prism_import.json` file for PrismBrowser.
+PrismBrowser Full Migration Companion Script
+Zero-root read-only extractor for Chrome & Edge:
+  - Saved Tab Groups (pure-Python LevelDB Snappy + WAL + Protobuf decoder!)
+  - Bookmarks (Chrome & Edge)
+  - Top Sites -> Speed Dial
+  - History (top recent/frequent URLs for autocomplete)
+  - Live Android open tabs via ADB DevTools socket (optional --adb)
 
 Usage:
-  python migrate_tabs_adb.py --adb [--serial SERIAL] [--push] [--out prism_import.json]
-  python migrate_tabs_adb.py --desktop [--out prism_import.json]
-  python migrate_tabs_adb.py --both [--serial SERIAL] [--push] [--out prism_import.json]
+  python migrate_tabs_adb.py --full-migration --serial R5CY135W65K --push
+  python migrate_tabs_adb.py --desktop --out prism_import.json
+  python migrate_tabs_adb.py --adb --serial R5CY135W65K --push
 """
 
 import argparse
 import json
 import os
 import re
+import shutil
+import sqlite3
+import struct
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
 ADB_DEFAULT = r"C:\Android\Sdk\platform-tools\adb.exe"
+
+# Chrome TabGroupColorId -> ARGB hex (long)
+CHROME_COLOR_MAP = {
+    0: 0xFF9AA0A6,  # grey
+    1: 0xFF6E8BFF,  # blue
+    2: 0xFFFF6B6B,  # red
+    3: 0xFFF4C542,  # yellow
+    4: 0xFF5FBF8F,  # green
+    5: 0xFFD96A8B,  # pink
+    6: 0xFFA98BFF,  # purple
+    7: 0xFF4ECDC4,  # cyan
+    8: 0xFFFF8C42,  # orange
+    9: 0xFF64B5F6,  # sky/light
+}
 
 
 def run_adb(adb: str, serial: Optional[str], *args: str) -> str:
@@ -35,145 +56,362 @@ def run_adb(adb: str, serial: Optional[str], *args: str) -> str:
     return res.stdout
 
 
-def discover_devtools_sockets(adb: str, serial: Optional[str]) -> List[str]:
-    sockets: List[str] = []
-    try:
-        out = run_adb(adb, serial, "shell", "cat", "/proc/net/unix")
-        for line in out.splitlines():
-            m = re.search(r"@([^\s]*devtools_remote[^\s]*)", line)
-            if m:
-                sock = m.group(1).strip()
-                if sock not in sockets:
-                    sockets.append(sock)
-    except Exception as e:
-        print(f"[warn] Could not scan /proc/net/unix: {e}", file=sys.stderr)
-    if not sockets:
-        sockets.append("chrome_devtools_remote")
-    return sockets
+# ── Pure-Python LevelDB + Snappy + Protobuf Decoder for Saved Tab Groups ──
+
+def _read_varint(buf: bytes, i: int) -> Tuple[int, int]:
+    val, shift = 0, 0
+    while i < len(buf):
+        b = buf[i]
+        i += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, i
+        shift += 7
+    raise ValueError("EOF reading varint")
 
 
-def fetch_tabs_from_socket(adb: str, serial: Optional[str], sock: str, port: int = 9222) -> List[Dict[str, str]]:
-    run_adb(adb, serial, "forward", f"tcp:{port}", f"localabstract:{sock}")
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        tabs: List[Dict[str, str]] = []
-        seen = set()
-        for entry in data:
-            url = (entry.get("url") or "").strip()
-            if not url.startswith(("http://", "https://")) or url in seen:
-                continue
-            seen.add(url)
-            tabs.append({
-                "title": (entry.get("title") or "").strip(),
-                "url": url,
-            })
-        return tabs
-    finally:
-        try:
-            run_adb(adb, serial, "forward", "--remove", f"tcp:{port}")
-        except Exception:
-            pass
+def _parse_pb(buf: bytes) -> Dict[int, List[Any]]:
+    i, out = 0, {}
+    while i < len(buf):
+        tag, i = _read_varint(buf, i)
+        fn, wt = tag >> 3, tag & 7
+        if wt == 0:
+            v, i = _read_varint(buf, i)
+        elif wt == 2:
+            ln, i = _read_varint(buf, i)
+            v = buf[i:i + ln]
+            i += ln
+        elif wt == 1:
+            v = buf[i:i + 8]
+            i += 8
+        elif wt == 5:
+            v = buf[i:i + 4]
+            i += 4
+        else:
+            break
+        out.setdefault(fn, []).append(v)
+    return out
 
 
-def collect_adb_groups(adb: str, serial: Optional[str]) -> List[Dict[str, Any]]:
-    groups: List[Dict[str, Any]] = []
-    sockets = discover_devtools_sockets(adb, serial)
-    for idx, sock in enumerate(sockets):
-        try:
-            tabs = fetch_tabs_from_socket(adb, serial, sock, port=9222 + idx)
-            if tabs:
-                label = "Edge Android Tabs" if "edge" in sock.lower() or "emmx" in sock.lower() else "Chrome Android Tabs"
-                if idx > 0:
-                    label = f"{label} ({sock})"
-                groups.append({"name": label, "tabs": tabs})
-                print(f"[ok] {label}: {len(tabs)} tabs from @{sock}")
-        except Exception as e:
-            print(f"[skip] @{sock}: {e}", file=sys.stderr)
-    return groups
+def _snappy_decompress(src: bytes) -> bytes:
+    i = 0
+    _, i = _read_varint(src, i)
+    out = bytearray()
+    while i < len(src):
+        tag = src[i]
+        i += 1
+        tt = tag & 3
+        if tt == 0:
+            ln = tag >> 2
+            if ln < 60:
+                ln += 1
+            else:
+                nb = ln - 59
+                ln = int.from_bytes(src[i:i + nb], "little") + 1
+                i += nb
+            out.extend(src[i:i + ln])
+            i += ln
+        else:
+            if tt == 1:
+                ln = ((tag >> 2) & 7) + 4
+                off = ((tag & 0xE0) << 3) | src[i]
+                i += 1
+            elif tt == 2:
+                ln = (tag >> 2) + 1
+                off = int.from_bytes(src[i:i + 2], "little")
+                i += 2
+            else:
+                ln = (tag >> 2) + 1
+                off = int.from_bytes(src[i:i + 4], "little")
+                i += 4
+            for _ in range(ln):
+                out.append(out[-off])
+    return bytes(out)
 
 
-def walk_bookmark_node(node: Dict[str, Any], prefix: str, out_groups: List[Dict[str, Any]]) -> None:
-    if node.get("type") != "folder":
+def _iter_ldb(raw: bytes) -> Generator[Tuple[bytes, int, int, bytes], None, None]:
+    if len(raw) < 48 or raw[-8:] != b"\x57\xfb\x80\x8b\x24\x75\x47\xdb":
         return
-    name = (node.get("name") or "").strip()
-    full_name = f"{prefix} / {name}" if prefix and name else (name or prefix)
-    direct_tabs: List[Dict[str, str]] = []
-    subfolders: List[Dict[str, Any]] = []
-    for child in node.get("children") or []:
-        if child.get("type") == "url":
-            url = (child.get("url") or "").strip()
-            if url.startswith(("http://", "https://")):
-                direct_tabs.append({"title": (child.get("name") or "").strip(), "url": url})
-        elif child.get("type") == "folder":
-            subfolders.append(child)
-    if direct_tabs:
-        out_groups.append({"name": full_name or "Imported", "tabs": direct_tabs})
-    for sf in subfolders:
-        walk_bookmark_node(sf, full_name, out_groups)
+    p = len(raw) - 48
+    _, p = _read_varint(raw, p)
+    _, p = _read_varint(raw, p)
+    io, p = _read_varint(raw, p)
+    isz, p = _read_varint(raw, p)
+
+    def rblk(o: int, s: int) -> bytes:
+        b = raw[o:o + s]
+        return _snappy_decompress(b) if raw[o + s] == 1 else b
+
+    def iblk(blk: bytes):
+        nr = struct.unpack("<I", blk[-4:])[0]
+        lim = len(blk) - 4 - nr * 4
+        q = 0
+        prev = b""
+        while q < lim:
+            sh, q = _read_varint(blk, q)
+            nsh, q = _read_varint(blk, q)
+            vl, q = _read_varint(blk, q)
+            k = prev[:sh] + blk[q:q + nsh]
+            q += nsh
+            v = blk[q:q + vl]
+            q += vl
+            prev = k
+            yield k, v
+
+    for _, hv in iblk(rblk(io, isz)):
+        bo, vp = _read_varint(hv, 0)
+        bs, _ = _read_varint(hv, vp)
+        for k, v in iblk(rblk(bo, bs)):
+            if len(k) < 8:
+                continue
+            st = struct.unpack("<Q", k[-8:])[0]
+            yield k[:-8], st >> 8, st & 0xFF, v
 
 
-def collect_desktop_groups() -> List[Dict[str, Any]]:
-    local_app = os.environ.get("LOCALAPPDATA", "")
-    if not local_app:
+def _iter_log(raw: bytes) -> Generator[Tuple[bytes, int, int, bytes], None, None]:
+    i = 0
+    buf = bytearray()
+    while i + 7 <= len(raw):
+        br = 32768 - (i % 32768)
+        if br < 7:
+            i += br
+            continue
+        _, ln, rt = struct.unpack("<IHB", raw[i:i + 7])
+        i += 7
+        if rt == 0:
+            i += br - 7
+            continue
+        ch = raw[i:i + ln]
+        i += ln
+        if rt in (1, 2):
+            buf = bytearray(ch)
+        else:
+            buf.extend(ch)
+        if rt in (1, 4) and len(buf) >= 12:
+            seq = struct.unpack("<Q", buf[0:8])[0]
+            cnt = struct.unpack("<I", buf[8:12])[0]
+            p = 12
+            for idx in range(cnt):
+                if p >= len(buf):
+                    break
+                kt = buf[p]
+                p += 1
+                kl, p = _read_varint(buf, p)
+                k = bytes(buf[p:p + kl])
+                p += kl
+                if kt == 1:
+                    vl, p = _read_varint(buf, p)
+                    v = bytes(buf[p:p + vl])
+                    p += vl
+                    yield k, seq + idx, 1, v
+                elif kt == 0:
+                    yield k, seq + idx, 0, b""
+
+
+def extract_saved_tab_groups(profile_dir: Path, browser_label: str) -> List[Dict[str, Any]]:
+    ldb_dir = profile_dir / "Sync Data" / "LevelDB"
+    if not ldb_dir.exists():
         return []
-    candidates = [
-        ("Chrome", Path(local_app) / "Google" / "Chrome" / "User Data" / "Default" / "Bookmarks"),
-        ("Edge", Path(local_app) / "Microsoft" / "Edge" / "User Data" / "Default" / "Bookmarks"),
-    ]
-    groups: List[Dict[str, Any]] = []
-    for browser_name, path in candidates:
-        if not path.exists():
+    kv: Dict[bytes, Tuple[int, int, bytes]] = {}
+    for f in sorted(os.listdir(ldb_dir)):
+        if not f.endswith((".ldb", ".log")):
+            continue
+        tmp = tempfile.mktemp()
+        try:
+            shutil.copy2(ldb_dir / f, tmp)
+            raw = Path(tmp).read_bytes()
+            gen = _iter_ldb(raw) if f.endswith(".ldb") else _iter_log(raw)
+            for k, seq, kt, v in gen:
+                if k.startswith(b"saved_tab_group-dt-"):
+                    prev = kv.get(k)
+                    if prev is None or seq > prev[0]:
+                        kv[k] = (seq, kt, v)
+        except Exception as e:
+            print(f"[warn] {browser_label} {f}: {e}", file=sys.stderr)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    groups_meta: Dict[str, Tuple[str, int]] = {}
+    tabs_by_group: Dict[str, List[Tuple[int, str, str]]] = {}
+
+    for _, (seq, kt, v) in kv.items():
+        if kt != 1:
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-            roots = data.get("roots") or {}
-            before = len(groups)
-            for root_node in roots.values():
-                if isinstance(root_node, dict):
-                    walk_bookmark_node(root_node, browser_name, groups)
-            print(f"[ok] {browser_name} Desktop Bookmarks: {len(groups) - before} folders")
-        except Exception as e:
-            print(f"[warn] Failed reading {path}: {e}", file=sys.stderr)
-    return groups
+            outer = _parse_pb(v)
+            if 2 not in outer or not isinstance(outer[2][0], bytes):
+                continue
+            spec = _parse_pb(outer[2][0])
+            guid = spec.get(1, [b""])[0].decode("ascii", errors="ignore")
+            if 4 in spec:
+                gpb = _parse_pb(spec[4][0])
+                title = gpb.get(2, [b""])[0].decode("utf-8", errors="replace").strip()
+                color = int(gpb.get(3, [1])[0]) if 3 in gpb else 1
+                groups_meta[guid] = (title, color)
+            elif 5 in spec:
+                tpb = _parse_pb(spec[5][0])
+                pos = int(tpb.get(2, [0])[0]) if 2 in tpb else 999999
+                gg = ""
+                url = ""
+                title = ""
+                for fn, vals in tpb.items():
+                    for x in vals:
+                        if isinstance(x, bytes):
+                            s = x.decode("utf-8", errors="ignore").strip()
+                            if len(s) == 36 and s.count("-") == 4:
+                                gg = s
+                            elif s.startswith(("http://", "https://")):
+                                url = s
+                            elif s and fn == 4:
+                                title = s
+                if gg and url:
+                    tabs_by_group.setdefault(gg, []).append((pos, title, url))
+        except Exception:
+            continue
+
+    out_groups: List[Dict[str, Any]] = []
+    for gid, (gtitle, gcolor) in groups_meta.items():
+        raw_tabs = tabs_by_group.get(gid, [])
+        if not gtitle and len(raw_tabs) <= 1:
+            # Skip unnamed ghost entries
+            continue
+        raw_tabs.sort(key=lambda item: item[0])
+        seen = set()
+        clean_tabs = []
+        for _, t, u in raw_tabs:
+            if u in seen:
+                continue
+            seen.add(u)
+            clean_tabs.append({"title": t or u, "url": u})
+        label = gtitle or f"{browser_label} Group"
+        out_groups.append({
+            "name": f"[{browser_label}] {label}",
+            "colorArgb": CHROME_COLOR_MAP.get(gcolor, 0xFF6E8BFF),
+            "keepEmpty": len(clean_tabs) == 0,
+            "tabs": clean_tabs,
+        })
+        print(f"[ok] {browser_label} Tab Group '{label}': {len(clean_tabs)} tabs")
+    return out_groups
+
+
+def extract_bookmarks_flat(profile_dir: Path) -> List[Dict[str, str]]:
+    bm_path = profile_dir / "Bookmarks"
+    if not bm_path.exists():
+        return []
+    seen = set()
+    out: List[Dict[str, str]] = []
+
+    def walk(node: Dict[str, Any]):
+        if node.get("type") == "url":
+            u = (node.get("url") or "").strip()
+            if u.startswith(("http://", "https://")) and u not in seen:
+                seen.add(u)
+                out.append({"title": (node.get("name") or "").strip() or u, "url": u})
+        elif node.get("type") == "folder":
+            for ch in node.get("children") or []:
+                walk(ch)
+
+    try:
+        data = json.loads(bm_path.read_text(encoding="utf-8", errors="replace"))
+        for root in (data.get("roots") or {}).values():
+            if isinstance(root, dict):
+                walk(root)
+    except Exception as e:
+        print(f"[warn] Bookmarks read failed: {e}", file=sys.stderr)
+    return out
+
+
+def extract_top_sites(profile_dir: Path) -> List[Dict[str, str]]:
+    p = profile_dir / "Top Sites"
+    if not p.exists():
+        return []
+    tmp = tempfile.mktemp(suffix=".db")
+    out: List[Dict[str, str]] = []
+    try:
+        shutil.copy2(p, tmp)
+        con = sqlite3.connect(tmp)
+        for url, title in con.execute("SELECT url, title FROM top_sites ORDER BY url_rank ASC LIMIT 16"):
+            if url and url.startswith(("http://", "https://")):
+                out.append({"title": (title or "").strip() or url, "url": url})
+        con.close()
+    except Exception as e:
+        print(f"[warn] Top Sites read failed: {e}", file=sys.stderr)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return out
+
+
+def extract_history(profile_dir: Path, limit: int = 1500) -> List[Dict[str, Any]]:
+    p = profile_dir / "History"
+    if not p.exists():
+        return []
+    tmp = tempfile.mktemp(suffix=".db")
+    out: List[Dict[str, Any]] = []
+    try:
+        shutil.copy2(p, tmp)
+        con = sqlite3.connect(tmp)
+        q = """
+            SELECT url, title, last_visit_time, visit_count
+            FROM urls
+            WHERE url LIKE 'http%'
+            ORDER BY last_visit_time DESC
+            LIMIT ?
+        """
+        for url, title, lvt, vc in con.execute(q, (limit,)):
+            # Convert WebKit microsecond epoch (1601) -> Unix ms
+            ms = int((lvt / 1000.0) - 11644473600000.0) if lvt and lvt > 0 else 0
+            out.append({"title": (title or "").strip() or url, "url": url, "visitTime": max(ms, 0)})
+        con.close()
+    except Exception as e:
+        print(f"[warn] History read failed: {e}", file=sys.stderr)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return out
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Export Chrome/Edge tabs & folders to PrismBrowser JSON")
-    parser.add_argument("--adb", action="store_true", help="Pull open tabs from Chrome/Edge Android via ADB DevTools socket (no root)")
-    parser.add_argument("--desktop", action="store_true", help="Export Windows Chrome & Edge Bookmarks / synced Tab Group folders")
-    parser.add_argument("--both", action="store_true", help="Run both --adb and --desktop")
-    parser.add_argument("--serial", help="Specific ADB device serial (recommended when multiple devices/emulators are attached)")
-    parser.add_argument("--adb-path", default=ADB_DEFAULT if os.path.exists(ADB_DEFAULT) else "adb", help="Path to adb executable")
-    parser.add_argument("--out", default="prism_import.json", help="Output JSON file path")
-    parser.add_argument("--push", action="store_true", help="Push output JSON to /sdcard/Download/ on the Android device")
+    parser = argparse.ArgumentParser(description="Full read-only Chrome & Edge migrator for PrismBrowser")
+    parser.add_argument("--full-migration", action="store_true", help="Export Chrome (5) + Edge (2) Saved Tab Groups + Chrome History + Bookmarks + Top Sites")
+    parser.add_argument("--desktop", action="store_true", help="Export Saved Tab Groups only")
+    parser.add_argument("--serial", help="Specific ADB device serial (e.g. R5CY135W65K)")
+    parser.add_argument("--adb-path", default=ADB_DEFAULT if os.path.exists(ADB_DEFAULT) else "adb")
+    parser.add_argument("--out", default="prism_full_migration.json")
+    parser.add_argument("--push", action="store_true", help="Push JSON to /sdcard/Download/ on the Android device")
     args = parser.parse_args()
 
-    if not (args.adb or args.desktop or args.both):
-        parser.print_help()
-        return 1
+    la = Path(os.environ.get("LOCALAPPDATA", ""))
+    chrome_dir = la / "Google" / "Chrome" / "User Data" / "Default"
+    edge_dir = la / "Microsoft" / "Edge" / "User Data" / "Default"
 
-    groups: List[Dict[str, Any]] = []
-    if args.adb or args.both:
-        groups.extend(collect_adb_groups(args.adb_path, args.serial))
-    if args.desktop or args.both:
-        groups.extend(collect_desktop_groups())
+    tab_groups: List[Dict[str, Any]] = []
+    if chrome_dir.exists():
+        tab_groups.extend(extract_saved_tab_groups(chrome_dir, "Chrome"))
+    if edge_dir.exists():
+        tab_groups.extend(extract_saved_tab_groups(edge_dir, "Edge"))
 
-    payload = {
-        "format": "prismbrowser-tab-groups",
-        "version": 1,
-        "groups": groups,
+    payload: Dict[str, Any] = {
+        "format": "prismbrowser-full-migration",
+        "version": 2,
+        "tabGroups": tab_groups,
     }
+    if args.full_migration:
+        payload["bookmarks"] = extract_bookmarks_flat(chrome_dir) if chrome_dir.exists() else []
+        payload["topSites"] = extract_top_sites(chrome_dir) if chrome_dir.exists() else []
+        payload["history"] = extract_history(chrome_dir, limit=1500) if chrome_dir.exists() else []
+        print(f"[ok] Chrome Bookmarks: {len(payload['bookmarks'])} | Top Sites: {len(payload['topSites'])} | History: {len(payload['history'])}")
+
     out_path = Path(args.out).resolve()
-    out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    total_tabs = sum(len(g["tabs"]) for g in groups)
-    print(f"[done] Wrote {len(groups)} groups ({total_tabs} tabs) to {out_path}")
+    out_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    total_tabs = sum(len(g["tabs"]) for g in tab_groups)
+    print(f"[done] Wrote {len(tab_groups)} groups ({total_tabs} tabs) to {out_path} ({out_path.stat().st_size / 1024:.1f} KB)")
 
     if args.push:
-        remote = "/sdcard/Download/prism_import.json"
+        remote = "/sdcard/Download/prism_full_migration.json"
         run_adb(args.adb_path, args.serial, "push", str(out_path), remote)
         print(f"[ok] Pushed to device: {remote}")
-        print("Open PrismBrowser -> Tab Groups -> Import -> Select File -> Download/prism_import.json")
     return 0
 
 

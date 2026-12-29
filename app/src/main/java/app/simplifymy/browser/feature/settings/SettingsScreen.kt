@@ -261,6 +261,12 @@ fun SettingsContent(
 
                 SettingsSection(stringResource(R.string.section_privacy)) {
                     ToggleSetting(
+                        stringResource(R.string.setting_adblock),
+                        settings.adBlockEnabled,
+                        { update { setAdBlockEnabled(it) } },
+                        hint = stringResource(R.string.setting_adblock_hint),
+                    )
+                    ToggleSetting(
                         stringResource(R.string.setting_search_suggestions),
                         settings.searchSuggestions,
                         { update { setSearchSuggestions(it) } },
@@ -270,7 +276,7 @@ fun SettingsContent(
                 }
 
                 SettingsSection(stringResource(R.string.section_backup)) {
-                    LinkSetting("Import Tab Groups (Chrome / Edge)", onOpenImport, "HTML export, JSON, or Share Sheet")
+                    LinkSetting(stringResource(R.string.import_settings_row), onOpenImport, stringResource(R.string.import_settings_hint))
                     LinkSetting(stringResource(R.string.backup_export), onExport, stringResource(R.string.backup_export_hint))
                     LinkSetting(stringResource(R.string.backup_import), onImport, stringResource(R.string.backup_import_hint))
                 }

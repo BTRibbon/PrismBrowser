@@ -41,8 +41,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.simplifymy.browser.R
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.UrlNormalizer
@@ -123,7 +125,7 @@ fun QuickSaveGroupSheet(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Save to Tab Groups",
+                        stringResource(R.string.quicksave_title),
                         style = BrowserTheme.type.title,
                         color = colors.text,
                         maxLines = 1,
@@ -172,7 +174,7 @@ fun QuickSaveGroupSheet(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (pinView) "Pinned exact scroll view" else "Always-saved preview",
+                        stringResource(if (pinView) R.string.quicksave_pinned_hint else R.string.quicksave_always_hint),
                         style = BrowserTheme.type.label,
                         color = if (pinView) colors.accent else colors.text,
                         maxLines = 1,
@@ -184,7 +186,7 @@ fun QuickSaveGroupSheet(
                     ) {
                         CompactPillAction(
                             icon = BrowserIcons.Pin,
-                            label = if (pinView) "Pinned" else "Pin View",
+                            label = stringResource(if (pinView) R.string.quicksave_pinned else R.string.quicksave_pin),
                             active = pinView,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -195,7 +197,7 @@ fun QuickSaveGroupSheet(
                         )
                         CompactPillAction(
                             icon = BrowserIcons.Crop,
-                            label = "Crop",
+                            label = stringResource(R.string.quicksave_crop),
                             active = false,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -205,7 +207,7 @@ fun QuickSaveGroupSheet(
                         )
                         CompactPillAction(
                             icon = BrowserIcons.Photo,
-                            label = "Photo",
+                            label = stringResource(R.string.quicksave_photo),
                             active = false,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -299,7 +301,7 @@ fun QuickSaveGroupSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(BrowserIcons.Plus, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    Text("New Tab Group", style = BrowserTheme.type.label, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.quicksave_new_group), style = BrowserTheme.type.label, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -351,7 +353,7 @@ fun QuickSaveGroupSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    if (summary.tabCount == 1) "1 tab" else "${summary.tabCount} tabs",
+                                    if (summary.tabCount == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, summary.tabCount),
                                     style = BrowserTheme.type.meta,
                                     color = colors.textMuted,
                                     maxLines = 1,
@@ -367,10 +369,10 @@ fun QuickSaveGroupSheet(
 
             // Primary Save button
             val saveLabel = when {
-                selected.isEmpty() && initialSelectedIds.isNotEmpty() -> "Remove from All"
-                selected.isEmpty() -> "Select a Group"
-                selected.size == 1 -> "Save to 1 Group"
-                else -> "Save to ${selected.size} Groups"
+                selected.isEmpty() && initialSelectedIds.isNotEmpty() -> stringResource(R.string.quicksave_remove_all)
+                selected.isEmpty() -> stringResource(R.string.quicksave_select_group)
+                selected.size == 1 -> stringResource(R.string.quicksave_save_one)
+                else -> stringResource(R.string.quicksave_save_many, selected.size)
             }
             Box(
                 modifier = Modifier

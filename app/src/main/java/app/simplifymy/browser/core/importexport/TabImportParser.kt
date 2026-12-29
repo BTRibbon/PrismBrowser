@@ -4,18 +4,26 @@ import app.simplifymy.browser.core.tabgroups.UrlNormalizer
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ImportedTab(val title: String, val url: String)
+data class ImportedTab(val title: String, val url: String, val visitTime: Long = 0L)
 
-data class ImportedTabGroup(val name: String, val tabs: List<ImportedTab>)
+data class ImportedTabGroup(val name: String, val tabs: List<ImportedTab>, val colorArgb: Long? = null)
+
+data class FullMigrationData(
+    val tabGroups: List<ImportedTabGroup> = emptyList(),
+    val bookmarks: List<ImportedTab> = emptyList(),
+    val topSites: List<ImportedTab> = emptyList(),
+    val history: List<ImportedTab> = emptyList(),
+) {
+    val totalTabGroupTabs: Int get() = tabGroups.sumOf { it.tabs.size }
+    val isEmpty: Boolean get() = tabGroups.isEmpty() && bookmarks.isEmpty() && topSites.isEmpty() && history.isEmpty()
+}
 
 /**
- * Pure Kotlin multi-format tab group importer for Chrome & Edge migration:
- * 1. Netscape Bookmarks HTML (preserves EVERY `<H3>` folder as a separate Tab Group!)
- * 2. JSON formats:
- *    - PrismBrowser export JSON (`{"groups": [{"name": "...", "tabs": [{"title","url"}]}]}`)
- *    - Chrome/Edge desktop `Bookmarks` JSON (`{"roots": {...}}`)
- *    - Tab Session Manager / Edge Collections JSON arrays
- * 3. Plain text / multi-URL / Android Share Sheet dumps (`http(s)://...` extraction)
+ * Pure Kotlin multi-format importer for Chrome & Edge migration:
+ * 1. `prismbrowser-full-migration` JSON (Tab Groups + Bookmarks + Top Sites + History)
+ * 2. Netscape Bookmarks HTML (preserves EVERY `<H3>` folder as a separate Tab Group!)
+ * 3. JSON formats (`prismbrowser-tab-groups`, Chrome/Edge Desktop `Bookmarks` JSON, arrays)
+ * 4. Plain text / multi-URL / Android Share Sheet dumps
  */
 object TabImportParser {
     private val URL_REGEX = Regex("""https?://[^\s<>"'\)\]]+""", RegexOption.IGNORE_CASE)
@@ -25,23 +33,45 @@ object TabImportParser {
     private val OPEN_DL_REGEX = Regex("""<dl[^>]*>""", RegexOption.IGNORE_CASE)
     private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
 
+    fun parseFullMigration(raw: String, fallbackGroupName: String = "Imported Tabs"): FullMigrationData {
+        val text = raw.trim()
+        if (text.isEmpty()) return FullMigrationData()
+        if (text.startsWith("{")) {
+            val full = runCatching {
+                val root = JSONObject(text)
+                if (root.optString("format") == "prismbrowser-full-migration" ||
+                    root.has("tabGroups") || root.has("history") || root.has("topSites")
+                ) {
+                    val groups = (root.optJSONArray("tabGroups") ?: root.optJSONArray("groups"))
+                        ?.let { parseGroupArray(it, fallbackGroupName) }
+                        .orEmpty()
+                    val bookmarks = root.optJSONArray("bookmarks")?.let(::parseTabArray).orEmpty()
+                    val topSites = root.optJSONArray("topSites")?.let(::parseTabArray).orEmpty()
+                    val history = root.optJSONArray("history")?.let(::parseTabArray).orEmpty()
+                    FullMigrationData(groups, bookmarks, topSites, history)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (full != null && !full.isEmpty) return full
+        }
+        return FullMigrationData(tabGroups = parse(raw, fallbackGroupName))
+    }
+
     fun parse(raw: String, fallbackGroupName: String = "Imported Tabs"): List<ImportedTabGroup> {
         val text = raw.trim()
         if (text.isEmpty()) return emptyList()
 
-        // Try JSON first
         if (text.startsWith("{") || text.startsWith("[")) {
             val jsonGroups = parseJson(text, fallbackGroupName)
             if (jsonGroups.isNotEmpty()) return jsonGroups
         }
 
-        // Try Netscape Bookmarks HTML
         if (text.contains("<a ", ignoreCase = true) && text.contains("href=", ignoreCase = true)) {
             val htmlGroups = parseNetscapeHtml(text, fallbackGroupName)
             if (htmlGroups.isNotEmpty()) return htmlGroups
         }
 
-        // Fallback: plain text / multi-URL share dump
         return parsePlainText(text, fallbackGroupName)
     }
 
@@ -96,11 +126,9 @@ object TabImportParser {
         val trimmed = jsonText.trim()
         if (trimmed.startsWith("{")) {
             val root = JSONObject(trimmed)
-            // 1. PrismBrowser export format: { "groups": [ { "name": "...", "tabs": [...] } ] }
-            root.optJSONArray("groups")?.let { arr ->
+            (root.optJSONArray("groups") ?: root.optJSONArray("tabGroups"))?.let { arr ->
                 return@runCatching parseGroupArray(arr, fallbackGroupName)
             }
-            // 2. Chrome/Edge Desktop Bookmarks JSON: { "roots": { ... } }
             root.optJSONObject("roots")?.let { roots ->
                 val out = mutableListOf<ImportedTabGroup>()
                 roots.keys().forEach { key ->
@@ -109,7 +137,6 @@ object TabImportParser {
                 }
                 return@runCatching out
             }
-            // 3. Single group or Edge Collection object with items/tabs
             val items = root.optJSONArray("tabs") ?: root.optJSONArray("items") ?: root.optJSONArray("bookmarks")
             if (items != null) {
                 val tabs = parseTabArray(items)
@@ -142,7 +169,6 @@ object TabImportParser {
                 if (!UrlNormalizer.isWebUrl(url)) return@forEach
                 val norm = UrlNormalizer.normalize(url)
                 if (!seen.add(norm)) return@forEach
-                // If line has text before the URL (like OneTab "https://... | Title" or "Title - https://...")
                 val title = when {
                     line.contains('|') -> line.substringAfter('|').trim()
                     m.range.first > 2 -> line.substring(0, m.range.first).trim(' ', '-', '—', '•', '*', '|', ':')
@@ -159,10 +185,14 @@ object TabImportParser {
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val name = obj.optString("name").ifBlank { obj.optString("title").ifBlank { "$fallbackGroupName ${i + 1}" } }
+            val color = if (obj.has("colorArgb") && !obj.isNull("colorArgb")) obj.optLong("colorArgb") else null
             val tabsArr = obj.optJSONArray("tabs") ?: obj.optJSONArray("items")
             if (tabsArr != null) {
                 val tabs = parseTabArray(tabsArr)
-                if (tabs.isNotEmpty()) out.add(ImportedTabGroup(name, tabs))
+                // Preserve explicitly named groups even if temporarily empty (e.g. ':)))4')
+                if (tabs.isNotEmpty() || obj.optBoolean("keepEmpty", false)) {
+                    out.add(ImportedTabGroup(name, tabs, colorArgb = color))
+                }
             }
         }
         return out
@@ -178,7 +208,8 @@ object TabImportParser {
             val norm = UrlNormalizer.normalize(url)
             if (!seen.add(norm)) continue
             val title = obj.optString("title").ifBlank { obj.optString("name").ifBlank { UrlNormalizer.domainOf(url) } }.trim()
-            out.add(ImportedTab(title, url))
+            val visitTime = obj.optLong("visitTime", 0L)
+            out.add(ImportedTab(title, url, visitTime))
         }
         return out
     }

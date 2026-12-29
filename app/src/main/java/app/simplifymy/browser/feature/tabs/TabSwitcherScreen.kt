@@ -30,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import app.simplifymy.browser.ui.component.Haptics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -75,6 +77,7 @@ fun TabSwitcherScreen(
 ) {
     var mode by remember(startMode) { mutableStateOf(startMode) }
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     BackHandler(onBack = onDismiss)
 
@@ -103,13 +106,16 @@ fun TabSwitcherScreen(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ModePill("Groups ${groups.size}", mode == TabSwitcherMode.Groups, Modifier.weight(1f)) {
+                ModePill("${stringResource(R.string.tab_groups_tab)} ${groups.size}", mode == TabSwitcherMode.Groups, Modifier.weight(1f)) {
+                    Haptics.tick(context)
                     mode = TabSwitcherMode.Groups
                 }
-                ModePill("Tabs ${normalTabs.size}", mode == TabSwitcherMode.Tabs, Modifier.weight(1f)) {
+                ModePill("${stringResource(R.string.action_tabs)} ${normalTabs.size}", mode == TabSwitcherMode.Tabs, Modifier.weight(1f)) {
+                    Haptics.tick(context)
                     mode = TabSwitcherMode.Tabs
                 }
-                ModePill("Private ${privateTabs.size}", mode == TabSwitcherMode.Private, Modifier.weight(1f)) {
+                ModePill("${stringResource(R.string.private_label)} ${privateTabs.size}", mode == TabSwitcherMode.Private, Modifier.weight(1f)) {
+                    Haptics.tick(context)
                     mode = TabSwitcherMode.Private
                 }
             }

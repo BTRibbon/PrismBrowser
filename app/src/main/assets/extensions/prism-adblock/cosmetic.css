@@ -1,0 +1,39 @@
+/* Prism AdBlock cosmetic filter — hides common banners, popunders, and empty ad slots */
+ins.adsbygoogle,
+iframe[src*="doubleclick"],
+iframe[src*="googlesyndication"],
+iframe[src*="exoclick"],
+iframe[src*="juicyads"],
+iframe[src*="magsrv"],
+iframe[src*="realsrv"],
+iframe[src*="trafficjunky"],
+iframe[src*="adsterra"],
+iframe[id^="google_ads_"],
+div[id^="google_ads_"],
+div[id^="div-gpt-ad"],
+div[class*="taboola"],
+div[id*="taboola"],
+div[class*="outbrain"],
+div[class*="mgid-"],
+div[id*="mgid"],
+div[id*="admicro"],
+div[class*="admicro"],
+div[id*="adtima"],
+div[class*="ad-banner"],
+div[class*="ads-banner"],
+div[class*="sticky-ad"],
+div[class*="floating-ad"],
+div[class*="popup-ad"],
+div[class*="ad-overlay"],
+.ad-container,
+.ad-wrapper,
+.ad-slot,
+.adsbygoogle,
+.OUTBRAIN,
+.taboola-widget {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  pointer-events: none !important;
+}

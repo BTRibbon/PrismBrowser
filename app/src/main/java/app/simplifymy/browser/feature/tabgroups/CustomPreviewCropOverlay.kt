@@ -40,9 +40,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
@@ -124,7 +126,7 @@ fun CustomPreviewCropOverlay(
                 IconAction(BrowserIcons.Close, "Cancel", onCancel, tint = Color.White)
                 Column(Modifier.weight(1f).padding(horizontal = Space.base)) {
                     Text(
-                        "Custom Preview Region",
+                        stringResource(R.string.crop_title),
                         style = BrowserTheme.type.title,
                         color = Color.White,
                         maxLines = 1,
@@ -321,7 +323,7 @@ fun CustomPreviewCropOverlay(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "Cancel",
+                            stringResource(R.string.action_cancel),
                             style = BrowserTheme.type.label,
                             color = Color.White,
                             maxLines = 1,
@@ -342,7 +344,7 @@ fun CustomPreviewCropOverlay(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "Save Preview",
+                            stringResource(R.string.crop_save),
                             style = BrowserTheme.type.label,
                             color = colors.onAccent,
                             maxLines = 1,

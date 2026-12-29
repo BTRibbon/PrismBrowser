@@ -45,6 +45,7 @@ import mozilla.components.browser.storage.sync.PlacesHistoryStorage
 import mozilla.components.browser.thumbnails.ThumbnailsMiddleware
 import mozilla.components.browser.thumbnails.storage.ThumbnailStorage
 import mozilla.components.concept.engine.DefaultSettings
+import mozilla.components.concept.engine.EngineSession.TrackingProtectionPolicy
 import mozilla.components.feature.addons.AddonManager
 import mozilla.components.feature.addons.amo.AMOAddonsProvider
 import mozilla.components.feature.addons.update.DefaultAddonUpdater
@@ -83,6 +84,8 @@ class Components(private val context: Context) {
 
     val pendingImportPayload = MutableStateFlow<String?>(null)
 
+    val pendingImportFilePath = MutableStateFlow<String?>(null)
+
     fun isDefaultBrowser() = DefaultBrowser.isDefault(context)
 
     val settings by lazy { SettingsRepository(context) }
@@ -105,6 +108,7 @@ class Components(private val context: Context) {
         val settings = DefaultSettings(
             requestInterceptor = AppRequestInterceptor(context, pageErrors) { store },
             historyTrackingDelegate = HistoryDelegate(lazy { history }),
+            trackingProtectionPolicy = TrackingProtectionPolicy.strict(),
         )
         GeckoEngine(context, settings, runtime)
     }

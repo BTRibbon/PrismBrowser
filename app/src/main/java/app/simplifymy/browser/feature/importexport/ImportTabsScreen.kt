@@ -38,11 +38,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.simplifymy.browser.core.importexport.ImportedTabGroup
+import app.simplifymy.browser.R
+import app.simplifymy.browser.components
+import app.simplifymy.browser.core.importexport.FullMigrationData
+import app.simplifymy.browser.core.importexport.FullMigrationImporter
 import app.simplifymy.browser.core.importexport.TabImportParser
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.ui.component.BrowserIcons
@@ -64,7 +69,7 @@ fun ImportTabsScreen(
     groupsViewModel: TabGroupsViewModel,
     initialPayload: String? = null,
     onConsumeInitialPayload: () -> Unit = {},
-    onImported: (groupCount: Int, tabCount: Int) -> Unit,
+    onImported: (summaryMessage: String) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -73,30 +78,36 @@ fun ImportTabsScreen(
     val scope = rememberCoroutineScope()
 
     var rawText by remember { mutableStateOf("") }
-    var parsedGroups by remember { mutableStateOf<List<ImportedTabGroup>>(emptyList()) }
+    var migrationData by remember { mutableStateOf(FullMigrationData()) }
     var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var importing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showGuide by remember { mutableStateOf(false) }
 
     fun applyParsed(text: String, sourceLabel: String? = null) {
-        rawText = text
-        val groups = TabImportParser.parse(text)
-        parsedGroups = groups
-        selectedIndices = groups.indices.toSet()
-        statusMessage = if (groups.isEmpty()) {
-            "No valid http(s) links found. Try a Chrome/Edge HTML export, JSON, or URL list."
+        rawText = text.take(2000)
+        val full = TabImportParser.parseFullMigration(text)
+        migrationData = full
+        selectedIndices = full.tabGroups.indices.toSet()
+        statusMessage = if (full.isEmpty) {
+            "Không tìm thấy liên kết hợp lệ. Hãy chọn tệp JSON/HTML từ Chrome hoặc Edge."
         } else {
-            val total = groups.sumOf { it.tabs.size }
+            val parts = buildList {
+                if (full.tabGroups.isNotEmpty()) add("${full.tabGroups.size} nhóm (${full.totalTabGroupTabs} thẻ)")
+                if (full.bookmarks.isNotEmpty()) add("${full.bookmarks.size} dấu trang")
+                if (full.topSites.isNotEmpty()) add("${full.topSites.size} trang hay mở")
+                if (full.history.isNotEmpty()) add("${full.history.size} lịch sử")
+            }
             buildString {
                 if (sourceLabel != null) append(sourceLabel).append(": ")
-                append("Found ${groups.size} group(s), $total tab(s)")
+                append("Đã tìm thấy ").append(parts.joinToString(", "))
             }
         }
     }
 
     LaunchedEffect(initialPayload) {
         if (!initialPayload.isNullOrBlank()) {
-            applyParsed(initialPayload, "Shared")
+            applyParsed(initialPayload, null)
             onConsumeInitialPayload()
         }
     }
@@ -110,9 +121,9 @@ fun ImportTabsScreen(
                 }.getOrNull()
             }
             if (text != null) {
-                applyParsed(text, "File loaded")
+                applyParsed(text, "Tệp đã đọc")
             } else {
-                statusMessage = "Couldn't read selected file"
+                statusMessage = "Không thể đọc tệp đã chọn"
             }
         }
     }
@@ -127,7 +138,7 @@ fun ImportTabsScreen(
                     true
                 }.getOrDefault(false)
             }
-            statusMessage = if (ok) "Exported all Tab Groups to JSON" else "Export failed"
+            statusMessage = if (ok) "Đã xuất toàn bộ Nhóm thẻ ra JSON" else "Xuất tệp thất bại"
         }
     }
 
@@ -139,15 +150,14 @@ fun ImportTabsScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconAction(BrowserIcons.Back, "Back", onBack)
+            IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack)
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text("Import & Migrate", style = BrowserTheme.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Chrome & Edge Tab Groups → PrismBrowser", style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.import_title), style = BrowserTheme.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.import_subtitle), style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -155,7 +165,6 @@ fun ImportTabsScreen(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = Space.screen),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Action buttons row (max 3 pills!)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -163,14 +172,14 @@ fun ImportTabsScreen(
                 ) {
                     ImportActionPill(
                         icon = BrowserIcons.Import,
-                        label = "Pick File",
+                        label = stringResource(R.string.import_pick_file),
                         primary = true,
                         modifier = Modifier.weight(1f),
                         onClick = { openFile.launch(arrayOf("text/html", "application/json", "text/plain", "*/*")) },
                     )
                     ImportActionPill(
                         icon = BrowserIcons.Copy,
-                        label = "Paste",
+                        label = stringResource(R.string.import_paste),
                         primary = false,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -180,13 +189,13 @@ fun ImportTabsScreen(
                                 Haptics.tick(context)
                                 applyParsed(clip, "Clipboard")
                             } else {
-                                statusMessage = "Clipboard is empty"
+                                statusMessage = "Clipboard đang trống"
                             }
                         },
                     )
                     ImportActionPill(
                         icon = BrowserIcons.Share,
-                        label = "Export",
+                        label = stringResource(R.string.import_export),
                         primary = false,
                         modifier = Modifier.weight(1f),
                         onClick = { saveExport.launch("prism-tabgroups-${LocalDate.now()}.json") },
@@ -194,7 +203,6 @@ fun ImportTabsScreen(
                 }
             }
 
-            // Paste multiline text area
             item {
                 Column(
                     modifier = Modifier
@@ -215,7 +223,7 @@ fun ImportTabsScreen(
                             Box {
                                 if (rawText.isEmpty()) {
                                     Text(
-                                        "Paste URLs (one per line), Chrome/Edge Bookmarks HTML, or prism_import.json…",
+                                        "Dán danh sách URL, Chrome/Edge Bookmarks HTML, hoặc JSON chuyển dữ liệu…",
                                         style = BrowserTheme.type.meta,
                                         color = colors.textFaint,
                                     )
@@ -233,7 +241,7 @@ fun ImportTabsScreen(
                                 .clickable { applyParsed(rawText) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
-                            Text("Parse Links", style = BrowserTheme.type.meta, color = colors.accent, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.import_parse), style = BrowserTheme.type.meta, color = colors.accent, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -244,7 +252,7 @@ fun ImportTabsScreen(
                     Text(
                         msg,
                         style = BrowserTheme.type.meta,
-                        color = if (parsedGroups.isEmpty()) colors.danger else colors.accent,
+                        color = if (migrationData.isEmpty) colors.danger else colors.accent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -254,27 +262,51 @@ fun ImportTabsScreen(
                 }
             }
 
-            // Discovered groups preview & selection
-            if (parsedGroups.isNotEmpty()) {
+            // Extra Chrome/Edge migration summary (Bookmarks, Top Sites, History)
+            if (migrationData.bookmarks.isNotEmpty() || migrationData.topSites.isNotEmpty() || migrationData.history.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surface)
+                            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Dữ liệu trình duyệt đi kèm", style = BrowserTheme.type.label, color = colors.text)
+                            val extras = buildList {
+                                if (migrationData.bookmarks.isNotEmpty()) add("Dấu trang: ${migrationData.bookmarks.size}")
+                                if (migrationData.topSites.isNotEmpty()) add("Trang nhanh: ${migrationData.topSites.size}")
+                                if (migrationData.history.isNotEmpty()) add("Lịch sử: ${migrationData.history.size}")
+                            }
+                            Text(extras.joinToString(" · "), style = BrowserTheme.type.meta, color = colors.accent)
+                        }
+                    }
+                }
+            }
+
+            if (migrationData.tabGroups.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "GROUPS TO IMPORT (${selectedIndices.size}/${parsedGroups.size})",
+                            "NHÓM THẺ (${selectedIndices.size}/${migrationData.tabGroups.size})",
                             style = BrowserTheme.type.section,
                             color = colors.textMuted,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            if (selectedIndices.size == parsedGroups.size) "None" else "All",
+                            stringResource(if (selectedIndices.size == migrationData.tabGroups.size) R.string.tab_groups_none else R.string.tab_groups_all),
                             style = BrowserTheme.type.meta,
                             color = colors.accent,
                             modifier = Modifier.clickable {
-                                selectedIndices = if (selectedIndices.size == parsedGroups.size) emptySet() else parsedGroups.indices.toSet()
+                                selectedIndices = if (selectedIndices.size == migrationData.tabGroups.size) emptySet() else migrationData.tabGroups.indices.toSet()
                             },
                         )
                     }
                 }
-                itemsIndexed(parsedGroups) { index, group ->
+                itemsIndexed(migrationData.tabGroups) { index, group ->
                     val checked = index in selectedIndices
                     Row(
                         modifier = Modifier
@@ -283,17 +315,23 @@ fun ImportTabsScreen(
                             .background(if (checked) colors.accent.copy(alpha = 0.12f) else colors.surface)
                             .border(1.dp, if (checked) colors.accent.copy(alpha = 0.45f) else colors.hairline, RoundedCornerShape(12.dp))
                             .clickable {
+                                Haptics.tick(context)
                                 selectedIndices = if (checked) selectedIndices - index else selectedIndices + index
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(BrowserIcons.Folder, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                        Icon(
+                            BrowserIcons.Folder,
+                            contentDescription = null,
+                            tint = group.colorArgb?.let { Color(it) } ?: colors.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Column(Modifier.weight(1f)) {
                             Text(group.name, style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "${group.tabs.size} tabs · " + group.tabs.take(2).joinToString(", ") { it.title },
+                                "${group.tabs.size} thẻ" + if (group.tabs.isNotEmpty()) " · " + group.tabs.take(2).joinToString(", ") { it.title } else " (nhóm trống)",
                                 style = BrowserTheme.type.meta,
                                 color = colors.textMuted,
                                 maxLines = 1,
@@ -305,7 +343,6 @@ fun ImportTabsScreen(
                 }
             }
 
-            // Collapsible migration guide
             item {
                 Column(
                     modifier = Modifier
@@ -320,14 +357,14 @@ fun ImportTabsScreen(
                         modifier = Modifier.fillMaxWidth().clickable { showGuide = !showGuide },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("How to export from Chrome & Edge Android", style = BrowserTheme.type.label, color = colors.text, modifier = Modifier.weight(1f))
-                        Text(if (showGuide) "Hide" else "Show", style = BrowserTheme.type.meta, color = colors.accent)
+                        Text(stringResource(R.string.import_guide_title), style = BrowserTheme.type.label, color = colors.text, modifier = Modifier.weight(1f))
+                        Text(stringResource(if (showGuide) R.string.import_guide_hide else R.string.import_guide_show), style = BrowserTheme.type.meta, color = colors.accent)
                     }
                     if (showGuide) {
                         Text(
-                            "1. Best (keeps all folders): Sync Chrome/Edge Android to your PC. In Chrome/Edge Desktop, right-click each Tab Group → Save group to bookmarks (or open Bookmarks Manager → Export Bookmarks HTML). Transfer the .html file here and tap Pick File.\n\n" +
-                                "2. Fastest (Share Sheet): In Chrome or Edge Android, select tabs → Share → choose PrismBrowser. They auto-load right here!\n\n" +
-                                "3. Power User (Zero-Root ADB Script): On PC run:\npython tools/migrate_tabs_adb.py --both --push\nThen tap Pick File → Download/prism_import.json.",
+                            "1. Đầy đủ nhất (qua PC): Chạy script đi kèm\npython tools/migrate_tabs_adb.py --full-migration --push\nđể xuất TOÀN BỘ nhóm thẻ Chrome & Edge + lịch sử + dấu trang + top sites sang Download/prism_full_migration.json.\n\n" +
+                                "2. File HTML từ PC: Xuất Bookmarks HTML từ Chrome/Edge rồi bấm Chọn tệp.\n\n" +
+                                "3. Chia sẻ nhanh trên điện thoại: Chọn nhiều thẻ trong Chrome/Edge → Chia sẻ → PrismBrowser.",
                             style = BrowserTheme.type.meta,
                             color = colors.textMuted,
                         )
@@ -337,10 +374,10 @@ fun ImportTabsScreen(
             item { Spacer(Modifier.height(12.dp)) }
         }
 
-        // Bottom Import CTA
-        if (parsedGroups.isNotEmpty()) {
-            val chosenGroups = selectedIndices.sorted().mapNotNull { parsedGroups.getOrNull(it) }
-            val chosenTabs = chosenGroups.sumOf { it.tabs.size }
+        if (!migrationData.isEmpty) {
+            val chosenGroups = selectedIndices.sorted().mapNotNull { migrationData.tabGroups.getOrNull(it) }
+            val chosenData = migrationData.copy(tabGroups = chosenGroups)
+            val totalItems = chosenGroups.sumOf { it.tabs.size } + chosenData.bookmarks.size + chosenData.topSites.size + chosenData.history.size
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -351,20 +388,24 @@ fun ImportTabsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(Radius.pill)
-                        .background(if (chosenTabs > 0) colors.accent else colors.surfaceAlt)
-                        .clickable(enabled = chosenTabs > 0) {
+                        .background(if (!importing && (chosenGroups.isNotEmpty() || totalItems > 0)) colors.accent else colors.surfaceAlt)
+                        .clickable(enabled = !importing && (chosenGroups.isNotEmpty() || totalItems > 0)) {
+                            importing = true
                             Haptics.success(context)
-                            groupsViewModel.importParsedGroups(chosenGroups) { gCount, tCount ->
-                                onImported(gCount, tCount)
+                            scope.launch {
+                                val res = FullMigrationImporter(context.components).importAll(chosenData)
+                                importing = false
+                                val summary = "Đã nhập ${res.groupsCount} nhóm (${res.tabsCount} thẻ), ${res.bookmarksCount} dấu trang, ${res.topSitesCount} trang nhanh, ${res.historyCount} lịch sử"
+                                onImported(summary)
                             }
                         }
                         .padding(vertical = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (chosenTabs == 0) "Select groups to import" else "Import ${chosenGroups.size} Group(s) · $chosenTabs Tab(s)",
+                        if (importing) "Đang nhập dữ liệu…" else "Nhập tất cả (${chosenGroups.size} nhóm · ${chosenGroups.sumOf { it.tabs.size }} thẻ)",
                         style = BrowserTheme.type.label,
-                        color = if (chosenTabs > 0) colors.onAccent else colors.textFaint,
+                        color = if (!importing) colors.onAccent else colors.textFaint,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,

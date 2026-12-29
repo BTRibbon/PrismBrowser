@@ -1,6 +1,7 @@
 package app.simplifymy.browser.core.intent
 
 import android.content.Context
+import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.errors.PageErrors
 import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.concept.engine.EngineSession
@@ -24,14 +25,20 @@ class AppRequestInterceptor(
         isRedirect: Boolean,
         isDirectNavigation: Boolean,
         isSubframeRequest: Boolean,
-    ): RequestInterceptor.InterceptionResponse? = appLinks.onLoadRequest(
-        engineSession,
-        uri,
-        lastUri,
-        hasUserGesture,
-        isSameDomain,
-        isRedirect,
-        isDirectNavigation,
-        isSubframeRequest,
-    )
+    ): RequestInterceptor.InterceptionResponse? {
+        if (AdBlocker.shouldBlockNavigation(uri, isSameDomain)) {
+            AdBlocker.recordBlocked()
+            return RequestInterceptor.InterceptionResponse.Deny
+        }
+        return appLinks.onLoadRequest(
+            engineSession,
+            uri,
+            lastUri,
+            hasUserGesture,
+            isSameDomain,
+            isRedirect,
+            isDirectNavigation,
+            isSubframeRequest,
+        )
+    }
 }

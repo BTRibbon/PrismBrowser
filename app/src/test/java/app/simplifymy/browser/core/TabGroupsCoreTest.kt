@@ -1,5 +1,6 @@
 package app.simplifymy.browser.core
 
+import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.database.PreviewMode
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.SavedTabInGroup
@@ -235,5 +236,43 @@ class TabGroupsCoreTest {
         assertTrue(TabImportParser.parse("").isEmpty())
         assertTrue(TabImportParser.parse("{bad json!!!").isEmpty())
         assertTrue(TabImportParser.parse("just random text without links").isEmpty())
+    }
+
+    // ── AdBlocker ──
+
+    @Test
+    fun adBlockerMatchesExactAndSubdomainsOnlyForThirdParty() {
+        AdBlocker.enabled = true
+        assertTrue(AdBlocker.matchesBlockedHost("pagead2.googlesyndication.com"))
+        assertTrue(AdBlocker.matchesBlockedHost("lg1.logging.admicro.vn"))
+        assertTrue(AdBlocker.matchesBlockedHost("syndication.exoclick.com"))
+        assertFalse(AdBlocker.matchesBlockedHost("wikipedia.org"))
+        assertFalse(AdBlocker.shouldBlockNavigation("https://doubleclick.net/ad", isSameDomain = true))
+        assertTrue(AdBlocker.shouldBlockNavigation("https://popads.net/pop.js", isSameDomain = false))
+    }
+
+    // ── FullMigrationData ──
+
+    @Test
+    fun parsesFullMigrationJsonWithColorsAndExtras() {
+        val json = """
+            {
+              "format": "prismbrowser-full-migration",
+              "version": 2,
+              "tabGroups": [
+                {"name": "[Chrome] Research", "colorArgb": 4285434879, "keepEmpty": true, "tabs": [{"title": "Example", "url": "https://example.com"}]},
+                {"name": "[Chrome] Empty", "colorArgb": 4284465039, "keepEmpty": true, "tabs": []}
+              ],
+              "bookmarks": [{"title": "GitHub", "url": "https://github.com"}],
+              "topSites": [{"title": "YouTube", "url": "https://youtube.com"}],
+              "history": [{"title": "Wiki", "url": "https://wikipedia.org", "visitTime": 1700000000000}]
+            }
+        """.trimIndent()
+        val data = TabImportParser.parseFullMigration(json)
+        assertEquals(2, data.tabGroups.size)
+        assertEquals(4285434879L, data.tabGroups[0].colorArgb)
+        assertEquals(1, data.bookmarks.size)
+        assertEquals(1, data.topSites.size)
+        assertEquals(1, data.history.size)
     }
 }

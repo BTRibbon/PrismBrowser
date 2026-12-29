@@ -21,7 +21,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import app.simplifymy.browser.ui.component.Haptics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -93,13 +95,17 @@ fun BrowserToolbar(
 
 @Composable
 private fun QuickSaveButton(savedGroupCount: Int, enabled: Boolean, onClick: () -> Unit) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     val active = savedGroupCount > 0
     Box(
         modifier = Modifier
             .size(Space.hitTarget)
             .clip(Radius.control)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                Haptics.click(context)
+                onClick()
+            }
             .semantics { contentDescription = "Save to Tab Groups" },
         contentAlignment = Alignment.Center,
     ) {
@@ -137,13 +143,17 @@ private fun QuickSaveButton(savedGroupCount: Int, enabled: Boolean, onClick: () 
 
 @Composable
 private fun TabCounter(count: Int, onClick: () -> Unit) {
+    val context = LocalContext.current
     val colors = BrowserTheme.colors
     val label = stringResource(R.string.action_tabs)
     Box(
         modifier = Modifier
             .size(Space.hitTarget)
             .clip(Radius.control)
-            .clickable(onClick = onClick)
+            .clickable {
+                Haptics.tick(context)
+                onClick()
+            }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

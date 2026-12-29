@@ -5,6 +5,7 @@ import androidx.core.os.LocaleListCompat
 
 enum class Language(val tag: String, val label: String) {
     System("", "System"),
+    Vietnamese("vi", "Tiếng Việt"),
     English("en", "English"),
     Ukrainian("uk", "Українська"),
     German("de", "Deutsch"),

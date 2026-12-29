@@ -2,12 +2,15 @@ package app.simplifymy.browser
 
 import android.app.Application
 import android.content.Context
+import app.simplifymy.browser.core.adblock.AdBlocker
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import mozilla.components.browser.state.action.DefaultDesktopModeAction
 import mozilla.components.browser.state.action.SearchAction
+import mozilla.components.concept.engine.EngineSession.TrackingProtectionPolicy
+import mozilla.components.concept.engine.webextension.EnableSource
 import mozilla.components.feature.addons.update.GlobalAddonDependencyProvider
 import mozilla.components.feature.media.MediaSessionFeature
 import mozilla.components.support.ktx.android.content.isMainProcess
@@ -45,6 +48,28 @@ class BrowserApp : Application() {
                     store.dispatch(DefaultDesktopModeAction.DesktopModeUpdated(it))
                 }
             }
+            // Built-in native AdBlock (ETP Strict + built-in WebExtension + RequestInterceptor)
+            runCatching {
+                engine.installBuiltInWebExtension(
+                    id = PRISM_ADBLOCK_ID,
+                    url = "resource://android/assets/extensions/prism-adblock/",
+                    onSuccess = { ext ->
+                        scope.launch {
+                            settings.settings.map { it.adBlockEnabled }.distinctUntilChanged().collect { enabled ->
+                                AdBlocker.enabled = enabled
+                                engine.settings.trackingProtectionPolicy =
+                                    if (enabled) TrackingProtectionPolicy.strict() else TrackingProtectionPolicy.none()
+                                if (enabled) {
+                                    engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                                } else {
+                                    engine.disableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                                }
+                            }
+                        }
+                    },
+                    onError = { _ -> },
+                )
+            }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
             scope.launch {
                 if (settings.settings.first().restoreTabs) runCatching { tabsUseCases.restore(sessionStorage) }
@@ -52,5 +77,9 @@ class BrowserApp : Application() {
                 sessionStorage.autoSave(store).periodicallyInForeground().whenGoingToBackground().whenSessionsChange()
             }
         }
+    }
+
+    private companion object {
+        const val PRISM_ADBLOCK_ID = "prism-adblock@btr.com"
     }
 }

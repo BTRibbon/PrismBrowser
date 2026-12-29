@@ -149,6 +149,18 @@ interface TabGroupDao {
     @Query("SELECT * FROM saved_tabs")
     fun observeAllSavedTabs(): Flow<List<SavedTabEntity>>
 
+    @Query("SELECT * FROM saved_tabs")
+    suspend fun getAllSavedTabs(): List<SavedTabEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSavedTabsBatch(tabs: List<SavedTabEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMembershipsBatch(memberships: List<TabGroupMembershipEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGroupsBatch(groups: List<TabGroupEntity>)
+
     @Query("SELECT * FROM saved_tabs WHERE normalizedUrl = :normalizedUrl LIMIT 1")
     suspend fun findSavedTabByNormalizedUrl(normalizedUrl: String): SavedTabEntity?
 
@@ -319,6 +331,17 @@ interface TabGroupDao {
             updateMembershipPosition(groupId, tabId, index)
         }
         touchGroup(groupId)
+    }
+
+    @Transaction
+    suspend fun batchImport(
+        groups: List<TabGroupEntity>,
+        tabs: List<SavedTabEntity>,
+        memberships: List<TabGroupMembershipEntity>,
+    ) {
+        if (groups.isNotEmpty()) insertGroupsBatch(groups)
+        if (tabs.isNotEmpty()) insertSavedTabsBatch(tabs)
+        if (memberships.isNotEmpty()) insertMembershipsBatch(memberships)
     }
 
     @Transaction

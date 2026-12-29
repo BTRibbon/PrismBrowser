@@ -22,10 +22,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import app.simplifymy.browser.core.intent.ExternalLink
 import app.simplifymy.browser.core.intent.externalUrl
 import app.simplifymy.browser.feature.browser.BrowserScreen
+import app.simplifymy.browser.feature.browser.ScrollTrackingSwipeRefreshLayout
 import app.simplifymy.browser.ui.component.ImageLoaders
 import app.simplifymy.browser.ui.component.LocalImageLoaders
 import kotlinx.coroutines.flow.first
@@ -64,9 +64,10 @@ class MainActivity : AppCompatActivity() {
     private val engineView by lazy { components.engine.createView(this) }
 
     private val pageView by lazy {
-        SwipeRefreshLayout(this).apply {
+        ScrollTrackingSwipeRefreshLayout(this).apply {
             addView(engineView.asView())
             setDistanceToTriggerSync((PULL_TO_REFRESH_DP * resources.displayMetrics.density).toInt())
+            canScrollUpProvider = { engineView.canScrollVerticallyUp() }
         }
     }
 
@@ -257,6 +258,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun takeLink(intent: Intent): IncomingLink? {
         setIntent(Intent())
+        // Support direct ADB/local full-migration file path (e.g. /sdcard/Download/prism_full_migration.json)
+        val importFile = intent.getStringExtra(EXTRA_PRISM_IMPORT_FILE)
+        if (!importFile.isNullOrBlank()) {
+            components.pendingImportFilePath.value = importFile
+            return null
+        }
         // Check if incoming ACTION_SEND / ACTION_SEND_MULTIPLE carries a file URI or multi-URL list for Tab Group import.
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
             val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -389,5 +396,6 @@ class MainActivity : AppCompatActivity() {
         const val THUMBNAIL_DP = 240
         const val PULL_TO_REFRESH_DP = 128
         const val ANDROID_APP_SCHEME = "android-app"
+        const val EXTRA_PRISM_IMPORT_FILE = "prism_import_file"
     }
 }

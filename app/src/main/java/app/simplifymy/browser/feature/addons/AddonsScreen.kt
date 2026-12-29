@@ -104,7 +104,7 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
                 selected = state.allPlatforms,
                 onSelect = actions.setAllPlatforms,
                 modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
-            ) { all -> if (all) "All Firefox Add-ons" else "Android Verified" }
+            ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
         }
         LazyColumn(Modifier.weight(1f).then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())) {
             if (!searching) {
