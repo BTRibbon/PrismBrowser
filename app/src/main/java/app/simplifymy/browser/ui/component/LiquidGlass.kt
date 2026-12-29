@@ -43,25 +43,27 @@ fun Modifier.liquidGlass(
     shape: Shape,
     elevated: Boolean = false,
     accentTint: Color? = null,
-    surfaceAlpha: Float = 0.86f,
+    surfaceAlpha: Float = 0.72f,
 ): Modifier = composed {
     val colors = BrowserTheme.colors
     val isLight = colors.isLight
-    val baseFill = accentTint?.copy(alpha = if (isLight) 0.16f else 0.20f)
-        ?: (if (elevated) colors.surfaceAlt else colors.surface).copy(alpha = if (isLight) surfaceAlpha.coerceAtLeast(0.90f) else surfaceAlpha)
+    val baseFill = accentTint?.copy(alpha = if (isLight) 0.16f else 0.22f)
+        ?: (if (elevated) colors.surfaceAlt else colors.surface).copy(
+            alpha = if (isLight) surfaceAlpha.coerceAtLeast(0.80f) else surfaceAlpha,
+        )
 
     val rimBrush = Brush.verticalGradient(
         colors = if (isLight) {
             listOf(
-                Color.White.copy(alpha = 0.72f),
-                colors.hairline.copy(alpha = 0.38f),
-                colors.hairline.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.80f),
+                colors.hairline.copy(alpha = 0.36f),
+                colors.hairline.copy(alpha = 0.18f),
             )
         } else {
             listOf(
-                Color.White.copy(alpha = if (elevated) 0.22f else 0.16f),
-                Color.White.copy(alpha = 0.06f),
-                Color.White.copy(alpha = 0.03f),
+                Color.White.copy(alpha = if (elevated) 0.26f else 0.18f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.04f),
             )
         },
     )
@@ -139,19 +141,19 @@ fun <T> LiquidGlassSegmentedBar(
     BoxWithConstraints(
         modifier = modifier
             .height(height)
-            .liquidGlass(shape = pillShape, elevated = false, surfaceAlpha = 0.82f)
+            .liquidGlass(shape = pillShape, elevated = false, surfaceAlpha = 0.74f)
             .padding(3.dp),
     ) {
         val segmentWidth = maxWidth / items.size
         val indicatorOffset by animateDpAsState(
             targetValue = segmentWidth * safeIndex,
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
             label = "glass_pill_slide",
         )
         val innerRadius = (height / 2) - 3.dp
         val indicatorShape = RoundedCornerShape(innerRadius.coerceAtLeast(10.dp))
 
-        // Sliding active highlight pill
+        // Translucent frosted sliding glass highlight pill
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
@@ -160,24 +162,24 @@ fun <T> LiquidGlassSegmentedBar(
                 .shadow(
                     elevation = 4.dp,
                     shape = indicatorShape,
-                    ambientColor = colors.accent.copy(alpha = 0.25f),
-                    spotColor = colors.accent.copy(alpha = 0.35f),
+                    ambientColor = colors.accent.copy(alpha = 0.20f),
+                    spotColor = colors.accent.copy(alpha = 0.28f),
                 )
                 .clip(indicatorShape)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            colors.accent,
-                            colors.accent.copy(alpha = 0.90f),
+                            colors.accent.copy(alpha = 0.92f),
+                            colors.accent.copy(alpha = 0.78f),
                         ),
                     ),
                 )
                 .border(
-                    width = 0.7.dp,
+                    width = 0.75.dp,
                     brush = Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = 0.38f),
-                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.10f),
                         ),
                     ),
                     shape = indicatorShape,

@@ -42,6 +42,7 @@ import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.feature.library.HistoryPeriodSetting
 import app.simplifymy.browser.ui.component.AppIconSetting
+import app.simplifymy.browser.ui.component.BindVerticalScrollFeedback
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.DropdownSetting
@@ -157,11 +158,13 @@ fun SettingsContent(
 
     Box(Modifier.fillMaxSize()) {
         val oneHanded = BrowserTheme.oneHanded
+        val scrollState = rememberScrollState()
+        BindVerticalScrollFeedback(scrollState)
         HeaderScreen(stringResource(R.string.action_settings), onBack, Modifier.fillMaxSize(), titleAtBottom = true) {
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())
                     .padding(bottom = Space.screen),
                 verticalArrangement = Arrangement.spacedBy(Space.section),

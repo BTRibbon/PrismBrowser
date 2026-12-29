@@ -37,6 +37,7 @@ data class TabZoomRequest(
     val bitmap: Bitmap?,
     val cardRect: Rect,
     val expanding: Boolean,
+    val targetRect: Rect? = null,
     val fallbackTitle: String = "",
     val surfaceColor: Color = Color(0xFF0E0E11),
     val holdBeforeFadeMs: Long = 0L,
@@ -44,15 +45,12 @@ data class TabZoomRequest(
 )
 
 /**
- * Samsung One UI / Apple Safari 120fps shared-element morphing overlay.
+ * Samsung Internet / Apple Safari 120fps shared-element morphing overlay.
  *
- * - **Zero Compose re-layout**: GPU `Outline.Rounded(RoundRect(...))` clip interpolates directly
- *   between the exact thumbnail `cardRect` and full screen.
- * - **Zero horizontal/vertical distortion or edge clipping**: uses uniform `scale = curW / fullW`
- *   with `ContentScale.FillWidth` anchored at `TopCenter` so page headers/text stay razor-sharp
- *   and aligned identically across card <-> fullscreen.
- * - **Samsung spring tuning (`dampingRatio = 0.88f, stiffness = 285f`)** with frame-locked
- *   background parallax (`0.93 <-> 1.0`).
+ * - Interpolates directly between the exact thumbnail `cardRect` and exact `pageView` `targetRect`.
+ * - Dynamic `MorphClipShape` (`Outline.Rounded(RoundRect(...))`) ensures zero Compose relayout.
+ * - Uniform `scale = maxOf(curW / targetW, curH / targetH)` + `ContentScale.FillWidth` anchored
+ *   at `TopCenter` locks the webpage header to the exact same pixel when cross-fading into GeckoView.
  */
 @Composable
 fun TabZoomOverlay(
@@ -69,7 +67,7 @@ fun TabZoomOverlay(
     LaunchedEffect(request.id) {
         progress.animateTo(
             targetValue = if (request.expanding) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 285f),
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 310f),
         ) {
             onProgressChanged(value.coerceIn(0f, 1f))
         }
@@ -77,15 +75,21 @@ fun TabZoomOverlay(
         onFinished()
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.28f * progress.value.coerceIn(0f, 1f))),
+    ) {
         val fullW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val fullH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val dst = request.targetRect?.takeIf { it.width > 10f && it.height > 10f }
+            ?: Rect(0f, 0f, fullW, fullH)
 
         val p = progress.value.coerceIn(0f, 1f)
-        val curLeft = lerp(request.cardRect.left, 0f, p)
-        val curTop = lerp(request.cardRect.top, 0f, p)
-        val curW = lerp(request.cardRect.width.coerceAtLeast(1f), fullW, p)
-        val curH = lerp(request.cardRect.height.coerceAtLeast(1f), fullH, p)
+        val curLeft = lerp(request.cardRect.left, dst.left, p)
+        val curTop = lerp(request.cardRect.top, dst.top, p)
+        val curW = lerp(request.cardRect.width.coerceAtLeast(1f), dst.width, p)
+        val curH = lerp(request.cardRect.height.coerceAtLeast(1f), dst.height, p)
         val cornerPx = with(density) { lerp(14f, 0f, p).dp.toPx() }
         val clipShape = MorphClipShape(
             left = curLeft,
@@ -102,11 +106,11 @@ fun TabZoomOverlay(
                     shape = clipShape
                     clip = true
                     alpha = if (request.expanding) {
-                        if (p > 0.78f) ((1f - p) / 0.22f).coerceIn(0f, 1f) else 1f
+                        if (p > 0.80f) ((1f - p) / 0.20f).coerceIn(0f, 1f) else 1f
                     } else {
-                        if (p < 0.16f) (p / 0.16f).coerceIn(0f, 1f) else 1f
+                        if (p < 0.18f) (p / 0.18f).coerceIn(0f, 1f) else 1f
                     }
-                    shadowElevation = with(density) { (14f * (1f - p)).dp.toPx() }
+                    shadowElevation = with(density) { (16f * (1f - p)).dp.toPx() }
                 }
                 .background(request.surfaceColor),
             contentAlignment = Alignment.TopCenter,

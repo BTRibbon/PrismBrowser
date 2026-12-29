@@ -88,6 +88,7 @@ import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.PinchGridMath
+import app.simplifymy.browser.ui.component.BindGridScrollFeedback
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
@@ -472,11 +473,12 @@ private fun PhoneGroupsOverview(
                     )
                 }
             }
+            BindGridScrollFeedback(overviewGrid)
             LazyVerticalGrid(
                 state = overviewGrid,
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(Space.toolbarInset),
+                contentPadding = PaddingValues(start = Space.toolbarInset, end = Space.toolbarInset, top = Space.toolbarInset, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -959,6 +961,8 @@ private fun TabGroupDetailContent(
                 }
             }
 
+            BindGridScrollFeedback(gridState)
+
             val latestTabs by rememberUpdatedState(tabs)
             val latestSelectedIds by rememberUpdatedState(selectedIds)
             var suppressClickUntilMs by remember { mutableLongStateOf(0L) }
@@ -1029,7 +1033,7 @@ private fun TabGroupDetailContent(
                             start = if (columns >= 6) 6.dp else Space.toolbarInset,
                             end = if (columns >= 6) 6.dp else Space.toolbarInset,
                             top = 8.dp,
-                            bottom = if (multiSelect) 92.dp else 20.dp,
+                            bottom = if (multiSelect) 166.dp else 96.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(spacing),
                         verticalArrangement = Arrangement.spacedBy(spacing),
@@ -1071,7 +1075,7 @@ private fun TabGroupDetailContent(
                     GridScrollbarAndJumpOverlay(
                         gridState = gridState,
                         itemCount = tabs.size,
-                        bottomClearance = if (multiSelect) 84.dp else 16.dp,
+                        bottomClearance = if (multiSelect) 158.dp else 88.dp,
                     )
                 }
 
@@ -1080,7 +1084,7 @@ private fun TabGroupDetailContent(
                     visible = multiSelect,
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 80.dp),
                 ) {
                     Row(
                         modifier = Modifier

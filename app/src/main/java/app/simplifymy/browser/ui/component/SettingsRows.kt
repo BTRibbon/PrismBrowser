@@ -43,14 +43,22 @@ import app.simplifymy.browser.ui.theme.Space
 
 @Composable
 fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column {
+    val colors = BrowserTheme.colors
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         Text(
             title.uppercase(),
             style = BrowserTheme.type.section,
-            color = BrowserTheme.colors.textFaint,
-            modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
+            color = colors.textFaint,
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         )
-        Column(verticalArrangement = Arrangement.spacedBy(Space.gutter), content = content)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = false, surfaceAlpha = 0.80f)
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content,
+        )
     }
 }
 
@@ -89,7 +97,23 @@ private fun SettingRow(
 }
 
 @Composable
-fun PickerSetting(label: String, control: @Composable () -> Unit) = SettingRow(label, control = control)
+fun PickerSetting(label: String, control: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.screen, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            label,
+            style = BrowserTheme.type.body,
+            color = BrowserTheme.colors.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        control()
+    }
+}
 
 @Composable
 fun ToggleSetting(label: String, checked: Boolean, onChange: (Boolean) -> Unit, hint: String? = null) =

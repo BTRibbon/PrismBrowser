@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -49,7 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -185,6 +188,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     var zoomRequest by remember { mutableStateOf<TabZoomRequest?>(null) }
     var zoomProgress by remember { mutableFloatStateOf(0f) }
     var lastCardRect by remember { mutableStateOf<Rect?>(null) }
+    var pageBounds by remember { mutableStateOf<Rect?>(null) }
 
     val pendingImport by context.components.pendingImportPayload.collectAsState()
     val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
@@ -283,6 +287,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 bitmap = cachedBmp,
                 cardRect = cardRect,
                 expanding = true,
+                targetRect = pageBounds,
                 fallbackTitle = saved.title.ifBlank { saved.domain },
                 holdBeforeFadeMs = if (existingForSaved != null) 35L else 120L,
             )
@@ -322,7 +327,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
             if (bmp != null) {
                 zoomProgress = 1f
-                zoomRequest = TabZoomRequest(bmp, fallbackRect, expanding = false)
+                zoomRequest = TabZoomRequest(bmp, fallbackRect, expanding = false, targetRect = pageBounds)
             }
             if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
             overlay = targetOverlay
@@ -517,6 +522,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 onSubmit = {
                     if (it.trim().lowercase() in EXTENSIONS_SHORTCUTS) overlay = Overlay.Extensions else viewModel.submit(it)
                 },
+                onPageBoundsChanged = { pageBounds = it },
             )
 
             // Frame-locked background parallax depth during TabZoomOverlay morph
@@ -575,6 +581,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     bitmap = cachedBmp,
                                     cardRect = rect,
                                     expanding = true,
+                                    targetRect = pageBounds,
                                     fallbackTitle = tabTitleText,
                                 )
                             }
@@ -804,6 +811,7 @@ private fun BrowserChrome(
     onNewTabAction: () -> Unit,
     onTabs: () -> Unit,
     onSubmit: (String) -> Unit,
+    onPageBoundsChanged: (Rect) -> Unit = {},
 ) {
     val top = state.position == ToolbarPosition.Top
     val stripTop = tabStripPosition == TabStripPosition.Top
@@ -830,27 +838,13 @@ private fun BrowserChrome(
     val topCollapseModifier = Modifier
         .graphicsLayer {
             alpha = visibleFraction.coerceIn(0f, 1f)
-            translationY = -(1f - visibleFraction) * 28f
-        }
-        .layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints)
-            val collapsedHeight = (placeable.height * visibleFraction).roundToInt().coerceAtLeast(0)
-            layout(placeable.width, collapsedHeight) {
-                placeable.place(0, collapsedHeight - placeable.height)
-            }
+            translationY = -(1f - visibleFraction) * 180f
         }
 
     val bottomCollapseModifier = Modifier
         .graphicsLayer {
             alpha = visibleFraction.coerceIn(0f, 1f)
-            translationY = (1f - visibleFraction) * 28f
-        }
-        .layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints)
-            val collapsedHeight = (placeable.height * visibleFraction).roundToInt().coerceAtLeast(0)
-            layout(placeable.width, collapsedHeight) {
-                placeable.place(0, 0)
-            }
+            translationY = (1f - visibleFraction) * 180f
         }
 
     val toolbar = @Composable {
@@ -885,49 +879,78 @@ private fun BrowserChrome(
     }
     val hasTopChrome = stripTop || top
     val hasBottomChrome = !top || stripBottom || bottomNavBar
-    Column(
+    // Edge-to-edge Liquid Glass layout: webpage fills 100% viewport behind floating translucent pills!
+    Box(
         Modifier
             .fillMaxSize()
-            .background(BrowserTheme.colors.background)
-            .then(if (state.fullScreen) Modifier else Modifier.windowInsetsPadding(ChromeInsets)),
+            .background(BrowserTheme.colors.background),
     ) {
+        val spinner = BrowserTheme.colors.accent.toArgb()
+        val spinnerBackground = BrowserTheme.colors.surface.toArgb()
+        AndroidView(
+            factory = { pageView },
+            update = {
+                it.isEnabled = !state.fullScreen
+                it.setColorSchemeColors(spinner)
+                it.setProgressBackgroundColorSchemeColor(spinnerBackground)
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { onPageBoundsChanged(it.boundsInRoot()) },
+        )
+        if (state.speedDial) {
+            SpeedDialScreen(
+                onOpen = viewModel::open,
+                modifier = if (state.fullScreen) Modifier else Modifier.statusBarsPadding().navigationBarsPadding(),
+            )
+        }
+        state.pageError?.let {
+            PageErrorView(
+                it,
+                onRetry = viewModel::reload,
+                modifier = Modifier.statusBarsPadding().navigationBarsPadding().padding(top = 68.dp, bottom = 84.dp),
+            )
+        }
+        if (editing && suggestions.isNotEmpty()) {
+            SuggestionList(
+                suggestions = suggestions,
+                nearBottom = !top,
+                onPick = { suggestion ->
+                    editing = false
+                    when (suggestion) {
+                        is Suggestion.Page -> viewModel.open(suggestion.url)
+                        is Suggestion.Search -> onSubmit(suggestion.text)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
+                    .then(if (top) Modifier.statusBarsPadding().padding(top = 64.dp) else Modifier.navigationBarsPadding().padding(bottom = 84.dp)),
+            )
+        }
+
         if (hasTopChrome && visibleFraction > 0.01f) {
-            Column(topCollapseModifier) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 4.dp)
+                    .then(topCollapseModifier),
+            ) {
                 if (stripTop) strip()
                 if (top) toolbar()
             }
         }
-        Box(Modifier.weight(1f)) {
-            val spinner = BrowserTheme.colors.accent.toArgb()
-            val spinnerBackground = BrowserTheme.colors.surface.toArgb()
-            AndroidView(
-                factory = { pageView },
-                update = {
-                    it.isEnabled = !state.fullScreen
-                    it.setColorSchemeColors(spinner)
-                    it.setProgressBackgroundColorSchemeColor(spinnerBackground)
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (state.speedDial) SpeedDialScreen(onOpen = viewModel::open)
-            state.pageError?.let { PageErrorView(it, onRetry = viewModel::reload) }
-            if (editing && suggestions.isNotEmpty()) {
-                SuggestionList(
-                    suggestions = suggestions,
-                    nearBottom = !top,
-                    onPick = { suggestion ->
-                        editing = false
-                        when (suggestion) {
-                            is Suggestion.Page -> viewModel.open(suggestion.url)
-                            is Suggestion.Search -> onSubmit(suggestion.text)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().align(if (top) Alignment.TopCenter else Alignment.BottomCenter),
-                )
-            }
-        }
         if (hasBottomChrome && visibleFraction > 0.01f) {
-            Column(bottomCollapseModifier) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 4.dp)
+                    .then(bottomCollapseModifier),
+            ) {
                 if (!top) toolbar()
                 if (stripBottom) strip()
                 if (bottomNavBar) {

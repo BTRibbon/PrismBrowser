@@ -95,7 +95,7 @@ fun AddressBar(
     Row(
         modifier = modifier
             .height(Sizes.dropdown)
-            .liquidGlass(shape = Radius.pill, elevated = false, surfaceAlpha = 0.88f)
+            .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.72f)
             .clickable(enabled = !editing) {
                 Haptics.tick(context)
                 onEditingChange(true)

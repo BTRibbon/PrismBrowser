@@ -74,6 +74,7 @@ import app.simplifymy.browser.feature.browser.tabTitle
 import app.simplifymy.browser.feature.tabgroups.GroupPickerSheet
 import app.simplifymy.browser.feature.tabgroups.TabGroupsHub
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
+import app.simplifymy.browser.ui.component.BindGridScrollFeedback
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
@@ -155,22 +156,35 @@ fun TabSwitcherScreen(
 
     val switcherBar: @Composable () -> Unit = {
         val modes = remember { listOf(TabSwitcherMode.Groups, TabSwitcherMode.Tabs, TabSwitcherMode.Private) }
+        // UM VIP / iOS 26 floating island bar: separate glass × circle, floating pill, accent + circle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true, surfaceAlpha = 0.88f)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            IconAction(BrowserIcons.Close, stringResource(R.string.action_close), onDismiss)
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.78f)
+                    .tactilePress(scaleDown = 0.88f, onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    BrowserIcons.Close,
+                    contentDescription = stringResource(R.string.action_close),
+                    tint = colors.text,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             LiquidGlassSegmentedBar(
                 items = modes,
                 selectedIndex = modes.indexOf(mode).coerceAtLeast(0),
                 onSelect = { _, picked -> mode = picked },
-                modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
-                height = 38.dp,
-                pillShape = Radius.pill,
+                modifier = Modifier.weight(1f),
+                height = 46.dp,
+                pillShape = CircleShape,
             ) { tabMode, selected ->
                 val (label, count) = when (tabMode) {
                     TabSwitcherMode.Groups -> stringResource(R.string.tab_groups_tab) to groups.size
@@ -179,32 +193,43 @@ fun TabSwitcherScreen(
                 }
                 ModePillLabel(label = label, count = count, selected = selected)
             }
-            IconAction(
-                BrowserIcons.Plus,
-                stringResource(R.string.action_new_tab),
-                {
-                    val openGroup = activeGroup
-                    if (mode == TabSwitcherMode.Groups && openGroup != null) {
-                        onNewTabInGroup(openGroup)
-                    } else {
-                        onNewTab(mode == TabSwitcherMode.Private)
-                    }
-                },
-            )
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent)
+                    .tactilePress(scaleDown = 0.88f) {
+                        val openGroup = activeGroup
+                        if (mode == TabSwitcherMode.Groups && openGroup != null) {
+                            onNewTabInGroup(openGroup)
+                        } else {
+                            onNewTab(mode == TabSwitcherMode.Private)
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    BrowserIcons.Plus,
+                    contentDescription = stringResource(R.string.action_new_tab),
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 
-    Screen(
+    Box(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(colors.background),
     ) {
-        if (!barAtBottom) {
-            switcherBar()
-        }
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = if (!barAtBottom) 66.dp else 0.dp),
+        ) {
             when (mode) {
                 TabSwitcherMode.Groups -> TabGroupsHub(
                     viewModel = groupsViewModel,
@@ -256,6 +281,8 @@ fun TabSwitcherScreen(
                             }
                         }
                     }
+
+                    BindGridScrollFeedback(grid)
 
                     val latestTabs by rememberUpdatedState(tabs)
                     val latestSelectedIds by rememberUpdatedState(selectedTabIds)
@@ -444,7 +471,12 @@ fun TabSwitcherScreen(
                                         start = if (cols >= 6) 6.dp else Space.toolbarInset,
                                         end = if (cols >= 6) 6.dp else Space.toolbarInset,
                                         top = 4.dp,
-                                        bottom = if (multiSelect) 92.dp else 16.dp,
+                                        bottom = when {
+                                            barAtBottom && multiSelect -> 166.dp
+                                            barAtBottom -> 96.dp
+                                            multiSelect -> 92.dp
+                                            else -> 20.dp
+                                        },
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(spacing),
                                     verticalArrangement = Arrangement.spacedBy(spacing),
@@ -481,7 +513,12 @@ fun TabSwitcherScreen(
                                 GridScrollbarAndJumpOverlay(
                                     gridState = grid,
                                     itemCount = tabs.size,
-                                    bottomClearance = if (multiSelect) 84.dp else 16.dp,
+                                    bottomClearance = when {
+                                        barAtBottom && multiSelect -> 158.dp
+                                        barAtBottom -> 88.dp
+                                        multiSelect -> 84.dp
+                                        else -> 16.dp
+                                    },
                                 )
                             }
 
@@ -489,7 +526,9 @@ fun TabSwitcherScreen(
                                 visible = multiSelect,
                                 enter = slideInVertically { it } + fadeIn(),
                                 exit = slideOutVertically { it } + fadeOut(),
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 14.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 12.dp, vertical = if (barAtBottom) 80.dp else 14.dp),
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -562,7 +601,12 @@ fun TabSwitcherScreen(
             }
         }
 
-        if (barAtBottom) {
+        Box(
+            modifier = Modifier
+                .align(if (barAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                .fillMaxWidth()
+                .then(if (barAtBottom) Modifier.navigationBarsPadding() else Modifier.statusBarsPadding()),
+        ) {
             switcherBar()
         }
     }

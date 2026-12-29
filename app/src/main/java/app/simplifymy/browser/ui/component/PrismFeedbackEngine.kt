@@ -74,10 +74,12 @@ class PrismFeedbackEngine(
     private var toggleOnSoundId: Int = 0
     private var toggleOffSoundId: Int = 0
     private var gentleConfirmSoundId: Int = 0
+    private var scrollTickSoundId: Int = 0
     private val loadedSoundIds = HashSet<Int>()
 
     private var lastHapticAtMs = 0L
     private var lastSoundAtMs = 0L
+    private var lastScrollSoundAtMs = 0L
 
     init {
         initSoundPool()
@@ -91,6 +93,7 @@ class PrismFeedbackEngine(
             val toggleOnFile = ensureSfxFile(sfxDir, "toggle_on.wav", ::synthesizeToggleOn)
             val toggleOffFile = ensureSfxFile(sfxDir, "toggle_off.wav", ::synthesizeToggleOff)
             val confirmFile = ensureSfxFile(sfxDir, "gentle_confirm.wav", ::synthesizeGentleConfirm)
+            val scrollTickFile = ensureSfxFile(sfxDir, "scroll_tick.wav", ::synthesizeScrollTick)
 
             val soundUsage = if (isErmOnOffMotor) {
                 AudioAttributes.USAGE_MEDIA
@@ -118,6 +121,7 @@ class PrismFeedbackEngine(
             toggleOnSoundId = pool.load(toggleOnFile.absolutePath, 1)
             toggleOffSoundId = pool.load(toggleOffFile.absolutePath, 1)
             gentleConfirmSoundId = pool.load(confirmFile.absolutePath, 1)
+            scrollTickSoundId = pool.load(scrollTickFile.absolutePath, 1)
             soundPool = pool
         }
     }
@@ -130,13 +134,16 @@ class PrismFeedbackEngine(
             performWarmHaptic(cue)
         }
 
-        if (soundEffectsEnabled() &&
-            cue != FeedbackCue.SCRUB_DETENT &&
-            isRingerNormal() &&
-            (now - lastSoundAtMs >= MIN_SOUND_INTERVAL_MS || cue == FeedbackCue.GENTLE_CONFIRM)
-        ) {
-            lastSoundAtMs = now
-            performSubtleSound(cue)
+        if (soundEffectsEnabled() && isRingerNormal()) {
+            if (cue == FeedbackCue.SCRUB_DETENT) {
+                if (now - lastScrollSoundAtMs >= MIN_SCROLL_SOUND_INTERVAL_MS) {
+                    lastScrollSoundAtMs = now
+                    performSubtleSound(cue)
+                }
+            } else if (now - lastSoundAtMs >= MIN_SOUND_INTERVAL_MS || cue == FeedbackCue.GENTLE_CONFIRM) {
+                lastSoundAtMs = now
+                performSubtleSound(cue)
+            }
         }
     }
 
@@ -282,7 +289,7 @@ class PrismFeedbackEngine(
             FeedbackCue.TOGGLE_ON -> toggleOnSoundId to 0.60f
             FeedbackCue.TOGGLE_OFF -> toggleOffSoundId to 0.54f
             FeedbackCue.GENTLE_CONFIRM -> gentleConfirmSoundId to 0.70f
-            FeedbackCue.SCRUB_DETENT -> return
+            FeedbackCue.SCRUB_DETENT -> scrollTickSoundId to 0.22f
         }
         if (soundId == 0) return
         val isLoaded = synchronized(loadedSoundIds) { soundId in loadedSoundIds }
@@ -382,6 +389,22 @@ class PrismFeedbackEngine(
         return out
     }
 
+    private fun synthesizeScrollTick(): ShortArray {
+        val count = (SAMPLE_RATE * 9) / 1000
+        val out = ShortArray(count)
+        var phase = 0.0
+        for (i in 0 until count) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val progress = i.toDouble() / count
+            val freq = 1480.0 + (780.0 - 1480.0) * progress
+            phase += 2.0 * PI * freq / SAMPLE_RATE
+            val attack = (t / 0.0008).coerceAtMost(1.0)
+            val decay = exp(-t * 460.0)
+            out[i] = toPcm16(sin(phase) * attack * decay * 0.62)
+        }
+        return out
+    }
+
     private fun toPcm16(sample: Double): Short =
         (sample * Short.MAX_VALUE).toInt()
             .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
@@ -416,5 +439,6 @@ class PrismFeedbackEngine(
         private const val SAMPLE_RATE = 44_100
         private const val MIN_HAPTIC_INTERVAL_MS = 24L
         private const val MIN_SOUND_INTERVAL_MS = 32L
+        private const val MIN_SCROLL_SOUND_INTERVAL_MS = 55L
     }
 }

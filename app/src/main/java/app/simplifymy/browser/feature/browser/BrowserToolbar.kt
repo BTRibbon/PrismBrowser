@@ -64,7 +64,8 @@ fun BrowserToolbar(
     val top = state.position == ToolbarPosition.Top
     val canSave = state.url.isNotEmpty() && !state.private
 
-    Column(modifier.background(BrowserTheme.colors.background)) {
+    // Transparent container so floating Liquid Glass AddressBar pill floats directly over webpage content!
+    Column(modifier) {
         if (!top) ProgressLine(progress)
         Row(
             modifier = Modifier

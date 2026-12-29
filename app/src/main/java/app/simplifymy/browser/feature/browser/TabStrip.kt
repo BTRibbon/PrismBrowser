@@ -35,6 +35,8 @@ import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
@@ -60,7 +62,6 @@ fun TabStrip(
     }
     Row(
         modifier = modifier
-            .background(BrowserTheme.colors.background)
             .padding(horizontal = Space.base, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -69,15 +70,10 @@ fun TabStrip(
             val gColor = Color(activeGroup.groupColorArgb)
             Row(
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(34.dp)
                     .widthIn(max = 132.dp)
-                    .clip(Radius.pill)
-                    .background(gColor.copy(alpha = 0.16f))
-                    .border(Sizes.hairline, gColor.copy(alpha = 0.55f), Radius.pill)
-                    .clickable {
-                        Haptics.tick(context)
-                        onOpenActiveGroup()
-                    }
+                    .liquidGlass(shape = Radius.pill, elevated = false, accentTint = gColor, surfaceAlpha = 0.78f)
+                    .tactilePress(scaleDown = 0.92f, onClick = onOpenActiveGroup)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -113,7 +109,20 @@ fun TabStrip(
                 )
             }
         }
-        IconAction(BrowserIcons.Plus, stringResource(R.string.action_new_tab), onNewTab, modifier = Modifier.size(34.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.68f)
+                .tactilePress(scaleDown = 0.88f, onClick = onNewTab),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                BrowserIcons.Plus,
+                contentDescription = stringResource(R.string.action_new_tab),
+                tint = BrowserTheme.colors.text,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -127,18 +136,18 @@ fun tabTitle(tab: TabItem): String = when {
 @Composable
 private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(17.dp)
     Row(
         modifier = Modifier
             .width(156.dp)
             .height(34.dp)
-            .clip(shape)
-            .background(if (selected) colors.surfaceAlt else Color.Transparent)
-            .then(
-                if (selected) Modifier.border(Sizes.hairline, colors.hairline, shape) else Modifier,
+            .liquidGlass(
+                shape = shape,
+                elevated = selected,
+                surfaceAlpha = if (selected) 0.86f else 0.56f,
             )
             .clickable(onClick = onClick)
-            .padding(start = 8.dp),
+            .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -146,7 +155,7 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
         Text(
             tabTitle(tab),
             style = BrowserTheme.type.meta,
-            color = if (selected) colors.text else colors.textMuted,
+            color = if (selected) colors.text else colors.text.copy(alpha = 0.78f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -154,7 +163,7 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
         Icon(
             BrowserIcons.Close,
             contentDescription = stringResource(R.string.action_close_tab),
-            tint = colors.textMuted.copy(alpha = if (selected) 1f else States.DISABLED),
+            tint = colors.text.copy(alpha = if (selected) 0.90f else 0.58f),
             modifier = Modifier
                 .size(30.dp)
                 .clip(shape)
