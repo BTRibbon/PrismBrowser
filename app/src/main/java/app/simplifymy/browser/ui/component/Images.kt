@@ -78,14 +78,23 @@ fun Favicon(
 }
 
 @Composable
-fun TabThumbnail(tabId: String, private: Boolean, modifier: Modifier = Modifier, placeholder: Boolean = true) {
+fun TabThumbnail(
+    tabId: String,
+    private: Boolean,
+    modifier: Modifier = Modifier,
+    placeholder: Boolean = true,
+    onBitmapLoaded: ((Bitmap?) -> Unit)? = null,
+) {
     val loaders = LocalImageLoaders.current
     val versions by loaders.thumbnailVersions.collectAsState()
     val thumbnail by produceState<Bitmap?>(null, tabId, versions[tabId]) {
-        loaders.thumbnail(tabId, private)?.let { value = it }
+        loaders.thumbnail(tabId, private)?.let {
+            value = it
+            onBitmapLoaded?.invoke(it)
+        }
     }
     Box(if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier) {
-        thumbnail?.let { BitmapImage(it, Modifier.matchParentSize(), ContentScale.Crop) }
+        thumbnail?.takeUnless { it.isRecycled }?.let { BitmapImage(it, Modifier.matchParentSize(), ContentScale.Crop) }
     }
 }
 
@@ -96,12 +105,15 @@ fun SavedTabPreview(
     modifier: Modifier = Modifier,
     fallbackUrl: String = "",
     placeholder: Boolean = true,
+    onBitmapLoaded: ((Bitmap?) -> Unit)? = null,
 ) {
     val loaders = LocalImageLoaders.current
     val versions by loaders.savedPreviewVersions.collectAsState()
     val version = versions[previewKey] ?: 0
     val bitmap by produceState<Bitmap?>(null, previewKey, targetWidthPx, version) {
-        value = loaders.savedPreview(previewKey, targetWidthPx)
+        val loaded = loaders.savedPreview(previewKey, targetWidthPx)
+        value = loaded
+        onBitmapLoaded?.invoke(loaded)
     }
     Box(
         modifier = if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier,

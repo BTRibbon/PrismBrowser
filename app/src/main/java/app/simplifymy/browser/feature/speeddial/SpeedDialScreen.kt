@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -247,16 +247,12 @@ private fun TileCard(
                 TileTitle(tile.title, Modifier.padding(top = Space.base))
             }
         }
-        DropdownMenu(
+        LiquidGlassDropdownMenu(
             expanded = showMenu,
             onDismissRequest = onMenuDismiss,
-            shape = Radius.card,
-            containerColor = BrowserTheme.colors.surfaceAlt,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
         ) {
             MenuRow(stringResource(R.string.speed_dial_edit), dismiss(onEdit), icon = BrowserIcons.Edit)
-            MenuRow(stringResource(R.string.speed_dial_remove), dismiss(onRemove), icon = BrowserIcons.Delete)
+            MenuRow(stringResource(R.string.speed_dial_remove), dismiss(onRemove), icon = BrowserIcons.Delete, destructive = true)
         }
     }
 }

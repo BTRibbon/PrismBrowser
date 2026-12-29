@@ -11,7 +11,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,8 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,21 +49,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.simplifymy.browser.core.tabgroups.ScrollbarMath
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Right-side tactile spring-animated draggable scrollbar with floating Liquid Glass index bubble
- * (`X / Y`) + haptic/SFX detents while scrubbing + compact floating Jump Top / Bottom pill.
+ * 120fps right-side draggable scrollbar with row-aligned math, single conflated scroll collector
+ * (zero coroutine spam), 1:1 finger-locked thumb while dragging, floating Liquid Glass index
+ * bubble (`X / Y`), row-crossing haptic detents, and compact Jump Top / Bottom pill.
  */
 @Composable
 fun GridScrollbarAndJumpOverlay(
     gridState: LazyGridState,
     itemCount: Int,
+    columns: Int,
     bottomClearance: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -73,61 +81,122 @@ fun GridScrollbarAndJumpOverlay(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    var isDragging by remember { mutableStateOf(false) }
-    var lastScrubbedItem by remember { mutableIntStateOf(-1) }
+
+    val safeCols = columns.coerceAtLeast(1)
+    var cachedRowStridePx by remember { mutableIntStateOf(with(density) { 180.dp.roundToPx() }) }
     val latestItemCount by rememberUpdatedState(itemCount)
+    val latestCols by rememberUpdatedState(safeCols)
+
+    // Keep rowStridePx updated stably from actual layout info without oscillating on empty frames.
+    val liveRowStridePx by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val h = info.visibleItemsInfo.firstOrNull()?.size?.height ?: 0
+            if (h > 0) h + info.mainAxisItemSpacing else 0
+        }
+    }
+    if (liveRowStridePx > 0 && abs(liveRowStridePx - cachedRowStridePx) > 2) {
+        cachedRowStridePx = liveRowStridePx
+    }
+    val latestRowStridePx by rememberUpdatedState(cachedRowStridePx)
+
+    val viewportHeightPx by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            (info.viewportEndOffset - info.viewportStartOffset - info.beforeContentPadding - info.afterContentPadding)
+                .coerceAtLeast(1)
+        }
+    }
+    val latestViewportHeightPx by rememberUpdatedState(viewportHeightPx)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var dragDisplayIndex by remember { mutableIntStateOf(1) }
+    var lastDetentBucket by remember { mutableIntStateOf(-1) }
+    val scrubFlow = remember(gridState) { MutableStateFlow<Float?>(null) }
+
+    // Single conflated collector prevents 60-120 competing scrollToItem coroutines per second.
+    LaunchedEffect(gridState) {
+        scrubFlow
+            .filterNotNull()
+            .collectLatest { frac ->
+                val target = ScrollbarMath.targetFromFraction(
+                    fraction = frac,
+                    itemCount = latestItemCount,
+                    columns = latestCols,
+                    rowStridePx = latestRowStridePx,
+                    viewportHeightPx = latestViewportHeightPx,
+                )
+                gridState.scrollToItem(target.itemIndex, target.subOffsetPx)
+            }
+    }
+
+    val gridFraction by remember(gridState, itemCount, safeCols) {
+        derivedStateOf {
+            ScrollbarMath.fractionFromGrid(
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
+                columns = safeCols,
+                itemCount = itemCount,
+                rowStridePx = cachedRowStridePx,
+                viewportHeightPx = viewportHeightPx,
+            )
+        }
+    }
+
+    val thumbHeightFraction by remember(gridState, itemCount, safeCols) {
+        derivedStateOf {
+            val metrics = ScrollbarMath.computeGridMetrics(
+                itemCount = itemCount,
+                columns = safeCols,
+                rowStridePx = cachedRowStridePx,
+                viewportHeightPx = viewportHeightPx,
+            )
+            if (metrics.totalContentPx <= 0) 0.25f
+            else (viewportHeightPx.toFloat() / metrics.totalContentPx.toFloat()).coerceIn(0.08f, 0.48f)
+        }
+    }
+
+    val displayFraction = if (isDragging) dragFraction else gridFraction
+    val latestDisplayFraction by rememberUpdatedState(displayFraction)
 
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (isDragging) 0.96f else if (gridState.isScrollInProgress) 0.72f else 0.34f,
-        animationSpec = tween(durationMillis = if (isDragging || gridState.isScrollInProgress) 100 else 320),
+        targetValue = if (isDragging) 0.98f else if (gridState.isScrollInProgress) 0.78f else 0.36f,
+        animationSpec = tween(durationMillis = if (isDragging || gridState.isScrollInProgress) 90 else 320),
         label = "scrollbar_alpha",
     )
     val thumbWidth by animateDpAsState(
         targetValue = if (isDragging) 8.dp else 4.dp,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 450f),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
         label = "scrollbar_width",
     )
 
-    val scrollFraction by remember(gridState, itemCount) {
-        derivedStateOf {
-            val info = gridState.layoutInfo
-            val visibleCount = info.visibleItemsInfo.size.coerceAtLeast(1)
-            val maxFirst = (itemCount - visibleCount).coerceAtLeast(1)
-            (gridState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
-        }
-    }
-
-    val thumbHeightFraction by remember(gridState, itemCount) {
-        derivedStateOf {
-            val visibleCount = gridState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-            (visibleCount.toFloat() / itemCount.toFloat()).coerceIn(0.09f, 0.50f)
-        }
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
-        // Right-edge spring-animated draggable scrollbar + floating position bubble
         BoxWithConstraints(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(120.dp)
+                .width(128.dp)
                 .padding(top = 8.dp, bottom = bottomClearance + 92.dp),
         ) {
-            val trackHeightPx = with(density) { maxHeight.toPx() }
-            val thumbHeightPx = (trackHeightPx * thumbHeightFraction).coerceAtLeast(with(density) { 36.dp.toPx() })
-            val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
-            val offsetY = (maxOffsetPx * scrollFraction).roundToInt()
+            val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+            val thumbHeightPx = (trackHeightPx * thumbHeightFraction).coerceAtLeast(with(density) { 40.dp.toPx() })
+            val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+            val offsetY = (maxOffsetPx * displayFraction).roundToInt()
 
-            // Floating Liquid Glass index bubble shown smoothly while grabbing/scrubbing
+            val latestThumbHeightPx by rememberUpdatedState(thumbHeightPx)
+            val latestMaxOffsetPx by rememberUpdatedState(maxOffsetPx)
+
+            // Floating Liquid Glass index bubble locked 1:1 to thumb center while scrubbing
             AnimatedVisibility(
                 visible = isDragging,
-                enter = fadeIn(tween(110)) + scaleIn(spring(0.72f, 520f), initialScale = 0.75f),
-                exit = fadeOut(tween(150)) + scaleOut(tween(130), targetScale = 0.80f),
+                enter = fadeIn(tween(90)) + scaleIn(spring(0.72f, 540f), initialScale = 0.78f),
+                exit = fadeOut(tween(150)) + scaleOut(tween(130), targetScale = 0.82f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(end = 22.dp)
+                    .padding(end = 26.dp)
                     .offset {
-                        val bubbleH = with(density) { 28.dp.roundToPx() }
+                        val bubbleH = with(density) { 30.dp.roundToPx() }
                         val y = (offsetY + (thumbHeightPx / 2f).roundToInt() - bubbleH / 2)
                             .coerceIn(0, (trackHeightPx.roundToInt() - bubbleH).coerceAtLeast(0))
                         IntOffset(0, y)
@@ -136,11 +205,10 @@ fun GridScrollbarAndJumpOverlay(
                 Box(
                     modifier = Modifier
                         .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.88f)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
                 ) {
-                    val curIdx = (gridState.firstVisibleItemIndex + 1).coerceIn(1, itemCount)
                     Text(
-                        "$curIdx / $itemCount",
+                        "$dragDisplayIndex / $itemCount",
                         style = BrowserTheme.type.meta,
                         color = colors.text,
                         maxLines = 1,
@@ -149,44 +217,70 @@ fun GridScrollbarAndJumpOverlay(
                 }
             }
 
-            // Touch strip strictly on right 26dp so card taps remain 100% unobstructed
+            // Right-edge 30dp zero-slop gesture track (card taps left of it stay 100% unobstructed)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .fillMaxHeight()
-                    .width(26.dp)
+                    .width(30.dp)
                     .pointerInput(gridState) {
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                isDragging = true
-                                lastScrubbedItem = gridState.firstVisibleItemIndex
-                                Haptics.click(context)
-                            },
-                            onDragEnd = {
-                                isDragging = false
-                                lastScrubbedItem = -1
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                                lastScrubbedItem = -1
-                            },
-                            onVerticalDrag = { change, _ ->
-                                change.consume()
-                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                val frac = (change.position.y / h).coerceIn(0f, 1f)
-                                val exactPos = frac * (latestItemCount - 1).coerceAtLeast(0)
-                                val target = floor(exactPos).toInt().coerceIn(0, (latestItemCount - 1).coerceAtLeast(0))
-                                val avgItemH = gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height ?: 240
-                                val subOffsetPx = ((exactPos - target) * avgItemH).roundToInt().coerceAtLeast(0)
-                                if (target != lastScrubbedItem) {
-                                    lastScrubbedItem = target
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+
+                            val curThumbH = latestThumbHeightPx
+                            val curMaxOff = latestMaxOffsetPx
+                            val curThumbTop = latestDisplayFraction * curMaxOff
+                            val grabOffset = if (down.position.y in curThumbTop..(curThumbTop + curThumbH)) {
+                                down.position.y - curThumbTop
+                            } else {
+                                curThumbH * 0.5f
+                            }
+
+                            fun applyFingerY(pointerY: Float, fireHaptic: Boolean) {
+                                val nextFrac = ((pointerY - grabOffset) / curMaxOff).coerceIn(0f, 1f)
+                                dragFraction = nextFrac
+                                val metrics = ScrollbarMath.computeGridMetrics(
+                                    itemCount = latestItemCount,
+                                    columns = latestCols,
+                                    rowStridePx = latestRowStridePx,
+                                    viewportHeightPx = latestViewportHeightPx,
+                                )
+                                val target = ScrollbarMath.targetFromFraction(
+                                    fraction = nextFrac,
+                                    itemCount = latestItemCount,
+                                    columns = latestCols,
+                                    rowStridePx = latestRowStridePx,
+                                    viewportHeightPx = latestViewportHeightPx,
+                                )
+                                dragDisplayIndex = target.displayItemNumber
+                                val stride = ScrollbarMath.detentRowStride(metrics.totalRows)
+                                val bucket = target.rowIndex / stride
+                                if (fireHaptic && bucket != lastDetentBucket) {
+                                    lastDetentBucket = bucket
                                     Haptics.scrubDetent(context)
+                                } else if (!fireHaptic) {
+                                    lastDetentBucket = bucket
                                 }
-                                scope.launch {
-                                    gridState.scrollToItem(target, subOffsetPx)
-                                }
-                            },
-                        )
+                                scrubFlow.value = nextFrac
+                            }
+
+                            isDragging = true
+                            Haptics.click(context)
+                            applyFingerY(down.position.y, fireHaptic = false)
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                applyFingerY(change.position.y, fireHaptic = true)
+                            }
+
+                            isDragging = false
+                            lastDetentBucket = -1
+                            scrubFlow.value = null
+                        }
                     },
             ) {
                 Box(
@@ -270,7 +364,10 @@ fun GridScrollbarAndJumpOverlay(
     }
 }
 
-/** Smooth spring-animated draggable vertical scrollbar for ScrollState screens (e.g. Settings). */
+/**
+ * 120fps spring-animated draggable vertical scrollbar for ScrollState screens (e.g. Settings)
+ * with zero-slop finger tracking, single conflated scroll collector, and floating % bubble.
+ */
 @Composable
 fun VerticalScrollbarOverlay(
     scrollState: ScrollState,
@@ -282,68 +379,139 @@ fun VerticalScrollbarOverlay(
 
     val colors = BrowserTheme.colors
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
     var lastStep by remember { mutableIntStateOf(-1) }
+    val scrubFlow = remember(scrollState) { MutableStateFlow<Float?>(null) }
+
+    LaunchedEffect(scrollState) {
+        scrubFlow
+            .filterNotNull()
+            .collectLatest { frac ->
+                val targetPx = (frac.coerceIn(0f, 1f) * scrollState.maxValue).roundToInt()
+                scrollState.scrollTo(targetPx)
+            }
+    }
+
+    val scrollFraction = (scrollState.value.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+    val displayFraction = if (isDragging) dragFraction else scrollFraction
+    val latestDisplayFraction by rememberUpdatedState(displayFraction)
 
     val thumbAlpha by animateFloatAsState(
-        targetValue = if (isDragging) 0.96f else if (scrollState.isScrollInProgress) 0.72f else 0.30f,
-        animationSpec = tween(durationMillis = if (isDragging || scrollState.isScrollInProgress) 100 else 320),
+        targetValue = if (isDragging) 0.98f else if (scrollState.isScrollInProgress) 0.78f else 0.32f,
+        animationSpec = tween(durationMillis = if (isDragging || scrollState.isScrollInProgress) 90 else 320),
         label = "vscroll_alpha",
     )
     val thumbWidth by animateDpAsState(
         targetValue = if (isDragging) 8.dp else 4.dp,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 450f),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
         label = "vscroll_width",
     )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(24.dp)
-            .padding(top = 8.dp, bottom = bottomClearance)
-            .pointerInput(scrollState, maxVal) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        isDragging = true
-                        lastStep = scrollState.value / 140
-                        Haptics.click(context)
-                    },
-                    onDragEnd = { isDragging = false; lastStep = -1 },
-                    onDragCancel = { isDragging = false; lastStep = -1 },
-                    onVerticalDrag = { change, _ ->
-                        change.consume()
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val frac = (change.position.y / h).coerceIn(0f, 1f)
-                        val targetPx = (frac * scrollState.maxValue).roundToInt()
-                        val step = targetPx / 140
-                        if (step != lastStep) {
-                            lastStep = step
-                            Haptics.scrubDetent(context)
-                        }
-                        scope.launch { scrollState.scrollTo(targetPx) }
-                    },
-                )
-            },
+            .width(92.dp)
+            .padding(top = 8.dp, bottom = bottomClearance),
     ) {
-        val trackHeightPx = with(density) { maxHeight.toPx() }
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val viewportFrac = (trackHeightPx / (trackHeightPx + maxVal.toFloat())).coerceIn(0.10f, 0.55f)
-        val thumbHeightPx = (trackHeightPx * viewportFrac).coerceAtLeast(with(density) { 36.dp.toPx() })
-        val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
-        val frac = (scrollState.value.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
-        val offsetY = (maxOffsetPx * frac).roundToInt()
+        val thumbHeightPx = (trackHeightPx * viewportFrac).coerceAtLeast(with(density) { 40.dp.toPx() })
+        val maxOffsetPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val offsetY = (maxOffsetPx * displayFraction).roundToInt()
+        val latestThumbHeightPx by rememberUpdatedState(thumbHeightPx)
+        val latestMaxOffsetPx by rememberUpdatedState(maxOffsetPx)
+
+        AnimatedVisibility(
+            visible = isDragging,
+            enter = fadeIn(tween(90)) + scaleIn(spring(0.72f, 540f), initialScale = 0.78f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(130), targetScale = 0.82f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 24.dp)
+                .offset {
+                    val bubbleH = with(density) { 28.dp.roundToPx() }
+                    val y = (offsetY + (thumbHeightPx / 2f).roundToInt() - bubbleH / 2)
+                        .coerceIn(0, (trackHeightPx.roundToInt() - bubbleH).coerceAtLeast(0))
+                    IntOffset(0, y)
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.88f)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "${(displayFraction * 100f).roundToInt()}%",
+                    style = BrowserTheme.type.meta,
+                    color = colors.text,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 3.dp)
-                .offset { IntOffset(0, offsetY) }
-                .width(thumbWidth)
-                .height(with(density) { thumbHeightPx.toDp() })
-                .alpha(thumbAlpha)
-                .clip(Radius.pill)
-                .background(if (isDragging) colors.accent else colors.textMuted),
-        )
+                .fillMaxHeight()
+                .width(28.dp)
+                .pointerInput(scrollState) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val curThumbH = latestThumbHeightPx
+                        val curMaxOff = latestMaxOffsetPx
+                        val curThumbTop = latestDisplayFraction * curMaxOff
+                        val grabOffset = if (down.position.y in curThumbTop..(curThumbTop + curThumbH)) {
+                            down.position.y - curThumbTop
+                        } else {
+                            curThumbH * 0.5f
+                        }
+
+                        fun applyFingerY(pointerY: Float, fireHaptic: Boolean) {
+                            val nextFrac = ((pointerY - grabOffset) / curMaxOff).coerceIn(0f, 1f)
+                            dragFraction = nextFrac
+                            val step = (nextFrac * 20f).toInt()
+                            if (fireHaptic && step != lastStep) {
+                                lastStep = step
+                                Haptics.scrubDetent(context)
+                            } else if (!fireHaptic) {
+                                lastStep = step
+                            }
+                            scrubFlow.value = nextFrac
+                        }
+
+                        isDragging = true
+                        Haptics.click(context)
+                        applyFingerY(down.position.y, fireHaptic = false)
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed) break
+                            change.consume()
+                            applyFingerY(change.position.y, fireHaptic = true)
+                        }
+
+                        isDragging = false
+                        lastStep = -1
+                        scrubFlow.value = null
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 3.dp)
+                    .offset { IntOffset(0, offsetY) }
+                    .width(thumbWidth)
+                    .height(with(density) { thumbHeightPx.toDp() })
+                    .alpha(thumbAlpha)
+                    .clip(Radius.pill)
+                    .background(if (isDragging) colors.accent else colors.textMuted),
+            )
+        }
     }
 }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,7 +53,7 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = false, surfaceAlpha = 0.80f)
+                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = false, surfaceAlpha = 0.80f, useBackdropBlur = false)
                 .padding(vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             content = content,
@@ -177,13 +176,9 @@ fun <T> DropdownSetting(
                 Text(optionLabel(selected), style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(BrowserIcons.Forward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp).rotate(90f))
             }
-            DropdownMenu(
+            LiquidGlassDropdownMenu(
                 expanded = open,
                 onDismissRequest = { open = false },
-                shape = Radius.card,
-                containerColor = colors.surfaceAlt,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
             ) {
                 options.forEach { option ->
                     MenuRow(optionLabel(option), { onSelect(option); open = false }, value = if (option == selected) "✓" else null)

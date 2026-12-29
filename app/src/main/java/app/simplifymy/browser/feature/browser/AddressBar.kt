@@ -15,7 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import app.simplifymy.browser.ui.component.MenuRow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,7 +96,7 @@ fun AddressBar(
     Row(
         modifier = modifier
             .height(Sizes.dropdown)
-            .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.72f)
+            .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
             .clickable(enabled = !editing) {
                 Haptics.tick(context)
                 onEditingChange(true)
@@ -199,13 +200,9 @@ private fun LeadingMenu(
         ) {
             icon()
         }
-        DropdownMenu(
+        LiquidGlassDropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            shape = Radius.card,
-            containerColor = BrowserTheme.colors.surfaceAlt,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
         ) {
             menu { open = false }
         }

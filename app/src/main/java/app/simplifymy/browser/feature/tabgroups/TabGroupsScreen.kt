@@ -3,12 +3,19 @@ package app.simplifymy.browser.feature.tabgroups
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.res.stringResource
 import app.simplifymy.browser.R
 import androidx.compose.foundation.background
@@ -45,7 +52,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -67,6 +73,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -98,7 +105,10 @@ import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.MenuDivider
+import dev.chrisbanes.haze.hazeSource
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.SavedTabPreview
 import app.simplifymy.browser.ui.component.liquidGlass
@@ -116,12 +126,14 @@ import java.util.Locale
 @Composable
 fun TabGroupsHub(
     viewModel: TabGroupsViewModel,
-    onOpenUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?) -> Unit,
+    onOpenUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?, bitmap: Bitmap?) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
     currentLiveUrl: String,
     activeSavedTabId: String? = null,
+    hiddenMorphKey: String? = null,
+    onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     onOpenImport: () -> Unit,
     onNotice: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -206,6 +218,8 @@ fun TabGroupsHub(
                             showBackButton = false,
                             currentLiveUrl = currentLiveUrl,
                             activeSavedTabId = activeSavedTabId,
+                            hiddenMorphKey = hiddenMorphKey,
+                            onCardBoundsReported = onCardBoundsReported,
                             onBack = {},
                             onSearchChange = viewModel::setSearchQuery,
                             onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
@@ -224,9 +238,9 @@ fun TabGroupsHub(
                             onTogglePauseHydration = viewModel::togglePauseHydration,
                             onCancelHydration = viewModel::cancelHydration,
                             onOpenImport = onOpenImport,
-                            onOpenTab = { saved, newTab, rect ->
+                            onOpenTab = { saved, newTab, rect, bmp ->
                                 viewModel.recordVisit(saved.id, null)
-                                onOpenUrl(currentGroup, saved, newTab, rect)
+                                onOpenUrl(currentGroup, saved, newTab, rect, bmp)
                             },
                             onMoveTabs = { ids, targetId ->
                                 viewModel.moveTabs(ids, currentGroup.id, targetId)
@@ -266,8 +280,16 @@ fun TabGroupsHub(
                 }
             }
         } else {
-            // Phone layout (< 600dp): Groups Overview <-> Group Detail
-            val currentGroup = activeGroup
+            // Phone layout (< 600dp): Smooth animated Groups Overview <-> Group Detail
+            AnimatedContent(
+                targetState = activeGroup?.id,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.86f, stiffness = 440f), initialScale = 0.96f)) togetherWith
+                        (fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.97f))
+                },
+                label = "group_hub_transition",
+            ) { groupId ->
+            val currentGroup = groupId?.let { id -> groups.firstOrNull { it.group.id == id }?.group }
             if (currentGroup != null) {
                 TabGroupDetailContent(
                     group = currentGroup,
@@ -278,6 +300,8 @@ fun TabGroupsHub(
                     showBackButton = true,
                     currentLiveUrl = currentLiveUrl,
                     activeSavedTabId = activeSavedTabId,
+                    hiddenMorphKey = hiddenMorphKey,
+                    onCardBoundsReported = onCardBoundsReported,
                     onBack = { viewModel.selectGroup(null) },
                     onSearchChange = viewModel::setSearchQuery,
                     onSortChange = { viewModel.setSortMode(currentGroup.id, it) },
@@ -296,9 +320,9 @@ fun TabGroupsHub(
                     onTogglePauseHydration = viewModel::togglePauseHydration,
                     onCancelHydration = viewModel::cancelHydration,
                     onOpenImport = onOpenImport,
-                    onOpenTab = { saved, newTab, rect ->
+                    onOpenTab = { saved, newTab, rect, bmp ->
                         viewModel.recordVisit(saved.id, null)
-                        onOpenUrl(currentGroup, saved, newTab, rect)
+                        onOpenUrl(currentGroup, saved, newTab, rect, bmp)
                     },
                     onMoveTabs = { ids, targetId ->
                         viewModel.moveTabs(ids, currentGroup.id, targetId)
@@ -342,6 +366,7 @@ fun TabGroupsHub(
                     onTogglePauseHydration = viewModel::togglePauseHydration,
                     onCancelHydration = viewModel::cancelHydration,
                 )
+            }
             }
         }
     }
@@ -474,10 +499,14 @@ private fun PhoneGroupsOverview(
                 }
             }
             BindGridScrollFeedback(overviewGrid)
+            val overviewHaze = LocalHazeState.current
             LazyVerticalGrid(
                 state = overviewGrid,
                 columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(if (overviewHaze != null) Modifier.hazeSource(overviewHaze) else Modifier),
                 contentPadding = PaddingValues(start = Space.toolbarInset, end = Space.toolbarInset, top = Space.toolbarInset, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -497,17 +526,22 @@ private fun PhoneGroupsOverview(
 @Composable
 private fun GroupFolderCard(
     summary: TabGroupSummary,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val colors = BrowserTheme.colors
     val accent = Color(summary.group.colorArgb)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(colors.surface)
-            .border(1.dp, colors.hairline, RoundedCornerShape(16.dp))
+            .border(
+                0.85.dp,
+                if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
+                RoundedCornerShape(18.dp),
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -617,6 +651,8 @@ private fun TabGroupDetailContent(
     showBackButton: Boolean,
     currentLiveUrl: String,
     activeSavedTabId: String? = null,
+    hiddenMorphKey: String? = null,
+    onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSortChange: (TabGroupSortMode) -> Unit,
@@ -628,7 +664,7 @@ private fun TabGroupDetailContent(
     onTogglePauseHydration: () -> Unit,
     onCancelHydration: () -> Unit,
     onOpenImport: () -> Unit,
-    onOpenTab: (SavedTabEntity, Boolean, Rect?) -> Unit,
+    onOpenTab: (SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit,
     onMoveTabs: (List<String>, String) -> Unit,
     onAddTabsToGroups: (List<String>, Collection<String>) -> Unit,
     onCreateGroup: (String, Long, (String) -> Unit) -> Unit,
@@ -775,13 +811,9 @@ private fun TabGroupDetailContent(
                     IconAction(BrowserIcons.Search, "Search", { searching = true })
                     Box {
                         IconAction(BrowserIcons.More, "More", { showOverflow = true })
-                        DropdownMenu(
+                        LiquidGlassDropdownMenu(
                             expanded = showOverflow,
                             onDismissRequest = { showOverflow = false },
-                            shape = Radius.card,
-                            containerColor = colors.surfaceAlt,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
                         ) {
                             MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
                             MenuRow(stringResource(R.string.tab_groups_import), { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
@@ -790,7 +822,7 @@ private fun TabGroupDetailContent(
                                 MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
                             }
                             MenuDivider()
-                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete)
+                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete, destructive = true)
                         }
                     }
                 }
@@ -816,13 +848,9 @@ private fun TabGroupDetailContent(
                             Icon(BrowserIcons.Sort, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp))
                             Text(sortMode.localizedLabel(), style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
                         }
-                        DropdownMenu(
+                        LiquidGlassDropdownMenu(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false },
-                            shape = Radius.card,
-                            containerColor = colors.surfaceAlt,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
                         ) {
                             TabGroupSortMode.entries.forEach { mode ->
                                 MenuRow(
@@ -852,13 +880,9 @@ private fun TabGroupDetailContent(
                             Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
                             Text("${columns}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
                         }
-                        DropdownMenu(
+                        LiquidGlassDropdownMenu(
                             expanded = showGridMenu,
                             onDismissRequest = { showGridMenu = false },
-                            shape = Radius.card,
-                            containerColor = colors.surfaceAlt,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
                         ) {
                             (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
                                 MenuRow(
@@ -1025,15 +1049,19 @@ private fun TabGroupDetailContent(
                         columns >= 4 -> 7.dp
                         else -> 11.dp
                     }
+                    val detailHaze = LocalHazeState.current
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize().then(dragMultiSelectModifier),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (detailHaze != null) Modifier.hazeSource(detailHaze) else Modifier)
+                            .then(dragMultiSelectModifier),
                         contentPadding = PaddingValues(
                             start = if (columns >= 6) 6.dp else Space.toolbarInset,
                             end = if (columns >= 6) 6.dp else Space.toolbarInset,
                             top = 8.dp,
-                            bottom = if (multiSelect) 166.dp else 96.dp,
+                            bottom = if (multiSelect) 184.dp else 118.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(spacing),
                         verticalArrangement = Arrangement.spacedBy(spacing),
@@ -1048,7 +1076,9 @@ private fun TabGroupDetailContent(
                                 multiSelect = multiSelect,
                                 selected = isSelected,
                                 isActiveOpen = isActiveOpen,
-                                onClick = { rect ->
+                                hiddenForMorph = hiddenMorphKey == item.tab.id,
+                                onBoundsMeasured = { rect -> onCardBoundsReported(item.tab.id, rect) },
+                                onClick = { rect, bmp ->
                                     if (android.os.SystemClock.uptimeMillis() < suppressClickUntilMs) return@SavedTabGridCard
                                     if (multiSelect) {
                                         Haptics.tick(context)
@@ -1060,7 +1090,7 @@ private fun TabGroupDetailContent(
                                             gridState.firstVisibleItemIndex,
                                             gridState.firstVisibleItemScrollOffset,
                                         )
-                                        onOpenTab(item.tab, false, rect)
+                                        onOpenTab(item.tab, false, rect, bmp)
                                     }
                                 },
                                 onLongClick = {
@@ -1075,6 +1105,7 @@ private fun TabGroupDetailContent(
                     GridScrollbarAndJumpOverlay(
                         gridState = gridState,
                         itemCount = tabs.size,
+                        columns = columns,
                         bottomClearance = if (multiSelect) 158.dp else 88.dp,
                     )
                 }
@@ -1121,7 +1152,7 @@ private fun TabGroupDetailContent(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val chosen = tabs.filter { it.tab.id in selectedIds }
-                                chosen.forEachIndexed { idx, entry -> onOpenTab(entry.tab, idx > 0, null) }
+                                chosen.forEachIndexed { idx, entry -> onOpenTab(entry.tab, idx > 0, null, null) }
                                 selectedIds = emptySet()
                             },
                         )
@@ -1136,13 +1167,9 @@ private fun TabGroupDetailContent(
                             ) {
                                 Icon(BrowserIcons.More, contentDescription = "More", tint = colors.text, modifier = Modifier.size(18.dp))
                             }
-                            DropdownMenu(
+                            LiquidGlassDropdownMenu(
                                 expanded = showBulkMore,
                                 onDismissRequest = { showBulkMore = false },
-                                shape = Radius.card,
-                                containerColor = colors.surfaceAlt,
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp,
                             ) {
                                 MenuRow(stringResource(R.string.load_preview_selected, selectedIds.size), {
                                     val chosen = tabs.filter { it.tab.id in selectedIds }.map { it.tab }
@@ -1171,7 +1198,7 @@ private fun TabGroupDetailContent(
                                     showBulkMore = false
                                     onDeleteTabsEverywhere(selectedIds.toList())
                                     selectedIds = emptySet()
-                                }, icon = BrowserIcons.Delete)
+                                }, icon = BrowserIcons.Delete, destructive = true)
                             }
                         }
                     }
@@ -1188,8 +1215,8 @@ private fun TabGroupDetailContent(
             item = item,
             isCurrentLive = isCurrentLive,
             onDismiss = { activeTabMenu = null },
-            onOpen = { activeTabMenu = null; onOpenTab(item.tab, false, null) },
-            onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true, null) },
+            onOpen = { activeTabMenu = null; onOpenTab(item.tab, false, null, null) },
+            onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true, null, null) },
             onSelectMultiple = { activeTabMenu = null; selectedIds = setOf(item.tab.id) },
             onMove = {
                 activeTabMenu = null
@@ -1356,7 +1383,9 @@ private fun SavedTabGridCard(
     multiSelect: Boolean,
     selected: Boolean,
     isActiveOpen: Boolean = false,
-    onClick: (Rect?) -> Unit,
+    hiddenForMorph: Boolean = false,
+    onBoundsMeasured: (Rect) -> Unit = {},
+    onClick: (Rect?, Bitmap?) -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1364,19 +1393,25 @@ private fun SavedTabGridCard(
     val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
     val locked = item.tab.parsedPreviewMode.isCustomLocked
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    var loadedBitmap by remember(item.tab.previewKey) { mutableStateOf<Bitmap?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
-            .clickable { onClick(cardBounds) },
+            .clickable { onClick(cardBounds, loadedBitmap) },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
-                .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+                .onGloballyPositioned {
+                    val b = it.boundsInRoot()
+                    cardBounds = b
+                    if (b.width > 10f && b.height > 10f) onBoundsMeasured(b)
+                }
                 .clip(shape)
                 .border(
                     width = if (selected || isActiveOpen) 2.5.dp else 1.dp,
@@ -1389,6 +1424,7 @@ private fun SavedTabGridCard(
                 targetWidthPx = targetWidthPx,
                 fallbackUrl = item.tab.url,
                 modifier = Modifier.fillMaxSize(),
+                onBitmapLoaded = { loadedBitmap = it },
             )
             if (!multiSelect && isActiveOpen && columns <= 4) {
                 Box(
@@ -1915,7 +1951,7 @@ private fun SingleTabActionSheet(
                 item { MenuRow(stringResource(R.string.action_share), onShare, icon = BrowserIcons.Share) }
                 item { MenuDivider() }
                 item { MenuRow(stringResource(R.string.tab_groups_remove_from_group), onRemoveFromGroup, icon = BrowserIcons.Close) }
-                item { MenuRow(stringResource(R.string.tab_groups_delete_all), onDeleteEverywhere, icon = BrowserIcons.Delete) }
+                item { MenuRow(stringResource(R.string.tab_groups_delete_all), onDeleteEverywhere, icon = BrowserIcons.Delete, destructive = true) }
             }
         }
     }

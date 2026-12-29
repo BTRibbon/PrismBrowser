@@ -6,12 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +35,39 @@ import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.States
 
+/**
+ * UM VIP / iOS 26 frosted Liquid Glass popup menu container.
+ * Safe across PopupWindow boundaries (`useBackdropBlur = false` with smoked frosted backing + specular rim).
+ */
+@Composable
+fun LiquidGlassDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(18.dp),
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = modifier
+                .liquidGlass(
+                    shape = RoundedCornerShape(18.dp),
+                    elevated = true,
+                    surfaceAlpha = 0.90f,
+                    useBackdropBlur = false,
+                )
+                .padding(vertical = 4.dp),
+            content = content,
+        )
+    }
+}
+
 @Composable
 fun MenuRow(
     label: String,
@@ -39,12 +75,15 @@ fun MenuRow(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    destructive: Boolean = false,
     leading: @Composable () -> Unit = {},
     value: String? = null,
     checked: Boolean? = null,
 ) {
     val context = LocalContext.current
     val colors = BrowserTheme.colors
+    val iconTint = if (destructive) colors.danger else colors.textMuted
+    val textTint = if (destructive) colors.danger else colors.text
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -58,9 +97,16 @@ fun MenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.screen),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(Sizes.icon)) else leading()
-        Text(label, style = BrowserTheme.type.body, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (value != null) Text(value, style = BrowserTheme.type.meta, color = colors.textMuted)
+        if (icon != null) Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(Sizes.icon)) else leading()
+        Text(
+            label,
+            style = BrowserTheme.type.body,
+            color = textTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (value != null) Text(value, style = BrowserTheme.type.meta, color = if (destructive) colors.danger else colors.textMuted)
         if (checked != null) Checkbox(checked)
     }
 }
@@ -82,12 +128,13 @@ fun Checkbox(checked: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 fun MenuDivider(modifier: Modifier = Modifier) {
+    val isLight = BrowserTheme.colors.isLight
     Box(
         modifier
             .padding(horizontal = Space.screen, vertical = if (BrowserTheme.menuDensity == MenuDensity.Small) 2.dp else Space.gutter)
             .fillMaxWidth()
             .height(Sizes.hairline)
-            .background(BrowserTheme.colors.hairline),
+            .background(if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.09f)),
     )
 }
 
@@ -97,7 +144,7 @@ fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier:
         modifier = modifier
             .size(Space.hitTarget)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .liquidGlass(shape = Radius.control, elevated = false, surfaceAlpha = 0.72f)
+            .liquidGlass(shape = Radius.control, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
             .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -113,6 +160,7 @@ private fun MenuPreview() {
             MenuRow("New tab", {}, icon = BrowserIcons.Plus)
             MenuRow("Mobile view", {}, icon = BrowserIcons.Mobile, checked = true)
             MenuDivider()
+            MenuRow("Delete", {}, icon = BrowserIcons.Delete, destructive = true)
             Row(Modifier.fillMaxWidth().padding(Space.base), horizontalArrangement = Arrangement.SpaceEvenly) {
                 QuickAction(BrowserIcons.Forward, "Forward", {})
                 QuickAction(BrowserIcons.Reload, "Reload", {})

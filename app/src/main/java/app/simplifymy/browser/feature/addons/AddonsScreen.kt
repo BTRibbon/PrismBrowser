@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.DropdownMenu
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -161,13 +161,9 @@ private fun InstalledRow(addon: Addon, actions: AddonActions) {
             Toggle(addon.isEnabled(), { actions.setEnabled(addon, it) })
             Box {
                 IconAction(BrowserIcons.More, stringResource(R.string.action_more), { menu = true })
-                DropdownMenu(
+                LiquidGlassDropdownMenu(
                     expanded = menu,
                     onDismissRequest = { menu = false },
-                    shape = Radius.card,
-                    containerColor = BrowserTheme.colors.surfaceAlt,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
                 ) {
                     MenuRow(
                         stringResource(R.string.addons_options),
@@ -175,7 +171,7 @@ private fun InstalledRow(addon: Addon, actions: AddonActions) {
                         icon = BrowserIcons.Settings,
                         enabled = addon.installedState?.optionsPageUrl != null,
                     )
-                    MenuRow(stringResource(R.string.addons_uninstall), { menu = false; actions.uninstall(addon) }, icon = BrowserIcons.Delete)
+                    MenuRow(stringResource(R.string.addons_uninstall), { menu = false; actions.uninstall(addon) }, icon = BrowserIcons.Delete, destructive = true)
                 }
             }
         },

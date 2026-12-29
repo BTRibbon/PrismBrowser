@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import app.simplifymy.browser.ui.component.HeaderScreen
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.LinkSetting
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.PickerSetting
 import app.simplifymy.browser.ui.component.SegmentedPicker
 import app.simplifymy.browser.ui.component.SettingsSection
@@ -69,6 +71,8 @@ import app.simplifymy.browser.ui.theme.MenuDensity
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.TextScale
 import app.simplifymy.browser.ui.theme.ThemeMode
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import org.mozilla.geckoview.BuildConfig as GeckoBuildConfig
 import java.time.LocalDate
 
@@ -160,12 +164,15 @@ fun SettingsContent(
     Box(Modifier.fillMaxSize()) {
         val oneHanded = BrowserTheme.oneHanded
         val scrollState = rememberScrollState()
+        val hazeState = rememberHazeState()
         BindVerticalScrollFeedback(scrollState)
+        CompositionLocalProvider(LocalHazeState provides hazeState) {
         HeaderScreen(stringResource(R.string.action_settings), onBack, Modifier.fillMaxSize(), titleAtBottom = true) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .hazeSource(state = hazeState)
                         .verticalScroll(scrollState)
                         .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())
                         .padding(bottom = Space.screen),
@@ -423,6 +430,7 @@ fun SettingsContent(
                     modifier = Modifier.align(Alignment.CenterEnd).navigationBarsPadding(),
                 )
             }
+        }
         }
 
         backupMessage?.let {

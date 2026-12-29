@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -22,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -38,19 +44,22 @@ data class TabZoomRequest(
     val cardRect: Rect,
     val expanding: Boolean,
     val targetRect: Rect? = null,
+    val morphKey: String? = null,
+    val cardCornerDp: Float = 14f,
+    val resolveCardRect: () -> Rect = { cardRect },
     val fallbackTitle: String = "",
     val surfaceColor: Color = Color(0xFF0E0E11),
-    val holdBeforeFadeMs: Long = 0L,
     val id: Long = System.nanoTime(),
 )
 
 /**
- * Samsung Internet / Apple Safari 120fps shared-element morphing overlay.
+ * Samsung One UI / Apple Safari 120fps shared-element card <-> fullscreen morph overlay.
  *
- * - Interpolates directly between the exact thumbnail `cardRect` and exact `pageView` `targetRect`.
- * - Dynamic `MorphClipShape` (`Outline.Rounded(RoundRect(...))`) ensures zero Compose relayout.
- * - Uniform `scale = maxOf(curW / targetW, curH / targetH)` + `ContentScale.FillWidth` anchored
- *   at `TopCenter` locks the webpage header to the exact same pixel when cross-fading into GeckoView.
+ * - Waits 1 frame on OUT morph when resolving a live slot rect so cold-launch exits always
+ *   shrink precisely into their real grid card slot.
+ * - Dynamic `MorphClipShape` (`Outline.Rounded(RoundRect(...))`) avoids Compose relayout.
+ * - `ContentScale.FillWidth` anchored at `TopCenter` locks webpage headers pixel-for-pixel
+ *   to live GeckoView at handoff.
  */
 @Composable
 fun TabZoomOverlay(
@@ -59,17 +68,38 @@ fun TabZoomOverlay(
     onFinished: () -> Unit,
 ) {
     val progress = remember(request.id) { Animatable(if (request.expanding) 0f else 1f) }
+    var activeCardRect by remember(request.id) { mutableStateOf(request.cardRect) }
     val imageBitmap = remember(request.bitmap) {
         request.bitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
     }
     val density = LocalDensity.current
 
     LaunchedEffect(request.id) {
+        if (!request.expanding) {
+            // Give the newly mounted switcher grid 1-2 frames to lay out & report its real card rect.
+            repeat(2) {
+                withFrameNanos {}
+                val updated = request.resolveCardRect()
+                if (updated.width > 10f && updated.height > 10f) {
+                    activeCardRect = updated
+                }
+            }
+        } else {
+            val updated = request.resolveCardRect()
+            if (updated.width > 10f && updated.height > 10f) {
+                activeCardRect = updated
+            }
+        }
         progress.animateTo(
             targetValue = if (request.expanding) 1f else 0f,
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 310f),
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
         ) {
-            onProgressChanged(value.coerceIn(0f, 1f))
+            val clamped = value.coerceIn(0f, 1f)
+            if (!request.expanding) {
+                val updated = request.resolveCardRect()
+                if (updated.width > 10f && updated.height > 10f) activeCardRect = updated
+            }
+            onProgressChanged(clamped)
         }
         onProgressChanged(if (request.expanding) 1f else 0f)
         onFinished()
@@ -78,7 +108,7 @@ fun TabZoomOverlay(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.28f * progress.value.coerceIn(0f, 1f))),
+            .background(Color.Black.copy(alpha = 0.42f * progress.value.coerceIn(0f, 1f))),
     ) {
         val fullW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val fullH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
@@ -86,11 +116,11 @@ fun TabZoomOverlay(
             ?: Rect(0f, 0f, fullW, fullH)
 
         val p = progress.value.coerceIn(0f, 1f)
-        val curLeft = lerp(request.cardRect.left, dst.left, p)
-        val curTop = lerp(request.cardRect.top, dst.top, p)
-        val curW = lerp(request.cardRect.width.coerceAtLeast(1f), dst.width, p)
-        val curH = lerp(request.cardRect.height.coerceAtLeast(1f), dst.height, p)
-        val cornerPx = with(density) { lerp(14f, 0f, p).dp.toPx() }
+        val curLeft = lerp(activeCardRect.left, dst.left, p)
+        val curTop = lerp(activeCardRect.top, dst.top, p)
+        val curW = lerp(activeCardRect.width.coerceAtLeast(1f), dst.width, p)
+        val curH = lerp(activeCardRect.height.coerceAtLeast(1f), dst.height, p)
+        val cornerPx = with(density) { lerp(request.cardCornerDp, 0f, p).dp.toPx() }
         val clipShape = MorphClipShape(
             left = curLeft,
             top = curTop,
@@ -99,35 +129,43 @@ fun TabZoomOverlay(
             radiusPx = cornerPx,
         )
 
+        val overlayAlpha = if (request.expanding) {
+            if (p > 0.86f) ((1f - p) / 0.14f).coerceIn(0f, 1f) else 1f
+        } else {
+            if (p < 0.08f) (p / 0.08f).coerceIn(0f, 1f) else 1f
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     shape = clipShape
                     clip = true
-                    alpha = if (request.expanding) {
-                        if (p > 0.80f) ((1f - p) / 0.20f).coerceIn(0f, 1f) else 1f
-                    } else {
-                        if (p < 0.18f) (p / 0.18f).coerceIn(0f, 1f) else 1f
-                    }
-                    shadowElevation = with(density) { (16f * (1f - p)).dp.toPx() }
+                    alpha = overlayAlpha
+                    shadowElevation = with(density) { (22f * (1f - p)).dp.toPx() }
                 }
-                .background(request.surfaceColor),
+                .background(request.surfaceColor)
+                .border(
+                    width = 0.9.dp,
+                    color = Color.White.copy(alpha = 0.18f * (1f - p)),
+                    shape = clipShape,
+                ),
             contentAlignment = Alignment.TopCenter,
         ) {
-            val scale = maxOf(curW / fullW, curH / fullH).coerceIn(0.1f, 1f)
+            val scale = maxOf(curW / fullW, curH / fullH).coerceIn(0.08f, 1f)
             val contentLayer = Modifier.graphicsLayer {
+                transformOrigin = TransformOrigin(0.5f, 0f)
                 scaleX = scale
                 scaleY = scale
                 translationX = (curLeft + curW * 0.5f) - fullW * 0.5f
-                translationY = (curTop + curH * 0.5f) - fullH * 0.5f
+                translationY = curTop
             }
             if (imageBitmap != null) {
                 Image(
                     bitmap = imageBitmap,
                     contentDescription = null,
-                    contentScale = ContentScale.FillWidth,
-                    alignment = Alignment.Center,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize().then(contentLayer),
                 )
             } else if (request.fallbackTitle.isNotBlank()) {

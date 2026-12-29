@@ -7,6 +7,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -48,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
@@ -187,9 +191,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     // Samsung Internet / Safari style GPU card <-> fullscreen morph state + per-tab card rect memory
     var zoomRequest by remember { mutableStateOf<TabZoomRequest?>(null) }
     var zoomProgress by remember { mutableFloatStateOf(0f) }
+    var pendingCloseOverlayForZoomId by remember { mutableStateOf<Long?>(null) }
+    var suppressOverlayAnim by remember { mutableStateOf(false) }
     var lastCardRect by remember { mutableStateOf<Rect?>(null) }
     val cardRectsByKey = remember { mutableMapOf<String, Rect>() }
     var pageBounds by remember { mutableStateOf<Rect?>(null) }
+    var currentBgColor by remember { mutableStateOf(Color(0xFF0B0B0C)) }
+    val morphHiddenKey = zoomRequest?.morphKey?.takeIf {
+        val req = zoomRequest
+        req != null && (req.expanding || zoomProgress > 0.06f)
+    }
 
     // Continuously persist active group tab's EngineSessionState to disk so state survives exit/reboot!
     val activeEngineSessionState = state.selectedTabId?.let { id ->
@@ -276,7 +287,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         close()
     }
 
-    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, _, cardRect ->
+    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit = { group, saved, _, cardRect, liveBmp ->
         if (cardRect != null) {
             lastCardRect = cardRect
             cardRectsByKey[saved.id] = cardRect
@@ -293,18 +304,25 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     UrlNormalizer.normalize(tab.content.url) == saved.normalizedUrl
             }?.id
 
-        // Trigger zero-relayout GPU card -> fullscreen morph BEFORE closing overlay!
-        if (cardRect != null) {
-            val cachedBmp = context.components.previewStore.peekCachedSavedBitmap(saved.previewKey)
+        // Trigger zero-relayout GPU card -> fullscreen morph BEFORE hiding switcher!
+        val morphRect = cardRect ?: cardRectsByKey[saved.id]
+        if (morphRect != null) {
+            val cachedBmp = liveBmp?.takeUnless { it.isRecycled }
+                ?: context.components.previewStore.peekCachedSavedBitmap(saved.previewKey)
             zoomProgress = 0f
-            zoomRequest = TabZoomRequest(
+            suppressOverlayAnim = true
+            val req = TabZoomRequest(
                 bitmap = cachedBmp,
-                cardRect = cardRect,
+                cardRect = morphRect,
                 expanding = true,
                 targetRect = pageBounds,
+                morphKey = saved.id,
+                resolveCardRect = { cardRectsByKey[saved.id] ?: morphRect },
                 fallbackTitle = saved.title.ifBlank { saved.domain },
-                holdBeforeFadeMs = if (existingForSaved != null) 35L else 120L,
+                surfaceColor = currentBgColor,
             )
+            pendingCloseOverlayForZoomId = req.id
+            zoomRequest = req
         }
         val targetLiveId: String = if (existingForSaved != null) {
             // Instant warm switch — zero reload, zero previous-tab flash!
@@ -361,18 +379,27 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             ),
         )
         groupsViewModel.recordVisit(saved.id, targetLiveId)
-        close()
+        if (morphRect == null) close()
     }
 
     val openSwitcherWithMorph: (Overlay, String?) -> Unit = { targetOverlay, targetGroupId ->
         val lookupKey = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: state.selectedTabId
-        val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: lastCardRect ?: Rect(160f, 540f, 700f, 1180f)
+        val fallback = lastCardRect ?: Rect(120f, 520f, 540f, 1100f)
+        val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: fallback
         context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+            if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
+            suppressOverlayAnim = true
             if (bmp != null) {
                 zoomProgress = 1f
-                zoomRequest = TabZoomRequest(bmp, resolvedRect, expanding = false, targetRect = pageBounds)
+                zoomRequest = TabZoomRequest(
+                    bitmap = bmp,
+                    cardRect = resolvedRect,
+                    expanding = false,
+                    targetRect = pageBounds,
+                    morphKey = lookupKey,
+                    resolveCardRect = { lookupKey?.let { cardRectsByKey[it] } ?: resolvedRect },
+                )
             }
-            if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
             overlay = targetOverlay
         }
     }
@@ -478,6 +505,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         menuDensity = settings.menuDensity,
         oneHanded = settings.oneHanded,
     ) {
+        val bgNow = BrowserTheme.colors.background
+        SideEffect { currentBgColor = bgNow }
         SystemBars()
         Box(Modifier.fillMaxSize()) {
             if (renderQueue.isNotEmpty()) {
@@ -512,7 +541,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 onStripSelect = { id ->
                     if (activeGroupContext != null && activeGroupEntity != null && activeGroupStripItems.isNotEmpty()) {
                         val chosen = activeGroupTabs.firstOrNull { it.tab.id == id }?.tab
-                        if (chosen != null) openGroupTab(activeGroupEntity, chosen, false, null)
+                        if (chosen != null) openGroupTab(activeGroupEntity, chosen, false, null, null)
                     } else {
                         if (id != state.selectedTabId) viewModel.captureThumbnail(engineView)
                         viewModel.selectTab(id)
@@ -524,7 +553,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         val neighbor = activeGroupTabs.getOrNull(idx + 1)?.tab ?: activeGroupTabs.getOrNull(idx - 1)?.tab
                         groupsViewModel.removeTabsFromGroup(activeGroupContext.groupId, listOf(id))
                         if (id == activeGroupContext.savedTabId && neighbor != null) {
-                            openGroupTab(activeGroupEntity, neighbor, false, null)
+                            openGroupTab(activeGroupEntity, neighbor, false, null, null)
                         }
                     } else {
                         viewModel.closeTab(id)
@@ -573,10 +602,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             val morphParallaxModifier = Modifier.graphicsLayer {
                 if (isMorphing) {
                     val depth = zoomProgress.coerceIn(0f, 1f)
-                    val s = lerp(1f, 0.93f, depth)
+                    val s = lerp(1f, 0.91f, depth)
                     scaleX = s
                     scaleY = s
-                    alpha = lerp(1f, 0.55f, depth)
+                    alpha = lerp(1f, 0.30f, depth)
                 }
             }
             AnimatedContent(
@@ -584,6 +613,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 modifier = morphParallaxModifier,
                 transitionSpec = {
                     when {
+                        suppressOverlayAnim -> EnterTransition.None togetherWith ExitTransition.None
                         targetState == Overlay.None ->
                             fadeIn(tween(120)) togetherWith fadeOut(tween(130))
                         targetState == Overlay.Groups || targetState == Overlay.Tabs ->
@@ -610,27 +640,40 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         currentLiveUrl = state.url,
                         initialGroupId = if (currentOverlay == Overlay.Groups) activeGroupContext?.groupId else null,
                         activeSavedTabId = activeGroupContext?.savedTabId,
+                        hiddenMorphKey = morphHiddenKey,
+                        onCardBoundsReported = { key, rect -> cardRectsByKey[key] = rect },
                         barAtBottom = settings.switcherBarPosition == ToolbarPosition.Bottom,
                         generalColumns = settings.generalTabsColumns,
                         onGeneralColumnsChange = { cols ->
                             scope.launch { context.components.settings.setGeneralTabsColumns(cols) }
                         },
-                        onSelect = { tabId, rect ->
-                            if (rect != null) {
-                                lastCardRect = rect
-                                cardRectsByKey[tabId] = rect
-                                val cachedBmp = context.components.previewStore.peekCachedLiveBitmap(tabId)
+                        onSelect = { tabId, rect, liveBmp ->
+                            val morphRect = rect ?: cardRectsByKey[tabId]
+                            if (morphRect != null) {
+                                lastCardRect = morphRect
+                                cardRectsByKey[tabId] = morphRect
+                                val cachedBmp = liveBmp?.takeUnless { it.isRecycled }
+                                    ?: context.components.previewStore.peekCachedLiveBitmap(tabId)
                                 val tabTitleText = state.tabs.firstOrNull { it.id == tabId }?.title.orEmpty()
-                                zoomRequest = TabZoomRequest(
+                                zoomProgress = 0f
+                                suppressOverlayAnim = true
+                                val req = TabZoomRequest(
                                     bitmap = cachedBmp,
-                                    cardRect = rect,
+                                    cardRect = morphRect,
                                     expanding = true,
                                     targetRect = pageBounds,
+                                    morphKey = tabId,
+                                    resolveCardRect = { cardRectsByKey[tabId] ?: morphRect },
                                     fallbackTitle = tabTitleText,
+                                    surfaceColor = currentBgColor,
                                 )
+                                pendingCloseOverlayForZoomId = req.id
+                                zoomRequest = req
+                                viewModel.selectTab(tabId)
+                            } else {
+                                viewModel.selectTab(tabId)
+                                close()
                             }
-                            viewModel.selectTab(tabId)
-                            close()
                         },
                         onClose = viewModel::closeTab,
                         onNewTab = { viewModel.newTab(it); close() },
@@ -663,8 +706,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                 }
                             }
                         },
-                        onOpenGroupUrl = { group, saved, openInNewTab, cardRect ->
-                            openGroupTab(group, saved, openInNewTab, cardRect)
+                        onOpenGroupUrl = { group, saved, openInNewTab, cardRect, liveBmp ->
+                            openGroupTab(group, saved, openInNewTab, cardRect, liveBmp)
                         },
                         onCropSavedTab = { savedTab ->
                             scope.launch {
@@ -806,11 +849,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             zoomRequest?.let { req ->
                 TabZoomOverlay(
                     request = req,
-                    onProgressChanged = { zoomProgress = it },
+                    onProgressChanged = { p ->
+                        zoomProgress = p
+                        if (req.expanding && p >= 0.85f && pendingCloseOverlayForZoomId == req.id) {
+                            pendingCloseOverlayForZoomId = null
+                            overlay = Overlay.None
+                        }
+                    },
                     onFinished = {
+                        if (pendingCloseOverlayForZoomId == req.id) {
+                            pendingCloseOverlayForZoomId = null
+                            overlay = Overlay.None
+                        }
                         if (zoomRequest?.id == req.id) {
                             zoomRequest = null
                             zoomProgress = 0f
+                            suppressOverlayAnim = false
                         }
                     },
                 )
@@ -974,12 +1028,21 @@ private fun BrowserChrome(
         }
 
         if (hasTopChrome && visibleFraction > 0.01f) {
+            val edgeBg = BrowserTheme.colors.background
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                edgeBg.copy(alpha = if (BrowserTheme.colors.isLight) 0.55f else 0.45f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    )
                     .statusBarsPadding()
-                    .padding(top = 4.dp)
+                    .padding(top = 4.dp, bottom = 14.dp)
                     .then(topCollapseModifier),
             ) {
                 if (stripTop) strip()
@@ -987,12 +1050,21 @@ private fun BrowserChrome(
             }
         }
         if (hasBottomChrome && visibleFraction > 0.01f) {
+            val edgeBg = BrowserTheme.colors.background
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                edgeBg.copy(alpha = if (BrowserTheme.colors.isLight) 0.72f else 0.68f),
+                            ),
+                        ),
+                    )
                     .navigationBarsPadding()
-                    .padding(bottom = 4.dp)
+                    .padding(top = 18.dp, bottom = 4.dp)
                     .then(bottomCollapseModifier),
             ) {
                 if (!top) toolbar()

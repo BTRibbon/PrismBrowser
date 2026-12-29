@@ -65,6 +65,13 @@ class PermanentPreviewStore(private val context: Context) {
             ?.value
     }
 
+    /** Populates memory cache when a thumbnail is fetched from Mozilla ThumbnailStorage. */
+    fun putLiveMemoryCache(tabId: String, bitmap: Bitmap, targetWidthPx: Int = 480) {
+        if (bitmap.isRecycled) return
+        val bucket = widthBucket(targetWidthPx)
+        memoryCache.put("live_$tabId:$bucket", bitmap)
+    }
+
     suspend fun saveTabPreview(previewKey: String, bitmap: Bitmap): Boolean = withContext(Dispatchers.IO) {
         val ok = writeBitmapAtomic(savedFile(previewKey), bitmap, MAX_SAVED_WIDTH_PX)
         if (ok) {

@@ -74,7 +74,7 @@ fun BottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
-                .liquidGlass(shape = RoundedCornerShape(27.dp), elevated = true, surfaceAlpha = 0.72f)
+                .liquidGlass(shape = RoundedCornerShape(27.dp), elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
                 .padding(horizontal = Space.base),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,

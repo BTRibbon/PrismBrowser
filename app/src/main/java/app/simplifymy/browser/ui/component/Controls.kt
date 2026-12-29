@@ -2,8 +2,10 @@ package app.simplifymy.browser.ui.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,11 +76,19 @@ fun IconAction(
 fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = BrowserTheme.colors
-    val track by animateColorAsState(if (checked) colors.accent else colors.surfaceAlt, enterTween(Motion.STATE), label = "track")
-    val knob by animateDpAsState(if (checked) 20.dp else 2.dp, enterTween(Motion.STATE), label = "knob")
+    val track by animateColorAsState(
+        if (checked) colors.accent else if (colors.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.16f),
+        enterTween(Motion.STATE),
+        label = "track",
+    )
+    val knob by animateDpAsState(
+        if (checked) 21.dp else 3.dp,
+        spring(dampingRatio = 0.68f, stiffness = 520f),
+        label = "knob",
+    )
     Box(
         modifier = modifier
-            .size(width = 44.dp, height = 26.dp)
+            .size(width = 46.dp, height = 28.dp)
             .clip(Radius.pill)
             .background(track)
             .clickable {
@@ -88,9 +99,10 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
         Box(
             Modifier
                 .offset(x = knob, y = 3.dp)
-                .size(20.dp)
-                .clip(Radius.pill)
-                .background(if (checked) colors.onAccent else colors.textMuted),
+                .size(22.dp)
+                .shadow(3.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.30f))
+                .clip(CircleShape)
+                .background(Color.White),
         )
     }
 }
@@ -206,13 +218,14 @@ fun <T> SegmentedPicker(
         selectedIndex = selectedIdx,
         onSelect = { _, option -> onSelect(option) },
         modifier = modifier,
-        height = 36.dp,
+        height = 38.dp,
         pillShape = Radius.pill,
+        useBackdropBlur = false,
     ) { option, on ->
         Text(
             label(option),
             style = BrowserTheme.type.label,
-            color = if (on) colors.onAccent else colors.textMuted,
+            color = if (on) colors.text else colors.textMuted,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

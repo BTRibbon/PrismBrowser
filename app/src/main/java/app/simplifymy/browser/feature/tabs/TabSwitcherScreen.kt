@@ -1,11 +1,18 @@
 package app.simplifymy.browser.feature.tabs
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,10 +40,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,9 +56,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,6 +69,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -82,7 +93,9 @@ import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
 import app.simplifymy.browser.ui.component.LiquidGlassSegmentedBar
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.Screen
 import app.simplifymy.browser.ui.component.TabThumbnail
@@ -92,6 +105,8 @@ import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -108,15 +123,17 @@ fun TabSwitcherScreen(
     currentLiveUrl: String,
     initialGroupId: String? = null,
     activeSavedTabId: String? = null,
+    hiddenMorphKey: String? = null,
+    onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     barAtBottom: Boolean = true,
     generalColumns: Int = 2,
     onGeneralColumnsChange: (Int) -> Unit = {},
-    onSelect: (tabId: String, cardRect: Rect?) -> Unit,
+    onSelect: (tabId: String, cardRect: Rect?, bitmap: Bitmap?) -> Unit,
     onClose: (String) -> Unit,
     onNewTab: (private: Boolean) -> Unit,
     onNewTabInGroup: (TabGroupEntity) -> Unit = {},
     onSaveGeneralTabsToGroups: (tabs: List<TabItem>, groupIds: Set<String>, removeFromGeneral: Boolean) -> Unit = { _, _, _ -> },
-    onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?) -> Unit,
+    onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?, bitmap: Bitmap?) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
@@ -154,9 +171,11 @@ fun TabSwitcherScreen(
         }
     }
 
+    val hazeState = rememberHazeState()
+
     val switcherBar: @Composable () -> Unit = {
         val modes = remember { listOf(TabSwitcherMode.Groups, TabSwitcherMode.Tabs, TabSwitcherMode.Private) }
-        // UM VIP / iOS 26 floating island bar: separate glass × circle, floating pill, accent + circle
+        // UM VIP / iOS 26 floating island bar: blurred glass × circle, 56dp refractive lens pill, glowing accent + circle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -166,8 +185,8 @@ fun TabSwitcherScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.78f)
+                    .size(48.dp)
+                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.58f, useBackdropBlur = true)
                     .tactilePress(scaleDown = 0.88f, onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
@@ -175,7 +194,7 @@ fun TabSwitcherScreen(
                     BrowserIcons.Close,
                     contentDescription = stringResource(R.string.action_close),
                     tint = colors.text,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
             LiquidGlassSegmentedBar(
@@ -183,21 +202,41 @@ fun TabSwitcherScreen(
                 selectedIndex = modes.indexOf(mode).coerceAtLeast(0),
                 onSelect = { _, picked -> mode = picked },
                 modifier = Modifier.weight(1f),
-                height = 46.dp,
+                height = 56.dp,
+                elevated = true,
                 pillShape = CircleShape,
+                useBackdropBlur = true,
             ) { tabMode, selected ->
-                val (label, count) = when (tabMode) {
-                    TabSwitcherMode.Groups -> stringResource(R.string.tab_groups_tab) to groups.size
-                    TabSwitcherMode.Tabs -> stringResource(R.string.action_tabs) to normalTabs.size
-                    TabSwitcherMode.Private -> stringResource(R.string.private_label) to privateTabs.size
+                val (icon, label, count) = when (tabMode) {
+                    TabSwitcherMode.Groups -> Triple(BrowserIcons.Folder, stringResource(R.string.tab_groups_tab), groups.size)
+                    TabSwitcherMode.Tabs -> Triple(BrowserIcons.Layers, stringResource(R.string.action_tabs), normalTabs.size)
+                    TabSwitcherMode.Private -> Triple(BrowserIcons.Private, stringResource(R.string.private_label), privateTabs.size)
                 }
-                ModePillLabel(label = label, count = count, selected = selected)
+                ModePillLabel(icon = icon, label = label, count = count, selected = selected)
             }
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = CircleShape,
+                        ambientColor = colors.accent.copy(alpha = 0.38f),
+                        spotColor = colors.accent.copy(alpha = 0.48f),
+                    )
                     .clip(CircleShape)
-                    .background(colors.accent)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                colors.accent,
+                                colors.accent.copy(alpha = 0.88f),
+                            ),
+                        ),
+                    )
+                    .border(
+                        0.85.dp,
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)),
+                        CircleShape,
+                    )
                     .tactilePress(scaleDown = 0.88f) {
                         val openGroup = activeGroup
                         if (mode == TabSwitcherMode.Groups && openGroup != null) {
@@ -212,12 +251,13 @@ fun TabSwitcherScreen(
                     BrowserIcons.Plus,
                     contentDescription = stringResource(R.string.action_new_tab),
                     tint = colors.onAccent,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
     }
 
+    CompositionLocalProvider(LocalHazeState provides hazeState) {
     Box(
         Modifier
             .fillMaxSize()
@@ -228,9 +268,17 @@ fun TabSwitcherScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(top = if (!barAtBottom) 66.dp else 0.dp),
+                .padding(top = if (!barAtBottom) 76.dp else 0.dp),
         ) {
-            when (mode) {
+            AnimatedContent(
+                targetState = mode,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.86f, stiffness = 440f), initialScale = 0.96f)) togetherWith
+                        (fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.97f))
+                },
+                label = "switcher_mode_transition",
+            ) { activeMode ->
+            when (activeMode) {
                 TabSwitcherMode.Groups -> TabGroupsHub(
                     viewModel = groupsViewModel,
                     onOpenUrl = onOpenGroupUrl,
@@ -239,15 +287,17 @@ fun TabSwitcherScreen(
                     onPinCurrentViewForSavedTab = onPinCurrentViewForSavedTab,
                     currentLiveUrl = currentLiveUrl,
                     activeSavedTabId = activeSavedTabId,
+                    hiddenMorphKey = hiddenMorphKey,
+                    onCardBoundsReported = onCardBoundsReported,
                     onOpenImport = onOpenImport,
                     onNotice = onNotice,
                     modifier = Modifier.fillMaxSize(),
                 )
                 TabSwitcherMode.Tabs, TabSwitcherMode.Private -> {
-                    val tabs = if (mode == TabSwitcherMode.Private) privateTabs else normalTabs
+                    val tabs = if (activeMode == TabSwitcherMode.Private) privateTabs else normalTabs
                     val cols = currentColumns
                     val scrollStore = context.components.scrollPositionStore
-                    val scrollKey = if (mode == TabSwitcherMode.Private) "private_tabs" else "general_tabs"
+                    val scrollKey = if (activeMode == TabSwitcherMode.Private) "private_tabs" else "general_tabs"
                     val initialPos = remember(scrollKey) { scrollStore.get(scrollKey) }
                     val fallbackIndex = remember(scrollKey, selectedId) {
                         tabs.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
@@ -428,13 +478,9 @@ fun TabSwitcherScreen(
                                         Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
                                         Text("${cols}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
                                     }
-                                    DropdownMenu(
+                                    LiquidGlassDropdownMenu(
                                         expanded = showColMenu,
                                         onDismissRequest = { showColMenu = false },
-                                        shape = Radius.card,
-                                        containerColor = colors.surfaceAlt,
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 0.dp,
                                     ) {
                                         (PinchGridMath.MIN_COLUMNS..PinchGridMath.MAX_COLUMNS).forEach { col ->
                                             MenuRow(
@@ -465,17 +511,20 @@ fun TabSwitcherScreen(
                                 }
                                 LazyVerticalGrid(
                                     columns = GridCells.Fixed(cols),
-                                    modifier = Modifier.fillMaxSize().then(dragMultiSelectModifier),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .hazeSource(state = hazeState)
+                                        .then(dragMultiSelectModifier),
                                     state = grid,
                                     contentPadding = PaddingValues(
                                         start = if (cols >= 6) 6.dp else Space.toolbarInset,
                                         end = if (cols >= 6) 6.dp else Space.toolbarInset,
                                         top = 4.dp,
                                         bottom = when {
-                                            barAtBottom && multiSelect -> 166.dp
-                                            barAtBottom -> 96.dp
-                                            multiSelect -> 92.dp
-                                            else -> 20.dp
+                                            barAtBottom && multiSelect -> 184.dp
+                                            barAtBottom -> 118.dp
+                                            multiSelect -> 96.dp
+                                            else -> 24.dp
                                         },
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(spacing),
@@ -489,7 +538,9 @@ fun TabSwitcherScreen(
                                             selected = tab.id == selectedId,
                                             multiSelect = multiSelect,
                                             checked = isSelected,
-                                            onClick = { rect ->
+                                            hiddenForMorph = hiddenMorphKey == tab.id,
+                                            onBoundsMeasured = { rect -> onCardBoundsReported(tab.id, rect) },
+                                            onClick = { rect, bmp ->
                                                 if (android.os.SystemClock.uptimeMillis() < suppressClickUntilMs) return@TabCard
                                                 if (multiSelect) {
                                                     Haptics.tick(context)
@@ -501,7 +552,7 @@ fun TabSwitcherScreen(
                                                         grid.firstVisibleItemIndex,
                                                         grid.firstVisibleItemScrollOffset,
                                                     )
-                                                    onSelect(tab.id, rect)
+                                                    onSelect(tab.id, rect, bmp)
                                                 }
                                             },
                                             onClose = { onClose(tab.id) },
@@ -513,6 +564,7 @@ fun TabSwitcherScreen(
                                 GridScrollbarAndJumpOverlay(
                                     gridState = grid,
                                     itemCount = tabs.size,
+                                    columns = cols,
                                     bottomClearance = when {
                                         barAtBottom && multiSelect -> 158.dp
                                         barAtBottom -> 88.dp
@@ -538,7 +590,7 @@ fun TabSwitcherScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (mode == TabSwitcherMode.Tabs) {
+                                    if (activeMode == TabSwitcherMode.Tabs) {
                                         GeneralDockButton(
                                             icon = BrowserIcons.Layers,
                                             label = stringResource(R.string.general_save_to_groups),
@@ -599,16 +651,34 @@ fun TabSwitcherScreen(
                     }
                 }
             }
+            }
         }
 
+        // Subtle edge feather vignette behind floating island bar (pass-through, zero touch interception)
         Box(
             modifier = Modifier
                 .align(if (barAtBottom) Alignment.BottomCenter else Alignment.TopCenter)
                 .fillMaxWidth()
-                .then(if (barAtBottom) Modifier.navigationBarsPadding() else Modifier.statusBarsPadding()),
+                .background(
+                    Brush.verticalGradient(
+                        if (barAtBottom) {
+                            listOf(
+                                Color.Transparent,
+                                colors.background.copy(alpha = if (colors.isLight) 0.72f else 0.62f),
+                            )
+                        } else {
+                            listOf(
+                                colors.background.copy(alpha = if (colors.isLight) 0.72f else 0.62f),
+                                Color.Transparent,
+                            )
+                        },
+                    ),
+                )
+                .then(if (barAtBottom) Modifier.navigationBarsPadding().padding(top = 18.dp) else Modifier.statusBarsPadding().padding(bottom = 14.dp)),
         ) {
             switcherBar()
         }
+    }
     }
 
     pickerRemoveFromGeneral?.let { removeAfterSave ->
@@ -668,42 +738,63 @@ private fun GeneralDockButton(
 
 @Composable
 private fun ModePillLabel(
+    icon: ImageVector,
     label: String,
     count: Int,
     selected: Boolean,
 ) {
     val colors = BrowserTheme.colors
-    Row(
-        modifier = Modifier.padding(horizontal = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+    val activeTint = if (selected) colors.accent else colors.text.copy(alpha = 0.72f)
+    Column(
+        modifier = Modifier.padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
+        Box(contentAlignment = Alignment.TopEnd) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = activeTint,
+                modifier = Modifier
+                    .padding(start = 10.dp, end = 12.dp, top = 2.dp, bottom = 1.dp)
+                    .size(18.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .clip(Radius.pill)
+                    .background(
+                        if (selected) colors.accent
+                        else if (colors.isLight) Color.Black.copy(alpha = 0.14f)
+                        else Color.White.copy(alpha = 0.18f),
+                    )
+                    .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (count > 99) "99+" else count.toString(),
+                    style = BrowserTheme.type.meta.copy(
+                        fontSize = TextUnit(8.5f, TextUnitType.Sp),
+                        lineHeight = TextUnit(9.5f, TextUnitType.Sp),
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = if (selected) colors.onAccent else colors.text,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Text(
             label,
-            style = BrowserTheme.type.meta,
-            color = if (selected) colors.onAccent else colors.textMuted,
+            style = BrowserTheme.type.meta.copy(
+                fontSize = TextUnit(10.5f, TextUnitType.Sp),
+                lineHeight = TextUnit(12f, TextUnitType.Sp),
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = activeTint,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(
-            modifier = Modifier
-                .clip(Radius.pill)
-                .background(
-                    if (selected) colors.onAccent.copy(alpha = 0.24f)
-                    else colors.surfaceAlt,
-                )
-                .padding(horizontal = 5.dp, vertical = 1.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (count > 99) "99+" else count.toString(),
-                style = BrowserTheme.type.meta.copy(fontSize = TextUnit(10f, TextUnitType.Sp)),
-                color = if (selected) colors.onAccent else colors.textMuted,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
     }
 }
 
@@ -714,23 +805,31 @@ private fun TabCard(
     selected: Boolean,
     multiSelect: Boolean = false,
     checked: Boolean = false,
-    onClick: (Rect?) -> Unit,
+    hiddenForMorph: Boolean = false,
+    onBoundsMeasured: (Rect) -> Unit = {},
+    onClick: (Rect?, Bitmap?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
     val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    var loadedBitmap by remember(tab.id) { mutableStateOf<Bitmap?>(null) }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick(cardBounds) },
+            .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
+            .clickable { onClick(cardBounds, loadedBitmap) },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
-                .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+                .onGloballyPositioned {
+                    val b = it.boundsInRoot()
+                    cardBounds = b
+                    if (b.width > 10f && b.height > 10f) onBoundsMeasured(b)
+                }
                 .clip(shape)
                 .border(
                     if (checked || (!multiSelect && selected)) 2.5.dp else 1.dp,
@@ -742,6 +841,7 @@ private fun TabCard(
                 tabId = tab.id,
                 private = tab.private,
                 modifier = Modifier.fillMaxSize(),
+                onBitmapLoaded = { loadedBitmap = it },
             )
             if (multiSelect) {
                 Box(

@@ -198,10 +198,14 @@ class MainActivity : AppCompatActivity() {
             favicon = components::siteIcon,
             thumbnail = { id, private ->
                 if (private) {
-                    components.tabThumbnails.privateThumbnail(id)
+                    components.tabThumbnails.privateThumbnail(id)?.also {
+                        components.previewStore.putLiveMemoryCache(id, it, thumbnailSize)
+                    }
                 } else {
                     components.previewStore.loadLivePreview(id, thumbnailSize)
-                        ?: components.thumbnails.loadThumbnail(ImageLoadRequest(id, thumbnailSize, false)).await()
+                        ?: components.thumbnails.loadThumbnail(ImageLoadRequest(id, thumbnailSize, false)).await()?.also {
+                            components.previewStore.putLiveMemoryCache(id, it, thumbnailSize)
+                        }
                 }
             },
             savedPreview = { key, targetWidth -> components.previewStore.loadSavedPreview(key, targetWidth) },

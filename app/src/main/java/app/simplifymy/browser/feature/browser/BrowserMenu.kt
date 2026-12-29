@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
+import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import app.simplifymy.browser.ui.component.MenuDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +61,9 @@ fun BrowserMenu(
     val page = state.url.isNotEmpty()
     Box {
         IconAction(icon, stringResource(R.string.action_more), onClick = { open = true })
-        DropdownMenu(
+        LiquidGlassDropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            shape = Radius.card,
-            containerColor = BrowserTheme.colors.surfaceAlt,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
             modifier = Modifier.width(288.dp),
         ) {
             MenuRow(stringResource(R.string.action_new_tab), run { actions.newTab(false) }, icon = BrowserIcons.Plus)
