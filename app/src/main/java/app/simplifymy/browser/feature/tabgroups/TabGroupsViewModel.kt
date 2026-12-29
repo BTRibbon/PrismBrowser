@@ -80,6 +80,8 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
 
     fun observeGroupIdsForUrl(url: String): Flow<List<String>> = repo.observeGroupIdsForUrl(url)
 
+    fun observeTabsInGroup(groupId: String): Flow<List<SavedTabInGroup>> = repo.observeTabsInGroup(groupId)
+
     fun createGroup(name: String, colorArgb: Long = GROUP_PALETTE.first(), onCreated: ((TabGroupEntity) -> Unit)? = null) {
         viewModelScope.launch {
             val g = repo.createGroup(name, colorArgb)
@@ -191,23 +193,29 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
         viewModelScope.launch { repo.deleteTabsEverywhere(savedTabIds) }
     }
 
-    fun startHydrateGroup(groupId: String) {
+    fun startHydrateGroup(groupId: String, onlyMissing: Boolean = true) {
         viewModelScope.launch {
             val tabs = repo.getTabsInGroupSnapshot(groupId)
-            hydrator.startLiveRenderQueue(tabs)
+            hydrator.startLiveRenderQueue(tabs, onlyMissing = onlyMissing)
         }
     }
 
     fun startHydrateSingle(tab: SavedTabEntity) {
-        hydrator.startLiveRenderQueue(listOf(tab))
+        hydrator.startLiveRenderQueue(listOf(tab), onlyMissing = false)
     }
 
-    fun startHydrateMissing() {
+    fun startHydrateAll(onlyMissing: Boolean = true) {
         viewModelScope.launch {
-            val missing = repo.getTabsNeedingPreview()
-            hydrator.startLiveRenderQueue(missing)
+            val targets = if (onlyMissing) {
+                repo.getTabsNeedingPreview()
+            } else {
+                components.database.tabGroups().getAllSavedTabs()
+            }
+            hydrator.startLiveRenderQueue(targets, onlyMissing = onlyMissing)
         }
     }
+
+    fun startHydrateMissing() = startHydrateAll(onlyMissing = true)
 
     fun togglePauseHydration() {
         hydrator.setPaused(!hydrator.isPaused())

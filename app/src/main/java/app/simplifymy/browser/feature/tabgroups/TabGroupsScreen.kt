@@ -60,10 +60,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -98,7 +101,7 @@ import mozilla.components.support.ktx.android.content.share
 @Composable
 fun TabGroupsHub(
     viewModel: TabGroupsViewModel,
-    onOpenUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean) -> Unit,
+    onOpenUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
@@ -117,6 +120,8 @@ fun TabGroupsHub(
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
+    var hydrateChoiceTargetGroupId by remember { mutableStateOf<String?>(null) }
+    var showHydrateChoiceDialog by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isTabletTwoPane = maxWidth >= 600.dp
@@ -191,13 +196,16 @@ fun TabGroupsHub(
                             onColumnsChange = { viewModel.setGridColumns(currentGroup.id, it) },
                             onEditGroup = { editingGroup = currentGroup },
                             onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
-                            onHydrateGroup = { viewModel.startHydrateGroup(currentGroup.id) },
+                            onHydrateGroup = {
+                                hydrateChoiceTargetGroupId = currentGroup.id
+                                showHydrateChoiceDialog = true
+                            },
                             onTogglePauseHydration = viewModel::togglePauseHydration,
                             onCancelHydration = viewModel::cancelHydration,
                             onOpenImport = onOpenImport,
-                            onOpenTab = { saved, newTab ->
+                            onOpenTab = { saved, newTab, rect ->
                                 viewModel.recordVisit(saved.id, null)
-                                onOpenUrl(currentGroup, saved, newTab)
+                                onOpenUrl(currentGroup, saved, newTab, rect)
                             },
                             onMoveTabs = { ids, targetId ->
                                 viewModel.moveTabs(ids, currentGroup.id, targetId)
@@ -255,13 +263,16 @@ fun TabGroupsHub(
                     onColumnsChange = { viewModel.setGridColumns(currentGroup.id, it) },
                     onEditGroup = { editingGroup = currentGroup },
                     onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
-                    onHydrateGroup = { viewModel.startHydrateGroup(currentGroup.id) },
+                    onHydrateGroup = {
+                        hydrateChoiceTargetGroupId = currentGroup.id
+                        showHydrateChoiceDialog = true
+                    },
                     onTogglePauseHydration = viewModel::togglePauseHydration,
                     onCancelHydration = viewModel::cancelHydration,
                     onOpenImport = onOpenImport,
-                    onOpenTab = { saved, newTab ->
+                    onOpenTab = { saved, newTab, rect ->
                         viewModel.recordVisit(saved.id, null)
-                        onOpenUrl(currentGroup, saved, newTab)
+                        onOpenUrl(currentGroup, saved, newTab, rect)
                     },
                     onMoveTabs = { ids, targetId ->
                         viewModel.moveTabs(ids, currentGroup.id, targetId)
@@ -298,7 +309,10 @@ fun TabGroupsHub(
                     onEditGroup = { editingGroup = it.group },
                     onCreateGroup = { showCreateDialog = true },
                     onImport = onOpenImport,
-                    onHydrateAllMissing = viewModel::startHydrateMissing,
+                    onHydrateAllMissing = {
+                        hydrateChoiceTargetGroupId = null
+                        showHydrateChoiceDialog = true
+                    },
                     onTogglePauseHydration = viewModel::togglePauseHydration,
                     onCancelHydration = viewModel::cancelHydration,
                 )
@@ -327,6 +341,21 @@ fun TabGroupsHub(
                 viewModel.updateGroupInfo(group.id, name, color, pinned)
                 editingGroup = null
             },
+        )
+    }
+
+    if (showHydrateChoiceDialog) {
+        val targetGid = hydrateChoiceTargetGroupId
+        HydratePreviewChoiceDialog(
+            onSelect = { onlyMissing ->
+                showHydrateChoiceDialog = false
+                if (targetGid != null) {
+                    viewModel.startHydrateGroup(targetGid, onlyMissing = onlyMissing)
+                } else {
+                    viewModel.startHydrateAll(onlyMissing = onlyMissing)
+                }
+            },
+            onDismiss = { showHydrateChoiceDialog = false },
         )
     }
 }
@@ -541,7 +570,7 @@ private fun TabGroupDetailContent(
     onTogglePauseHydration: () -> Unit,
     onCancelHydration: () -> Unit,
     onOpenImport: () -> Unit,
-    onOpenTab: (SavedTabEntity, Boolean) -> Unit,
+    onOpenTab: (SavedTabEntity, Boolean, Rect?) -> Unit,
     onMoveTabs: (List<String>, String) -> Unit,
     onAddTabsToGroups: (List<String>, Collection<String>) -> Unit,
     onCreateGroup: (String, Long, (String) -> Unit) -> Unit,
@@ -562,6 +591,7 @@ private fun TabGroupDetailContent(
     var showSortMenu by remember { mutableStateOf(false) }
     var showGridMenu by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
+    var confirmDeleteGroup by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     val multiSelect = selectedIds.isNotEmpty()
     var showMoveSheet by remember { mutableStateOf(false) }
@@ -702,7 +732,7 @@ private fun TabGroupDetailContent(
                                 MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
                             }
                             MenuDivider()
-                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; onDeleteGroup() }, icon = BrowserIcons.Delete)
+                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete)
                         }
                     }
                 }
@@ -861,13 +891,13 @@ private fun TabGroupDetailContent(
                                 multiSelect = multiSelect,
                                 selected = isSelected,
                                 isActiveOpen = isActiveOpen,
-                                onClick = {
+                                onClick = { rect ->
                                     if (multiSelect) {
                                         Haptics.tick(context)
                                         selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
                                     } else {
                                         Haptics.tick(context)
-                                        onOpenTab(item.tab, false)
+                                        onOpenTab(item.tab, false, rect)
                                     }
                                 },
                                 onLongClick = {
@@ -928,7 +958,7 @@ private fun TabGroupDetailContent(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val chosen = tabs.filter { it.tab.id in selectedIds }
-                                chosen.forEachIndexed { idx, entry -> onOpenTab(entry.tab, idx > 0) }
+                                chosen.forEachIndexed { idx, entry -> onOpenTab(entry.tab, idx > 0, null) }
                                 selectedIds = emptySet()
                             },
                         )
@@ -977,8 +1007,8 @@ private fun TabGroupDetailContent(
             item = item,
             isCurrentLive = isCurrentLive,
             onDismiss = { activeTabMenu = null },
-            onOpen = { activeTabMenu = null; onOpenTab(item.tab, false) },
-            onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true) },
+            onOpen = { activeTabMenu = null; onOpenTab(item.tab, false, null) },
+            onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true, null) },
             onSelectMultiple = { activeTabMenu = null; selectedIds = setOf(item.tab.id) },
             onMove = {
                 activeTabMenu = null
@@ -1061,6 +1091,78 @@ private fun TabGroupDetailContent(
             InputField(value = text, onValueChange = { text = it }, placeholder = "Title", modifier = Modifier.fillMaxWidth())
         }
     }
+
+    if (confirmDeleteGroup) {
+        BrowserDialog(
+            title = stringResource(R.string.delete_group_confirm_title, group.name),
+            onDismiss = { confirmDeleteGroup = false },
+            confirmLabel = stringResource(R.string.download_remove_confirm),
+            onConfirm = {
+                Haptics.heavy(context)
+                confirmDeleteGroup = false
+                onDeleteGroup()
+            },
+            dismissLabel = stringResource(R.string.action_cancel),
+        ) {
+            Text(
+                stringResource(R.string.delete_group_confirm_msg, tabs.size),
+                style = BrowserTheme.type.body,
+                color = colors.textMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HydratePreviewChoiceDialog(
+    onSelect: (onlyMissing: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    val context = LocalContext.current
+    BrowserDialog(
+        title = stringResource(R.string.hydrate_choice_title),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.hydrate_only_missing),
+        onConfirm = {
+            Haptics.click(context)
+            onSelect(true)
+        },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(Radius.control)
+                    .background(colors.background)
+                    .border(1.dp, colors.accent.copy(alpha = 0.5f), Radius.control)
+                    .clickable {
+                        Haptics.click(context)
+                        onSelect(true)
+                    }
+                    .padding(12.dp),
+            ) {
+                Text(stringResource(R.string.hydrate_only_missing), style = BrowserTheme.type.label, color = colors.text)
+                Text(stringResource(R.string.hydrate_only_missing_hint), style = BrowserTheme.type.meta, color = colors.textMuted)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(Radius.control)
+                    .background(colors.background)
+                    .border(1.dp, colors.hairline, Radius.control)
+                    .clickable {
+                        Haptics.click(context)
+                        onSelect(false)
+                    }
+                    .padding(12.dp),
+            ) {
+                Text(stringResource(R.string.hydrate_all), style = BrowserTheme.type.label, color = colors.text)
+                Text(stringResource(R.string.hydrate_all_hint), style = BrowserTheme.type.meta, color = colors.textMuted)
+            }
+        }
+    }
 }
 
 private val BrowserIcons.ExternalOpenFallback: ImageVector get() = Forward
@@ -1073,20 +1175,22 @@ private fun SavedTabGridCard(
     multiSelect: Boolean,
     selected: Boolean,
     isActiveOpen: Boolean = false,
-    onClick: () -> Unit,
+    onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
     val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
     val locked = item.tab.parsedPreviewMode.isCustomLocked
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = { onClick(cardBounds) }, onLongClick = onLongClick),
     ) {
         Box(
             modifier = Modifier

@@ -197,9 +197,21 @@ fun SettingsContent(
                         stringResource(it.labelRes)
                     }
                 }
-                PickerSetting(stringResource(R.string.setting_tab_strip_pos)) {
-                    SegmentedPicker(TabStripPosition.entries, settings.tabStripPosition, { update { setTabStripPosition(it) } }) {
-                        stringResource(it.labelRes)
+                ToggleSetting(
+                    stringResource(R.string.setting_tab_strip_toggle),
+                    settings.showTabStrip,
+                    { update { setShowTabStrip(it) } },
+                    hint = stringResource(R.string.setting_tab_strip_toggle_hint),
+                )
+                if (settings.showTabStrip) {
+                    PickerSetting(stringResource(R.string.setting_tab_strip_pos)) {
+                        SegmentedPicker(
+                            listOf(TabStripPosition.Top, TabStripPosition.Bottom),
+                            if (settings.tabStripPosition == TabStripPosition.Bottom) TabStripPosition.Bottom else TabStripPosition.Top,
+                            { update { setTabStripPosition(it) } },
+                        ) {
+                            stringResource(it.labelRes)
+                        }
                     }
                 }
                 ToggleSetting(

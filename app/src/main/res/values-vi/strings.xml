@@ -264,4 +264,13 @@
     <string name="setting_sfx_hint">Tiếng click nhẹ khi bật chuông</string>
     <string name="tab_open_now">Đang mở</string>
     <string name="columns_format">%1$d cột</string>
+    <string name="delete_group_confirm_title">Xoá nhóm “%1$s”?</string>
+    <string name="delete_group_confirm_msg">Nhóm có %1$d thẻ sẽ bị xoá. Các thẻ không nằm trong nhóm khác sẽ bị gỡ bỏ.</string>
+    <string name="hydrate_choice_title">Tải ảnh xem trước</string>
+    <string name="hydrate_only_missing">Chỉ tải thẻ chưa có preview</string>
+    <string name="hydrate_only_missing_hint">Nhanh — giữ nguyên các thẻ đã có ảnh</string>
+    <string name="hydrate_all">Tải lại tất cả preview</string>
+    <string name="hydrate_all_hint">Làm mới toàn bộ, vẫn giữ ảnh ghim / cắt / ảnh riêng</string>
+    <string name="setting_tab_strip_toggle">Thanh mở thẻ</string>
+    <string name="setting_tab_strip_toggle_hint">Hiện thanh chuyển thẻ nhanh trên web &amp; bên trong nhóm</string>
 </resources>

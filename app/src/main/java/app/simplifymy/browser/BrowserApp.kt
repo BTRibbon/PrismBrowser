@@ -70,6 +70,7 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
+            scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
             scope.launch {
                 if (settings.settings.first().restoreTabs) runCatching { tabsUseCases.restore(sessionStorage) }

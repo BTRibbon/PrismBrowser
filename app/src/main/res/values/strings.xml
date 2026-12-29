@@ -264,4 +264,13 @@
     <string name="setting_sfx_hint">Subtle clean clicks when ringer is on</string>
     <string name="tab_open_now">Open</string>
     <string name="columns_format">%1$d columns</string>
+    <string name="delete_group_confirm_title">Delete group “%1$s”?</string>
+    <string name="delete_group_confirm_msg">This group has %1$d tab(s). Tabs not in another group will be removed.</string>
+    <string name="hydrate_choice_title">Load previews</string>
+    <string name="hydrate_only_missing">Missing previews only</string>
+    <string name="hydrate_only_missing_hint">Fast — skips tabs that already have a preview</string>
+    <string name="hydrate_all">Reload all previews</string>
+    <string name="hydrate_all_hint">Refreshes unpinned tabs (keeps pinned, cropped &amp; custom photos)</string>
+    <string name="setting_tab_strip_toggle">Open tabs bar</string>
+    <string name="setting_tab_strip_toggle_hint">Show quick tab switcher strip inside browser &amp; groups</string>
 </resources>

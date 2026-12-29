@@ -30,10 +30,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
@@ -66,10 +71,10 @@ fun TabSwitcherScreen(
     currentLiveUrl: String,
     initialGroupId: String? = null,
     activeSavedTabId: String? = null,
-    onSelect: (String) -> Unit,
+    onSelect: (tabId: String, cardRect: Rect?) -> Unit,
     onClose: (String) -> Unit,
     onNewTab: (private: Boolean) -> Unit,
-    onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean) -> Unit,
+    onOpenGroupUrl: (group: TabGroupEntity, savedTab: SavedTabEntity, openInNewTab: Boolean, cardRect: Rect?) -> Unit,
     onCropSavedTab: (SavedTabEntity) -> Unit,
     onPickPhotoForSavedTab: (SavedTabEntity) -> Unit,
     onPinCurrentViewForSavedTab: (SavedTabEntity) -> Unit,
@@ -89,15 +94,13 @@ fun TabSwitcherScreen(
         }
     }
 
-    // Screen now hosts a non-ancestor sibling Layer 0 touch-through barrier,
-    // so touches never bleed through while LazyVerticalGrid scroll stays 100% smooth.
     Screen(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Unified top bar: Close | Groups / Tabs / Private | New Tab
+        // Unified top bar: Close | Groups [n] / Tabs [n] / Private [n] | New Tab
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -108,22 +111,37 @@ fun TabSwitcherScreen(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 4.dp)
                     .clip(Radius.pill)
                     .background(colors.surface)
                     .border(1.dp, colors.hairline, Radius.pill)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                ModePill("${stringResource(R.string.tab_groups_tab)} ${groups.size}", mode == TabSwitcherMode.Groups, Modifier.weight(1f)) {
+                ModePill(
+                    label = stringResource(R.string.tab_groups_tab),
+                    count = groups.size,
+                    selected = mode == TabSwitcherMode.Groups,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Haptics.tick(context)
                     mode = TabSwitcherMode.Groups
                 }
-                ModePill("${stringResource(R.string.action_tabs)} ${normalTabs.size}", mode == TabSwitcherMode.Tabs, Modifier.weight(1f)) {
+                ModePill(
+                    label = stringResource(R.string.action_tabs),
+                    count = normalTabs.size,
+                    selected = mode == TabSwitcherMode.Tabs,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Haptics.tick(context)
                     mode = TabSwitcherMode.Tabs
                 }
-                ModePill("${stringResource(R.string.private_label)} ${privateTabs.size}", mode == TabSwitcherMode.Private, Modifier.weight(1f)) {
+                ModePill(
+                    label = stringResource(R.string.private_label),
+                    count = privateTabs.size,
+                    selected = mode == TabSwitcherMode.Private,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Haptics.tick(context)
                     mode = TabSwitcherMode.Private
                 }
@@ -170,9 +188,9 @@ fun TabSwitcherScreen(
                             TabCard(
                                 tab = tab,
                                 selected = tab.id == selectedId,
-                                onClick = {
+                                onClick = { rect ->
                                     Haptics.tick(context)
-                                    onSelect(tab.id)
+                                    onSelect(tab.id, rect)
                                 },
                                 onClose = { onClose(tab.id) },
                             )
@@ -185,15 +203,22 @@ fun TabSwitcherScreen(
 }
 
 @Composable
-private fun ModePill(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun ModePill(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val colors = BrowserTheme.colors
-    Box(
+    Row(
         modifier = modifier
             .clip(Radius.pill)
             .background(if (selected) colors.accent else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             label,
@@ -203,14 +228,42 @@ private fun ModePill(label: String, selected: Boolean, modifier: Modifier = Modi
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
+        Box(
+            modifier = Modifier
+                .clip(Radius.pill)
+                .background(
+                    if (selected) colors.onAccent.copy(alpha = 0.22f)
+                    else colors.surfaceAlt,
+                )
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (count > 99) "99+" else count.toString(),
+                style = BrowserTheme.type.meta.copy(fontSize = TextUnit(10f, TextUnitType.Sp)),
+                color = if (selected) colors.onAccent else colors.textMuted,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
 @Composable
-private fun TabCard(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
+private fun TabCard(
+    tab: TabItem,
+    selected: Boolean,
+    onClick: (Rect?) -> Unit,
+    onClose: () -> Unit,
+) {
     val colors = BrowserTheme.colors
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.clickable(onClick = onClick)) {
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    Column(
+        Modifier
+            .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+            .clickable { onClick(cardBounds) },
+    ) {
         TabThumbnail(
             tabId = tab.id,
             private = tab.private,

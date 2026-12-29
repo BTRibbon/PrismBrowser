@@ -160,7 +160,7 @@ private fun BottomTabCounter(
     ) {
         Box(
             modifier = Modifier
-                .sizeIn(minWidth = 24.dp, minHeight = 24.dp)
+                .sizeIn(minWidth = 26.dp, minHeight = 24.dp)
                 .clip(RoundedCornerShape(7.dp))
                 .background(if (activeGroup != null) accent.copy(alpha = 0.14f) else Color.Transparent)
                 .border(1.6.dp, accent, RoundedCornerShape(7.dp))
@@ -168,7 +168,7 @@ private fun BottomTabCounter(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                if (count > 99) "∞" else count.toString(),
+                if (count > 999) "999+" else count.toString(),
                 style = BrowserTheme.type.meta,
                 color = if (activeGroup != null) accent else colors.text,
                 maxLines = 1,

@@ -123,8 +123,14 @@ class PreviewHydrator(
         }
     }
 
-    fun startLiveRenderQueue(tabs: List<SavedTabEntity>) {
-        val eligible = tabs.filter { PreviewOverwritePolicy.canAutoOverwrite(it.parsedPreviewMode) }
+    fun startLiveRenderQueue(tabs: List<SavedTabEntity>, onlyMissing: Boolean = true) {
+        val eligible = tabs.filter { tab ->
+            if (onlyMissing) {
+                tab.parsedPreviewMode == PreviewMode.NONE
+            } else {
+                PreviewOverwritePolicy.canAutoOverwrite(tab.parsedPreviewMode)
+            }
+        }
         if (eligible.isEmpty()) return
         _paused.value = false
         _renderQueue.value = eligible

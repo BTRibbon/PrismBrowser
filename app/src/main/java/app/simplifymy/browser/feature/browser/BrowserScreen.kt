@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
@@ -60,6 +61,7 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
 import app.simplifymy.browser.core.database.SavedTabEntity
+import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
@@ -149,6 +151,23 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }
 
     val activeGroupContext = state.selectedTabId?.let { groupBindings[it] }
+    val activeGroupEntity = remember(groups, activeGroupContext) {
+        activeGroupContext?.groupId?.let { gid -> groups.firstOrNull { it.group.id == gid }?.group }
+    }
+    val activeGroupTabs by remember(activeGroupContext?.groupId) {
+        activeGroupContext?.groupId?.let { groupsViewModel.observeTabsInGroup(it) } ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    val activeGroupStripItems = remember(activeGroupTabs) {
+        activeGroupTabs.map { entry ->
+            TabItem(
+                id = entry.tab.id,
+                title = entry.tab.title.ifBlank { entry.tab.domain },
+                url = entry.tab.url,
+                icon = null,
+                private = false,
+            )
+        }
+    }
     val looseNormalTabs = remember(state.normalTabs, groupBindings) {
         state.normalTabs.filter { it.id !in groupBindings }
     }
@@ -156,6 +175,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val gid = activeGroupContext?.groupId ?: return@remember emptyList()
         state.normalTabs.filter { groupBindings[it.id]?.groupId == gid }
     }
+
+    // Samsung Internet style card <-> fullscreen morph state
+    var zoomRequest by remember { mutableStateOf<TabZoomRequest?>(null) }
+    var lastCardRect by remember { mutableStateOf<Rect?>(null) }
 
     val pendingImport by context.components.pendingImportPayload.collectAsState()
     val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
@@ -195,6 +218,58 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }.collectAsState(initial = emptyList())
 
     val close = { overlay = Overlay.None }
+
+    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, openInNewTab, cardRect ->
+        if (cardRect != null) lastCardRect = cardRect
+        val tracker = context.components.groupSessionTracker
+        val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
+        val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
+        val targetLiveId: String = if (existingForSaved != null) {
+            viewModel.selectTab(existingForSaved)
+            existingForSaved
+        } else if (!openInNewTab) {
+            val existingForGroup = tracker.findLiveTabForGroup(group.id, aliveIds)
+            if (existingForGroup != null) {
+                viewModel.selectTab(existingForGroup)
+                context.components.sessionUseCases.loadUrl(saved.url, existingForGroup)
+                existingForGroup
+            } else {
+                context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+            }
+        } else {
+            context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+        }
+        tracker.bind(
+            targetLiveId,
+            ActiveGroupContext(
+                groupId = group.id,
+                savedTabId = saved.id,
+                groupName = group.name,
+                groupColorArgb = group.colorArgb,
+            ),
+        )
+        groupsViewModel.recordVisit(saved.id, targetLiveId)
+        if (cardRect != null) {
+            scope.launch {
+                val bmp = context.components.previewStore.loadSavedPreviewFull(saved.previewKey)
+                if (bmp != null) {
+                    zoomRequest = TabZoomRequest(bmp, cardRect, expanding = true)
+                }
+            }
+        }
+        close()
+    }
+
+    val openSwitcherWithMorph: (Overlay, String?) -> Unit = { targetOverlay, targetGroupId ->
+        val fallbackRect = lastCardRect ?: Rect(160f, 540f, 700f, 1180f)
+        context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+            if (bmp != null) {
+                zoomRequest = TabZoomRequest(bmp, fallbackRect, expanding = false)
+            }
+            if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
+            overlay = targetOverlay
+        }
+    }
 
     LaunchedEffect(pendingImport) {
         if (!pendingImport.isNullOrBlank()) {
@@ -320,19 +395,44 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 activeGroup = activeGroupContext,
                 stripTabs = when {
                     state.private -> state.privateTabs
+                    activeGroupContext != null && activeGroupStripItems.isNotEmpty() -> activeGroupStripItems
                     activeGroupContext != null -> activeGroupLiveTabs
                     else -> looseNormalTabs
                 },
+                stripSelectedId = when {
+                    activeGroupContext != null && activeGroupStripItems.isNotEmpty() -> activeGroupContext.savedTabId
+                    else -> state.selectedTabId
+                },
+                onStripSelect = { id ->
+                    if (activeGroupContext != null && activeGroupEntity != null && activeGroupStripItems.isNotEmpty()) {
+                        val chosen = activeGroupTabs.firstOrNull { it.tab.id == id }?.tab
+                        if (chosen != null) openGroupTab(activeGroupEntity, chosen, false, null)
+                    } else {
+                        if (id != state.selectedTabId) viewModel.captureThumbnail(engineView)
+                        viewModel.selectTab(id)
+                    }
+                },
+                onStripClose = { id ->
+                    if (activeGroupContext != null && activeGroupEntity != null && activeGroupStripItems.isNotEmpty()) {
+                        val idx = activeGroupTabs.indexOfFirst { it.tab.id == id }
+                        val neighbor = activeGroupTabs.getOrNull(idx + 1)?.tab ?: activeGroupTabs.getOrNull(idx - 1)?.tab
+                        groupsViewModel.removeTabsFromGroup(activeGroupContext.groupId, listOf(id))
+                        if (id == activeGroupContext.savedTabId && neighbor != null) {
+                            openGroupTab(activeGroupEntity, neighbor, false, null)
+                        }
+                    } else {
+                        viewModel.closeTab(id)
+                    }
+                },
                 switcherTabCount = when {
                     state.private -> state.privateTabs.size
-                    activeGroupContext != null -> activeGroupLiveTabs.size
+                    activeGroupContext != null -> groups.firstOrNull { it.group.id == activeGroupContext.groupId }?.tabCount
+                        ?: activeGroupLiveTabs.size
                     else -> looseNormalTabs.size
                 },
                 onOpenActiveGroup = {
                     val gid = activeGroupContext?.groupId ?: return@BrowserChrome
-                    viewModel.captureThumbnail(engineView)
-                    groupsViewModel.selectGroup(gid)
-                    overlay = Overlay.Groups
+                    openSwitcherWithMorph(Overlay.Groups, gid)
                 },
                 onOpenAllGroups = {
                     viewModel.captureThumbnail(engineView)
@@ -341,12 +441,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 },
                 onQuickSave = openQuickSave,
                 onTabs = {
-                    viewModel.captureThumbnail(engineView)
                     if (activeGroupContext != null) {
-                        groupsViewModel.selectGroup(activeGroupContext.groupId)
-                        overlay = Overlay.Groups
+                        openSwitcherWithMorph(Overlay.Groups, activeGroupContext.groupId)
                     } else {
-                        overlay = Overlay.Tabs
+                        openSwitcherWithMorph(Overlay.Tabs, null)
                     }
                 },
                 onSubmit = {
@@ -387,39 +485,15 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         currentLiveUrl = state.url,
                         initialGroupId = if (currentOverlay == Overlay.Groups) activeGroupContext?.groupId else null,
                         activeSavedTabId = activeGroupContext?.savedTabId,
-                        onSelect = { viewModel.selectTab(it); close() },
+                        onSelect = { tabId, rect ->
+                            if (rect != null) lastCardRect = rect
+                            viewModel.selectTab(tabId)
+                            close()
+                        },
                         onClose = viewModel::closeTab,
                         onNewTab = { viewModel.newTab(it); close() },
-                        onOpenGroupUrl = { group, saved, openInNewTab ->
-                            val tracker = context.components.groupSessionTracker
-                            val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
-                            val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
-                            val targetLiveId: String = if (existingForSaved != null) {
-                                viewModel.selectTab(existingForSaved)
-                                existingForSaved
-                            } else if (!openInNewTab) {
-                                val existingForGroup = tracker.findLiveTabForGroup(group.id, aliveIds)
-                                if (existingForGroup != null) {
-                                    viewModel.selectTab(existingForGroup)
-                                    context.components.sessionUseCases.loadUrl(saved.url, existingForGroup)
-                                    existingForGroup
-                                } else {
-                                    context.components.tabsUseCases.addTab(saved.url, selectTab = true)
-                                }
-                            } else {
-                                context.components.tabsUseCases.addTab(saved.url, selectTab = true)
-                            }
-                            tracker.bind(
-                                targetLiveId,
-                                ActiveGroupContext(
-                                    groupId = group.id,
-                                    savedTabId = saved.id,
-                                    groupName = group.name,
-                                    groupColorArgb = group.colorArgb,
-                                ),
-                            )
-                            groupsViewModel.recordVisit(saved.id, targetLiveId)
-                            close()
+                        onOpenGroupUrl = { group, saved, openInNewTab, cardRect ->
+                            openGroupTab(group, saved, openInNewTab, cardRect)
                         },
                         onCropSavedTab = { savedTab ->
                             scope.launch {
@@ -558,6 +632,9 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 )
             }
             popup?.let { extension -> ExtensionPopup(extension) { addons.closePopup(extension) } }
+            zoomRequest?.let { req ->
+                TabZoomOverlay(request = req, onFinished = { if (zoomRequest?.id == req.id) zoomRequest = null })
+            }
             if (offeringDefaultBrowser) {
                 DefaultBrowserOffer(
                     onMakeDefault = {
@@ -588,6 +665,9 @@ private fun BrowserChrome(
     savedGroupCount: Int,
     activeGroup: ActiveGroupContext?,
     stripTabs: List<TabItem>,
+    stripSelectedId: String?,
+    onStripSelect: (String) -> Unit,
+    onStripClose: (String) -> Unit,
     switcherTabCount: Int,
     onOpenActiveGroup: () -> Unit,
     onOpenAllGroups: () -> Unit,
@@ -665,14 +745,11 @@ private fun BrowserChrome(
     val strip = @Composable {
         TabStrip(
             tabs = stripTabs,
-            selectedId = state.selectedTabId,
+            selectedId = stripSelectedId,
             activeGroup = activeGroup,
             onOpenActiveGroup = onOpenActiveGroup,
-            onSelect = {
-                if (it != state.selectedTabId) viewModel.captureThumbnail(engineView)
-                viewModel.selectTab(it)
-            },
-            onClose = viewModel::closeTab,
+            onSelect = onStripSelect,
+            onClose = onStripClose,
             onNewTab = {
                 viewModel.captureThumbnail(engineView)
                 viewModel.newTab(state.private)
