@@ -351,6 +351,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         components.openedFromLink.value = false
         components.appIcons.flush()
+        components.scope.launch { runCatching { components.persistGroupTabStates() } }
     }
 
     override fun onDestroy() {

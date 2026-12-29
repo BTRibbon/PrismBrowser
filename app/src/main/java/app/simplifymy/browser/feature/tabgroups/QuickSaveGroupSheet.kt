@@ -54,6 +54,8 @@ import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Motion
@@ -100,9 +102,7 @@ fun QuickSaveGroupSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.hairline, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
                 .clickable(enabled = false) {}
                 .navigationBarsPadding()
                 .imePadding()

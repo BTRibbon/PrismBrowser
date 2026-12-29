@@ -58,6 +58,7 @@ import app.simplifymy.browser.ui.component.StepperSetting
 import app.simplifymy.browser.ui.component.SwatchSetting
 import app.simplifymy.browser.ui.component.ToggleSetting
 import app.simplifymy.browser.ui.component.ValueSetting
+import app.simplifymy.browser.ui.component.VerticalScrollbarOverlay
 import app.simplifymy.browser.ui.theme.Accent
 import app.simplifymy.browser.ui.theme.AppIcon
 import app.simplifymy.browser.ui.theme.BrowserTheme
@@ -161,14 +162,15 @@ fun SettingsContent(
         val scrollState = rememberScrollState()
         BindVerticalScrollFeedback(scrollState)
         HeaderScreen(stringResource(R.string.action_settings), onBack, Modifier.fillMaxSize(), titleAtBottom = true) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())
-                    .padding(bottom = Space.screen),
-                verticalArrangement = Arrangement.spacedBy(Space.section),
-            ) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())
+                        .padding(bottom = Space.screen),
+                    verticalArrangement = Arrangement.spacedBy(Space.section),
+                ) {
                 SettingsSection(stringResource(R.string.section_browser)) {
                     if (isDefaultBrowser) {
                         ValueSetting(
@@ -259,6 +261,12 @@ fun SettingsContent(
                     settings.soundEffectsEnabled,
                     { update { setSoundEffectsEnabled(it) } },
                     hint = stringResource(R.string.setting_sfx_hint),
+                )
+                ToggleSetting(
+                    stringResource(R.string.setting_scroll_feedback),
+                    settings.scrollFeedbackEnabled,
+                    { update { setScrollFeedbackEnabled(it) } },
+                    hint = stringResource(R.string.setting_scroll_feedback_hint),
                 )
                 PickerSetting(stringResource(R.string.setting_menu_density)) {
                     SegmentedPicker(MenuDensity.entries, settings.menuDensity, { update { setMenuDensity(it) } }) {
@@ -408,6 +416,12 @@ fun SettingsContent(
                     LinkSetting(stringResource(R.string.setting_licenses), { onOpenUrl(LICENSES_URL) })
                     LinkSetting(stringResource(R.string.setting_contact), { uriHandler.openUri(CONTACT_URL) }, stringResource(R.string.setting_contact_hint))
                 }
+                }
+                VerticalScrollbarOverlay(
+                    scrollState = scrollState,
+                    bottomClearance = 20.dp,
+                    modifier = Modifier.align(Alignment.CenterEnd).navigationBarsPadding(),
+                )
             }
         }
 

@@ -87,15 +87,18 @@ class BrowserApp : Application() {
         // Keep tabs alive as long as possible; only trim oldest background group tabs under real memory pressure.
         @Suppress("DEPRECATION")
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            runCatching {
-                val aliveIds = components.store.state.tabs.map { it.id }.toSet()
-                val protected = components.store.state.selectedTabId
-                val evicted = components.groupSessionTracker.evictLruBeyond(
-                    maxWarmTabs = 5,
-                    aliveTabIds = aliveIds,
-                    protectedTabId = protected,
-                )
-                evicted.forEach { components.tabsUseCases.removeTab(it) }
+            components.scope.launch {
+                runCatching {
+                    components.persistGroupTabStates()
+                    val aliveIds = components.store.state.tabs.map { it.id }.toSet()
+                    val protected = components.store.state.selectedTabId
+                    val evicted = components.groupSessionTracker.evictLruBeyond(
+                        maxWarmTabs = 5,
+                        aliveTabIds = aliveIds,
+                        protectedTabId = protected,
+                    )
+                    evicted.forEach { components.tabsUseCases.removeTab(it) }
+                }
             }
         }
     }

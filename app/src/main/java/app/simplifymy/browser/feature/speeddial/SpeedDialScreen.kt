@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +50,7 @@ import app.simplifymy.browser.core.settings.SpeedDialStyle
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Favicon
+import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.TabThumbnail
@@ -102,6 +104,7 @@ fun SpeedDialGrid(
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
+    val context = LocalContext.current
     val drag = remember { TileDrag() }
     drag.sync(tiles)
     LazyVerticalGrid(
@@ -117,7 +120,10 @@ fun SpeedDialGrid(
             TileCard(
                 tile = tile,
                 style = style,
-                onOpen = { onOpen(tile) },
+                onOpen = {
+                    Haptics.tick(context)
+                    onOpen(tile)
+                },
                 onEdit = { onEdit(tile) },
                 onRemove = { onRemove(tile) },
                 modifier = if (dragging) {
@@ -132,7 +138,10 @@ fun SpeedDialGrid(
                 },
                 dragHandle = Modifier.pointerInput(tile.id) {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = { drag.start(tile.id) },
+                        onDragStart = {
+                            Haptics.click(context)
+                            drag.start(tile.id)
+                        },
                         onDrag = { change, amount ->
                             change.consume()
                             drag.move(amount, gridState)
@@ -145,7 +154,12 @@ fun SpeedDialGrid(
                 onMenuDismiss = { drag.menuFor = null },
             )
         }
-        item { AddTile(style, onAdd) }
+        item {
+            AddTile(style) {
+                Haptics.tick(context)
+                onAdd()
+            }
+        }
     }
 }
 

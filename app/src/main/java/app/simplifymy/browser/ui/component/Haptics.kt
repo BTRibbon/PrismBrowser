@@ -37,7 +37,7 @@ object Haptics {
     }
 }
 
-/** Plays subtle tactile haptic + crisp micro-tick SFX while actively scrolling a LazyVerticalGrid. */
+/** Plays subtle tactile haptic + crisp micro-tick SFX while actively scrolling a LazyVerticalGrid (opt-in, default OFF). */
 @Composable
 fun BindGridScrollFeedback(gridState: LazyGridState) {
     val context = LocalContext.current
@@ -46,14 +46,14 @@ fun BindGridScrollFeedback(gridState: LazyGridState) {
             .distinctUntilChanged()
             .drop(1)
             .collect {
-                if (gridState.isScrollInProgress) {
+                if (gridState.isScrollInProgress && context.components.currentSettings.value.scrollFeedbackEnabled) {
                     Haptics.scrubDetent(context)
                 }
             }
     }
 }
 
-/** Plays subtle tactile haptic + crisp micro-tick SFX on stepped vertical scrolling. */
+/** Plays subtle tactile haptic + crisp micro-tick SFX on stepped vertical scrolling (opt-in, default OFF). */
 @Composable
 fun BindVerticalScrollFeedback(scrollState: ScrollState, stepPx: Int = 140) {
     val context = LocalContext.current
@@ -62,7 +62,7 @@ fun BindVerticalScrollFeedback(scrollState: ScrollState, stepPx: Int = 140) {
             .distinctUntilChanged()
             .drop(1)
             .collect {
-                if (scrollState.isScrollInProgress) {
+                if (scrollState.isScrollInProgress && context.components.currentSettings.value.scrollFeedbackEnabled) {
                     Haptics.scrubDetent(context)
                 }
             }

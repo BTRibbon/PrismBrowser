@@ -309,4 +309,6 @@
     <string name="backup_export_html_hint">Importable into Chrome, Edge, Firefox, Safari &amp; Brave</string>
     <string name="backup_exported_full">Exported %1$d groups, %2$d tabs, %3$d bookmarks, %4$d previews</string>
     <string name="backup_imported_full">Imported %1$d groups, %2$d tabs, %3$d bookmarks, %4$d previews</string>
+    <string name="setting_scroll_feedback">Scroll haptics &amp; SFX</string>
+    <string name="setting_scroll_feedback_hint">Subtle tick feedback while scrolling lists (scrollbar drag stays tactile)</string>
 </resources>

@@ -184,11 +184,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         state.normalTabs.filter { groupBindings[it.id]?.groupId == gid }
     }
 
-    // Samsung Internet / Safari style GPU card <-> fullscreen morph state + background parallax depth
+    // Samsung Internet / Safari style GPU card <-> fullscreen morph state + per-tab card rect memory
     var zoomRequest by remember { mutableStateOf<TabZoomRequest?>(null) }
     var zoomProgress by remember { mutableFloatStateOf(0f) }
     var lastCardRect by remember { mutableStateOf<Rect?>(null) }
+    val cardRectsByKey = remember { mutableMapOf<String, Rect>() }
     var pageBounds by remember { mutableStateOf<Rect?>(null) }
+
+    // Continuously persist active group tab's EngineSessionState to disk so state survives exit/reboot!
+    val activeEngineSessionState = state.selectedTabId?.let { id ->
+        context.components.store.state.tabs.firstOrNull { it.id == id }?.engineState?.engineSessionState
+    }
+    LaunchedEffect(activeGroupContext?.savedTabId, activeEngineSessionState) {
+        val savedId = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        val engineState = activeEngineSessionState ?: return@LaunchedEffect
+        context.components.tabStateVault.saveState(savedId, engineState)
+    }
 
     val pendingImport by context.components.pendingImportPayload.collectAsState()
     val pendingImportFile by context.components.pendingImportFilePath.collectAsState()
@@ -266,7 +277,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }
 
     val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, _, cardRect ->
-        if (cardRect != null) lastCardRect = cardRect
+        if (cardRect != null) {
+            lastCardRect = cardRect
+            cardRectsByKey[saved.id] = cardRect
+        }
         val tracker = context.components.groupSessionTracker
         val liveTabs = context.components.store.state.tabs
         val aliveIds = liveTabs.map { it.id }.toSet()
@@ -298,7 +312,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             tracker.touch(existingForSaved)
             existingForSaved
         } else {
-            // Open fresh session so previous tab NEVER flashes! Configurable LRU warm pool keeps RAM clean.
+            // Open fresh session so previous tab NEVER flashes! Persist evicted tab states to disk first.
             val newId = context.components.tabsUseCases.addTab(saved.url, selectTab = true)
             val maxWarm = settings.maxWarmGroupTabs.coerceIn(3, 30)
             val evicted = tracker.evictLruBeyond(
@@ -306,7 +320,35 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 aliveTabIds = aliveIds + newId,
                 protectedTabId = newId,
             )
-            evicted.forEach { context.components.tabsUseCases.removeTab(it) }
+            if (evicted.isNotEmpty()) {
+                val vault = context.components.tabStateVault
+                val storeTabs = context.components.store.state.tabs
+                val bindings = tracker.bindings.value
+                scope.launch {
+                    evicted.forEach { evId ->
+                        val evTab = storeTabs.firstOrNull { it.id == evId }
+                        val evSavedId = bindings[evId]?.savedTabId
+                        val evState = evTab?.engineState?.engineSessionState
+                        if (!evSavedId.isNullOrEmpty() && evState != null) {
+                            vault.saveState(evSavedId, evState)
+                        }
+                        context.components.tabsUseCases.removeTab(evId)
+                    }
+                }
+            }
+            // Restore saved scroll/history/form state from disk vault if this tab was visited before!
+            scope.launch {
+                val diskState = context.components.tabStateVault.loadState(saved.id)
+                if (diskState != null) {
+                    val liveSession = context.components.store.state.tabs
+                        .firstOrNull { it.id == newId }
+                        ?.engineState
+                        ?.engineSession
+                    if (liveSession != null) {
+                        runCatching { liveSession.restoreState(diskState) }
+                    }
+                }
+            }
             newId
         }
         tracker.bind(
@@ -323,11 +365,12 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }
 
     val openSwitcherWithMorph: (Overlay, String?) -> Unit = { targetOverlay, targetGroupId ->
-        val fallbackRect = lastCardRect ?: Rect(160f, 540f, 700f, 1180f)
+        val lookupKey = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: state.selectedTabId
+        val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: lastCardRect ?: Rect(160f, 540f, 700f, 1180f)
         context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
             if (bmp != null) {
                 zoomProgress = 1f
-                zoomRequest = TabZoomRequest(bmp, fallbackRect, expanding = false, targetRect = pageBounds)
+                zoomRequest = TabZoomRequest(bmp, resolvedRect, expanding = false, targetRect = pageBounds)
             }
             if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
             overlay = targetOverlay
@@ -575,6 +618,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         onSelect = { tabId, rect ->
                             if (rect != null) {
                                 lastCardRect = rect
+                                cardRectsByKey[tabId] = rect
                                 val cachedBmp = context.components.previewStore.peekCachedLiveBitmap(tabId)
                                 val tabTitleText = state.tabs.firstOrNull { it.id == tabId }?.title.orEmpty()
                                 zoomRequest = TabZoomRequest(

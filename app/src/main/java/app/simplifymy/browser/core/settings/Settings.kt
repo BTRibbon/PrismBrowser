@@ -64,6 +64,7 @@ data class BrowserSettings(
     val adBlockEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val soundEffectsEnabled: Boolean = true,
+    val scrollFeedbackEnabled: Boolean = false,
     val speedDialColumns: Int = 3,
     val speedDialStyle: SpeedDialStyle = SpeedDialStyle.IconAndTitle,
     val previewDefaultDelayMs: Long = 1_000L,
@@ -96,6 +97,7 @@ private object Keys {
     val adBlockEnabled = booleanPreferencesKey("ad_block_enabled")
     val hapticsEnabled = booleanPreferencesKey("haptics_enabled")
     val soundEffectsEnabled = booleanPreferencesKey("sound_effects_enabled")
+    val scrollFeedbackEnabled = booleanPreferencesKey("scroll_feedback_enabled")
     val speedDialColumns = intPreferencesKey("speed_dial_columns")
     val speedDialStyle = stringPreferencesKey("speed_dial_style")
     val previewDefaultDelayMs = longPreferencesKey("preview_default_delay_ms")
@@ -143,6 +145,7 @@ class SettingsRepository(private val context: Context) {
             adBlockEnabled = p[Keys.adBlockEnabled] ?: defaults.adBlockEnabled,
             hapticsEnabled = p[Keys.hapticsEnabled] ?: defaults.hapticsEnabled,
             soundEffectsEnabled = p[Keys.soundEffectsEnabled] ?: defaults.soundEffectsEnabled,
+            scrollFeedbackEnabled = p[Keys.scrollFeedbackEnabled] ?: defaults.scrollFeedbackEnabled,
             speedDialColumns = p[Keys.speedDialColumns] ?: defaults.speedDialColumns,
             speedDialStyle = p.enum(Keys.speedDialStyle, defaults.speedDialStyle),
             previewDefaultDelayMs = (p[Keys.previewDefaultDelayMs] ?: defaults.previewDefaultDelayMs).coerceIn(0L, 60_000L),
@@ -196,6 +199,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAdBlockEnabled(value: Boolean) = put(Keys.adBlockEnabled, value)
     suspend fun setHapticsEnabled(value: Boolean) = put(Keys.hapticsEnabled, value)
     suspend fun setSoundEffectsEnabled(value: Boolean) = put(Keys.soundEffectsEnabled, value)
+    suspend fun setScrollFeedbackEnabled(value: Boolean) = put(Keys.scrollFeedbackEnabled, value)
     suspend fun setPreviewDefaultDelayMs(value: Long) = put(Keys.previewDefaultDelayMs, value.coerceIn(0L, 60_000L))
     suspend fun setPreviewDomainDelaysJson(value: String) = put(Keys.previewDomainDelaysJson, value)
     suspend fun setMaxWarmGroupTabs(value: Int) = put(Keys.maxWarmGroupTabs, value.coerceIn(3, 30))

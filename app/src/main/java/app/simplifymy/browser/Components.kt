@@ -24,6 +24,7 @@ import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
 import app.simplifymy.browser.core.tabgroups.ScrollPositionStore
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
+import app.simplifymy.browser.core.tabgroups.TabStateDiskVault
 import app.simplifymy.browser.ui.component.PrismFeedbackEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -110,6 +111,18 @@ class Components(private val context: Context) {
     val groupSessionTracker by lazy { GroupSessionTracker(context) }
 
     val scrollPositionStore by lazy { ScrollPositionStore(context) }
+
+    val tabStateVault by lazy { TabStateDiskVault(context, engine) }
+
+    suspend fun persistGroupTabStates() {
+        val bindings = groupSessionTracker.bindings.value
+        val tabs = store.state.tabs
+        tabs.forEach { tab ->
+            val savedId = bindings[tab.id]?.savedTabId?.takeIf { it.isNotEmpty() } ?: return@forEach
+            val sessionState = tab.engineState.engineSessionState ?: return@forEach
+            tabStateVault.saveState(savedId, sessionState)
+        }
+    }
 
     val appIcons by lazy { AppIconManager(context) }
 

@@ -1737,9 +1737,7 @@ internal fun GroupPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.hairline, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
                 .clickable(enabled = false) {}
                 .imePadding()
                 .padding(horizontal = Space.screen, vertical = 14.dp),
@@ -1878,9 +1876,7 @@ private fun SingleTabActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.hairline, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
                 .clickable(enabled = false) {}
                 .padding(vertical = 12.dp),
         ) {

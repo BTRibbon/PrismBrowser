@@ -93,17 +93,12 @@ fun MenuDivider(modifier: Modifier = Modifier) {
 
 @Composable
 fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val context = LocalContext.current
     Box(
         modifier = modifier
             .size(Space.hitTarget)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .clip(Radius.control)
-            .background(BrowserTheme.colors.surface)
-            .clickable(enabled = enabled) {
-                Haptics.tick(context)
-                onClick()
-            },
+            .liquidGlass(shape = Radius.control, elevated = false, surfaceAlpha = 0.72f)
+            .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = BrowserTheme.colors.text, modifier = Modifier.size(Sizes.icon))
