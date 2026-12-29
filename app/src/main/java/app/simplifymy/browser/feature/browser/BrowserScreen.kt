@@ -28,20 +28,27 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,15 +56,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -1023,18 +1032,6 @@ private fun BrowserChrome(
         label = "chrome_collapse",
     )
 
-    val topCollapseModifier = Modifier
-        .graphicsLayer {
-            alpha = visibleFraction.coerceIn(0f, 1f)
-            translationY = -(1f - visibleFraction) * 180f
-        }
-
-    val bottomCollapseModifier = Modifier
-        .graphicsLayer {
-            alpha = visibleFraction.coerceIn(0f, 1f)
-            translationY = (1f - visibleFraction) * 180f
-        }
-
     val toolbar = @Composable {
         BrowserToolbar(
             state = state,
@@ -1067,122 +1064,193 @@ private fun BrowserChrome(
     }
     val hasTopChrome = stripTop || top
     val hasBottomChrome = !top || stripBottom || bottomNavBar
-    // Edge-to-edge Liquid Glass layout: webpage fills 100% viewport behind floating translucent pills!
+    val density = LocalDensity.current
+    val safeBoundsRef = remember { arrayOfNulls<Rect>(1) }
+    val lastClipRef = remember { IntArray(1) { Int.MIN_VALUE } }
+    var measuredTopChromePx by remember { mutableIntStateOf(0) }
+    var measuredBottomChromePx by remember { mutableIntStateOf(0) }
+    val effectiveTopChromePx = if (!state.fullScreen && hasTopChrome) measuredTopChromePx else 0
+    val effectiveBottomChromePx = if (!state.fullScreen && hasBottomChrome) measuredBottomChromePx else 0
+    val totalDynamicMaxHeightPx = effectiveTopChromePx + effectiveBottomChromePx
+    val topOffsetPx = (effectiveTopChromePx * visibleFraction).roundToInt()
+    val bottomOffsetPx = (effectiveBottomChromePx * visibleFraction).roundToInt()
+    val topChromeDp = with(density) { effectiveTopChromePx.toDp() }
+    val bottomChromeDp = with(density) { effectiveBottomChromePx.toDp() }
+
+    LaunchedEffect(totalDynamicMaxHeightPx) {
+        engineView.setDynamicToolbarMaxHeight(totalDynamicMaxHeightPx)
+        // GeckoView.Display.setDynamicToolbarMaxHeight internally resets vertical clipping to 0.
+        lastClipRef[0] = 0
+        val currentClip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
+        if (currentClip != 0) {
+            lastClipRef[0] = currentClip
+            engineView.setVerticalClipping(currentClip)
+        }
+    }
+
+    SideEffect {
+        pageView.translationY = topOffsetPx.toFloat()
+        val clip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
+        if (lastClipRef[0] != clip) {
+            lastClipRef[0] = clip
+            engineView.setVerticalClipping(clip)
+        }
+        safeBoundsRef[0]?.let { bounds ->
+            val adjTop = bounds.top + topOffsetPx
+            val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+            onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
+        }
+    }
+
+    DisposableEffect(pageView, engineView) {
+        onDispose {
+            pageView.translationY = 0f
+            engineView.setVerticalClipping(0)
+        }
+    }
+
+    val bg = BrowserTheme.colors.background
+    val hairline = BrowserTheme.colors.hairline
+    // Safari / Firefox Fenix Dynamic Toolbar: webpage strictly avoids status bar & visible chrome,
+    // and smoothly expands on scroll via GeckoView vertical clipping (zero DOM reflow).
     Box(
         Modifier
             .fillMaxSize()
-            .background(BrowserTheme.colors.background),
+            .background(bg),
     ) {
-        val spinner = BrowserTheme.colors.accent.toArgb()
-        val spinnerBackground = BrowserTheme.colors.surface.toArgb()
-        AndroidView(
-            factory = { pageView },
-            update = {
-                it.isEnabled = !state.fullScreen
-                it.setColorSchemeColors(spinner)
-                it.setProgressBackgroundColorSchemeColor(spinnerBackground)
-            },
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
-                .onGloballyPositioned { onPageBoundsChanged(it.boundsInRoot()) },
-        )
-        if (state.speedDial) {
-            SpeedDialScreen(
-                onOpen = viewModel::open,
-                modifier = if (state.fullScreen) Modifier else Modifier.statusBarsPadding().navigationBarsPadding(),
-            )
-        }
-        state.pageError?.let {
-            PageErrorView(
-                it,
-                onRetry = viewModel::reload,
-                modifier = Modifier.statusBarsPadding().navigationBarsPadding().padding(top = 68.dp, bottom = 84.dp),
-            )
-        }
-        if (editing && suggestions.isNotEmpty()) {
-            SuggestionList(
-                suggestions = suggestions,
-                nearBottom = !top,
-                onPick = { suggestion ->
-                    editing = false
-                    when (suggestion) {
-                        is Suggestion.Page -> viewModel.open(suggestion.url)
-                        is Suggestion.Search -> onSubmit(suggestion.text)
-                    }
+                .then(if (state.fullScreen) Modifier else Modifier.windowInsetsPadding(ChromeInsets))
+                .clipToBounds()
+                .onGloballyPositioned {
+                    val bounds = it.boundsInRoot()
+                    safeBoundsRef[0] = bounds
+                    val adjTop = bounds.top + topOffsetPx
+                    val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+                    onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
-                    .then(if (top) Modifier.statusBarsPadding().padding(top = 64.dp) else Modifier.navigationBarsPadding().padding(bottom = 84.dp)),
+        ) {
+            val spinner = BrowserTheme.colors.accent.toArgb()
+            val spinnerBackground = BrowserTheme.colors.surface.toArgb()
+            AndroidView(
+                factory = { pageView },
+                update = {
+                    it.isEnabled = !state.fullScreen
+                    it.setColorSchemeColors(spinner)
+                    it.setProgressBackgroundColorSchemeColor(spinnerBackground)
+                },
+                modifier = Modifier.fillMaxSize(),
             )
-        }
-
-        if (hasTopChrome && visibleFraction > 0.01f) {
-            val edgeBg = BrowserTheme.colors.background
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                edgeBg.copy(alpha = if (BrowserTheme.colors.isLight) 0.55f else 0.45f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    )
-                    .statusBarsPadding()
-                    .padding(top = 4.dp, bottom = 14.dp)
-                    .then(topCollapseModifier),
-            ) {
-                if (stripTop) strip()
-                if (top) toolbar()
+            if (state.speedDial) {
+                SpeedDialScreen(
+                    onOpen = viewModel::open,
+                    topChromePadding = topChromeDp + 12.dp,
+                    bottomChromePadding = bottomChromeDp + 12.dp,
+                )
             }
-        }
-        if (hasBottomChrome && visibleFraction > 0.01f) {
-            val edgeBg = BrowserTheme.colors.background
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Transparent,
-                                edgeBg.copy(alpha = if (BrowserTheme.colors.isLight) 0.72f else 0.68f),
-                            ),
-                        ),
-                    )
-                    .navigationBarsPadding()
-                    .padding(top = 18.dp, bottom = 4.dp)
-                    .then(bottomCollapseModifier),
-            ) {
-                if (!top) toolbar()
-                if (stripBottom) strip()
-                if (bottomNavBar) {
-                    BottomNavBar(
-                        canGoBack = state.canGoBack,
-                        canGoForward = state.canGoForward,
-                        tabCount = switcherTabCount,
-                        activeGroup = activeGroup,
-                        onBack = viewModel::goBack,
-                        onForward = viewModel::goForward,
-                        onNewTab = onNewTabAction,
-                        onTabs = onTabs,
-                        onOpenAllGroups = onOpenAllGroups,
-                        menu = {
-                            BrowserMenu(
-                                state = state,
-                                adBlockEnabled = adBlockEnabled,
-                                blockedCount = blockedCount,
-                                extensionActions = extensionActions,
-                                actions = menuActions,
-                                icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
-                            )
-                        },
-                    )
+            state.pageError?.let {
+                PageErrorView(
+                    it,
+                    onRetry = viewModel::reload,
+                    modifier = Modifier.padding(top = topChromeDp, bottom = bottomChromeDp),
+                )
+            }
+            if (editing && suggestions.isNotEmpty()) {
+                SuggestionList(
+                    suggestions = suggestions,
+                    nearBottom = !top,
+                    onPick = { suggestion ->
+                        editing = false
+                        when (suggestion) {
+                            is Suggestion.Page -> viewModel.open(suggestion.url)
+                            is Suggestion.Search -> onSubmit(suggestion.text)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
+                        .then(if (top) Modifier.padding(top = topChromeDp) else Modifier.padding(bottom = bottomChromeDp)),
+                )
+            }
+
+            if (hasTopChrome && visibleFraction > 0.005f) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { measuredTopChromePx = it.height }
+                        .graphicsLayer {
+                            alpha = visibleFraction.coerceIn(0f, 1f)
+                            translationY = -(1f - visibleFraction) * measuredTopChromePx.coerceAtLeast(1)
+                        }
+                        .background(bg)
+                        .padding(top = 2.dp),
+                ) {
+                    if (stripTop) strip()
+                    if (top) toolbar()
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline))
                 }
             }
+            if (hasBottomChrome && visibleFraction > 0.005f) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { measuredBottomChromePx = it.height }
+                        .graphicsLayer {
+                            alpha = visibleFraction.coerceIn(0f, 1f)
+                            translationY = (1f - visibleFraction) * measuredBottomChromePx.coerceAtLeast(1)
+                        }
+                        .background(bg)
+                        .padding(bottom = 2.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline))
+                    if (!top) toolbar()
+                    if (stripBottom) strip()
+                    if (bottomNavBar) {
+                        BottomNavBar(
+                            canGoBack = state.canGoBack,
+                            canGoForward = state.canGoForward,
+                            tabCount = switcherTabCount,
+                            activeGroup = activeGroup,
+                            onBack = viewModel::goBack,
+                            onForward = viewModel::goForward,
+                            onNewTab = onNewTabAction,
+                            onTabs = onTabs,
+                            onOpenAllGroups = onOpenAllGroups,
+                            menu = {
+                                BrowserMenu(
+                                    state = state,
+                                    adBlockEnabled = adBlockEnabled,
+                                    blockedCount = blockedCount,
+                                    extensionActions = extensionActions,
+                                    actions = menuActions,
+                                    icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        // Opaque system bar guards: GeckoView's SurfaceView punches through Compose clipToBounds()
+        // when translated down by topOffsetPx, so these scrims keep status/nav bars 100% clean.
+        if (!state.fullScreen) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(bg),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                    .background(bg),
+            )
         }
     }
 }

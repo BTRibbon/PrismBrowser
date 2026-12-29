@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,7 +62,12 @@ import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
 
 @Composable
-fun SpeedDialScreen(onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+fun SpeedDialScreen(
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    topChromePadding: Dp = 76.dp,
+    bottomChromePadding: Dp = 92.dp,
+) {
     val viewModel: SpeedDialViewModel = viewModel(factory = SpeedDialViewModel.Factory)
     val tiles by viewModel.tiles.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -78,6 +84,8 @@ fun SpeedDialScreen(onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
         onReorder = viewModel::reorder,
         onRemove = viewModel::remove,
         modifier = modifier,
+        topChromePadding = topChromePadding,
+        bottomChromePadding = bottomChromePadding,
     )
     if (adding || editing != null) {
         TileDialog(
@@ -103,6 +111,8 @@ fun SpeedDialGrid(
     onReorder: (List<SpeedDialTile>) -> Unit,
     onRemove: (SpeedDialTile) -> Unit,
     modifier: Modifier = Modifier,
+    topChromePadding: Dp = 76.dp,
+    bottomChromePadding: Dp = 92.dp,
 ) {
     val gridState = rememberLazyGridState()
     val context = LocalContext.current
@@ -112,7 +122,7 @@ fun SpeedDialGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
         modifier = modifier.fillMaxSize().background(BrowserTheme.colors.background),
-        contentPadding = PaddingValues(start = Space.screen, end = Space.screen, top = 76.dp, bottom = 92.dp),
+        contentPadding = PaddingValues(start = Space.screen, end = Space.screen, top = topChromePadding, bottom = bottomChromePadding),
         horizontalArrangement = Arrangement.spacedBy(Space.base),
         verticalArrangement = Arrangement.spacedBy(Space.base, if (BrowserTheme.oneHanded) Alignment.Bottom else Alignment.Top),
     ) {

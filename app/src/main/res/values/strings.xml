@@ -214,7 +214,7 @@
     <string name="quicksave_title">Save to Tab Groups</string>
     <string name="quicksave_pinned_hint">Pinned exact scroll view</string>
     <string name="quicksave_always_hint">Always-saved preview</string>
-    <string name="quicksave_pin">Pin View</string>
+    <string name="quicksave_pin">Pin</string>
     <string name="quicksave_pinned">Pinned</string>
     <string name="quicksave_crop">Crop</string>
     <string name="quicksave_photo">Photo</string>
