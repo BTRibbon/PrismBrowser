@@ -50,6 +50,8 @@ data class BrowserSettings(
     val textScale: TextScale = TextScale.Default,
     val toolbarPosition: ToolbarPosition = ToolbarPosition.Top,
     val tabStripPosition: TabStripPosition = TabStripPosition.Top,
+    val switcherBarPosition: ToolbarPosition = ToolbarPosition.Bottom,
+    val generalTabsColumns: Int = 2,
     val bottomNavBar: Boolean = true,
     val menuDensity: MenuDensity = MenuDensity.Medium,
     val oneHanded: Boolean = false,
@@ -77,6 +79,8 @@ private object Keys {
     val textScale = stringPreferencesKey("text_scale")
     val toolbarPosition = stringPreferencesKey("toolbar_position")
     val tabStripPosition = stringPreferencesKey("tab_strip_position")
+    val switcherBarPosition = stringPreferencesKey("switcher_bar_position")
+    val generalTabsColumns = intPreferencesKey("general_tabs_columns")
     val bottomNavBar = booleanPreferencesKey("bottom_nav_bar")
     val menuDensity = stringPreferencesKey("menu_density")
     val oneHanded = booleanPreferencesKey("one_handed")
@@ -119,6 +123,8 @@ class SettingsRepository(private val context: Context) {
             textScale = p.enum(Keys.textScale, defaults.textScale),
             toolbarPosition = p.enum(Keys.toolbarPosition, defaults.toolbarPosition),
             tabStripPosition = stripPos,
+            switcherBarPosition = p.enum(Keys.switcherBarPosition, defaults.switcherBarPosition),
+            generalTabsColumns = (p[Keys.generalTabsColumns] ?: defaults.generalTabsColumns).coerceIn(2, 8),
             bottomNavBar = p[Keys.bottomNavBar] ?: defaults.bottomNavBar,
             menuDensity = p.enum(Keys.menuDensity, defaults.menuDensity),
             oneHanded = p[Keys.oneHanded] ?: defaults.oneHanded,
@@ -166,6 +172,8 @@ class SettingsRepository(private val context: Context) {
         }
     }
     suspend fun setBottomNavBar(value: Boolean) = put(Keys.bottomNavBar, value)
+    suspend fun setSwitcherBarPosition(value: ToolbarPosition) = put(Keys.switcherBarPosition, value)
+    suspend fun setGeneralTabsColumns(value: Int) = put(Keys.generalTabsColumns, value.coerceIn(2, 8))
     suspend fun setMenuDensity(value: MenuDensity) = put(Keys.menuDensity, value)
     suspend fun setOneHanded(value: Boolean) = put(Keys.oneHanded, value)
     suspend fun setSpeedDialStyle(value: SpeedDialStyle) = put(Keys.speedDialStyle, value)

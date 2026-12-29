@@ -204,6 +204,10 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
         hydrator.startLiveRenderQueue(listOf(tab), onlyMissing = false)
     }
 
+    fun startHydrateSelected(tabs: List<SavedTabEntity>, onlyMissing: Boolean) {
+        hydrator.startLiveRenderQueue(tabs, onlyMissing = onlyMissing)
+    }
+
     fun startHydrateAll(onlyMissing: Boolean = true) {
         viewModelScope.launch {
             val targets = if (onlyMissing) {

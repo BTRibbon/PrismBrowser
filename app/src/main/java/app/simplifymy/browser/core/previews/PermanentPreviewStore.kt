@@ -47,6 +47,24 @@ class PermanentPreviewStore(private val context: Context) {
         return file.exists() && file.length() > 0L
     }
 
+    /** Zero-IO synchronous cache lookup for instant 120fps card->fullscreen morph animations. */
+    fun peekCachedSavedBitmap(previewKey: String): Bitmap? {
+        val prefix = "$previewKey:"
+        return memoryCache.snapshot().entries
+            .filter { (k, v) -> k.startsWith(prefix) && !v.isRecycled }
+            .maxByOrNull { it.value.width }
+            ?.value
+    }
+
+    /** Zero-IO synchronous cache lookup for live tab thumbnails. */
+    fun peekCachedLiveBitmap(tabId: String): Bitmap? {
+        val prefix = "live_$tabId:"
+        return memoryCache.snapshot().entries
+            .filter { (k, v) -> k.startsWith(prefix) && !v.isRecycled }
+            .maxByOrNull { it.value.width }
+            ?.value
+    }
+
     suspend fun saveTabPreview(previewKey: String, bitmap: Bitmap): Boolean = withContext(Dispatchers.IO) {
         val ok = writeBitmapAtomic(savedFile(previewKey), bitmap, MAX_SAVED_WIDTH_PX)
         if (ok) {

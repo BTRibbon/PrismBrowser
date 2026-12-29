@@ -214,6 +214,11 @@ fun SettingsContent(
                         }
                     }
                 }
+                PickerSetting(stringResource(R.string.setting_switcher_bar_pos)) {
+                    SegmentedPicker(ToolbarPosition.entries, settings.switcherBarPosition, { update { setSwitcherBarPosition(it) } }) {
+                        stringResource(it.labelRes)
+                    }
+                }
                 ToggleSetting(
                     stringResource(R.string.setting_haptics),
                     settings.hapticsEnabled,

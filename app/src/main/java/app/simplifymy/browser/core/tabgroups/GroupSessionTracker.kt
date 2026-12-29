@@ -11,12 +11,13 @@ data class ActiveGroupContext(
     val savedTabId: String,
     val groupName: String,
     val groupColorArgb: Long,
+    val lastUsedAt: Long = System.currentTimeMillis(),
 )
 
 /**
- * Tracks which live GeckoView tabs were opened inside a Tab Group.
+ * Tracks which live GeckoView tabs were opened inside a Tab Group using an LRU warm pool.
  * - Group-scoped tabs stay inside their group and NEVER leak into loose "Thẻ" (Tabs).
- * - Persists across process restarts via SharedPreferences.
+ * - Keeping up to MAX_WARM_GROUP_TABS alive makes switching back instant with zero flash or reload.
  */
 class GroupSessionTracker(context: Context) {
 
@@ -28,7 +29,18 @@ class GroupSessionTracker(context: Context) {
         if (liveTabId == null) null else _bindings.value[liveTabId]
 
     fun bind(liveTabId: String, context: ActiveGroupContext) {
-        val next = _bindings.value.toMutableMap().apply { put(liveTabId, context) }
+        val next = _bindings.value.toMutableMap().apply {
+            put(liveTabId, context.copy(lastUsedAt = System.currentTimeMillis()))
+        }
+        _bindings.value = next
+        save(next)
+    }
+
+    fun touch(liveTabId: String) {
+        val existing = _bindings.value[liveTabId] ?: return
+        val next = _bindings.value.toMutableMap().apply {
+            put(liveTabId, existing.copy(lastUsedAt = System.currentTimeMillis()))
+        }
         _bindings.value = next
         save(next)
     }
@@ -49,15 +61,32 @@ class GroupSessionTracker(context: Context) {
         }
     }
 
+    fun evictLruBeyond(maxWarmTabs: Int, aliveTabIds: Set<String>, protectedTabId: String?): List<String> {
+        val aliveBindings = _bindings.value.filterKeys { it in aliveTabIds }
+        if (aliveBindings.size <= maxWarmTabs) return emptyList()
+        val toEvict = aliveBindings.entries
+            .filter { it.key != protectedTabId }
+            .sortedBy { it.value.lastUsedAt }
+            .take(aliveBindings.size - maxWarmTabs)
+            .map { it.key }
+        if (toEvict.isNotEmpty()) {
+            val next = _bindings.value.toMutableMap().apply { toEvict.forEach { remove(it) } }
+            _bindings.value = next
+            save(next)
+        }
+        return toEvict
+    }
+
     fun findLiveTabForSavedTab(savedTabId: String, aliveTabIds: Set<String>): String? =
         _bindings.value.entries.firstOrNull { (liveId, ctx) ->
             liveId in aliveTabIds && ctx.savedTabId == savedTabId
         }?.key
 
     fun findLiveTabForGroup(groupId: String, aliveTabIds: Set<String>): String? =
-        _bindings.value.entries.lastOrNull { (liveId, ctx) ->
-            liveId in aliveTabIds && ctx.groupId == groupId
-        }?.key
+        _bindings.value.entries
+            .filter { (liveId, ctx) -> liveId in aliveTabIds && ctx.groupId == groupId }
+            .maxByOrNull { it.value.lastUsedAt }
+            ?.key
 
     private fun load(): Map<String, ActiveGroupContext> = runCatching {
         val raw = prefs.getString(KEY_BINDINGS, null) ?: return emptyMap()
@@ -73,6 +102,7 @@ class GroupSessionTracker(context: Context) {
                     savedTabId = sid,
                     groupName = entry.optString("groupName"),
                     groupColorArgb = entry.optLong("groupColorArgb", 0xFF6E8BFFL),
+                    lastUsedAt = entry.optLong("lastUsedAt", 0L),
                 )
             }
         }
@@ -89,15 +119,17 @@ class GroupSessionTracker(context: Context) {
                         .put("groupId", ctx.groupId)
                         .put("savedTabId", ctx.savedTabId)
                         .put("groupName", ctx.groupName)
-                        .put("groupColorArgb", ctx.groupColorArgb),
+                        .put("groupColorArgb", ctx.groupColorArgb)
+                        .put("lastUsedAt", ctx.lastUsedAt),
                 )
             }
             prefs.edit().putString(KEY_BINDINGS, obj.toString()).apply()
         }
     }
 
-    private companion object {
-        const val PREFS_NAME = "prism_group_sessions"
-        const val KEY_BINDINGS = "bindings_v1"
+    companion object {
+        const val MAX_WARM_GROUP_TABS = 5
+        private const val PREFS_NAME = "prism_group_sessions"
+        private const val KEY_BINDINGS = "bindings_v1"
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -121,6 +123,7 @@ fun TabGroupsHub(
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
     var hydrateChoiceTargetGroupId by remember { mutableStateOf<String?>(null) }
+    var hydrateChoiceSelectedTabs by remember { mutableStateOf<List<SavedTabEntity>?>(null) }
     var showHydrateChoiceDialog by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -197,7 +200,12 @@ fun TabGroupsHub(
                             onEditGroup = { editingGroup = currentGroup },
                             onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
                             onHydrateGroup = {
+                                hydrateChoiceSelectedTabs = null
                                 hydrateChoiceTargetGroupId = currentGroup.id
+                                showHydrateChoiceDialog = true
+                            },
+                            onHydrateSelected = { chosenTabs ->
+                                hydrateChoiceSelectedTabs = chosenTabs
                                 showHydrateChoiceDialog = true
                             },
                             onTogglePauseHydration = viewModel::togglePauseHydration,
@@ -264,7 +272,12 @@ fun TabGroupsHub(
                     onEditGroup = { editingGroup = currentGroup },
                     onDeleteGroup = { viewModel.deleteGroup(currentGroup.id) },
                     onHydrateGroup = {
+                        hydrateChoiceSelectedTabs = null
                         hydrateChoiceTargetGroupId = currentGroup.id
+                        showHydrateChoiceDialog = true
+                    },
+                    onHydrateSelected = { chosenTabs ->
+                        hydrateChoiceSelectedTabs = chosenTabs
                         showHydrateChoiceDialog = true
                     },
                     onTogglePauseHydration = viewModel::togglePauseHydration,
@@ -346,16 +359,21 @@ fun TabGroupsHub(
 
     if (showHydrateChoiceDialog) {
         val targetGid = hydrateChoiceTargetGroupId
+        val selectedList = hydrateChoiceSelectedTabs
         HydratePreviewChoiceDialog(
             onSelect = { onlyMissing ->
                 showHydrateChoiceDialog = false
-                if (targetGid != null) {
-                    viewModel.startHydrateGroup(targetGid, onlyMissing = onlyMissing)
-                } else {
-                    viewModel.startHydrateAll(onlyMissing = onlyMissing)
+                hydrateChoiceSelectedTabs = null
+                when {
+                    !selectedList.isNullOrEmpty() -> viewModel.startHydrateSelected(selectedList, onlyMissing = onlyMissing)
+                    targetGid != null -> viewModel.startHydrateGroup(targetGid, onlyMissing = onlyMissing)
+                    else -> viewModel.startHydrateAll(onlyMissing = onlyMissing)
                 }
             },
-            onDismiss = { showHydrateChoiceDialog = false },
+            onDismiss = {
+                showHydrateChoiceDialog = false
+                hydrateChoiceSelectedTabs = null
+            },
         )
     }
 }
@@ -567,6 +585,7 @@ private fun TabGroupDetailContent(
     onEditGroup: () -> Unit,
     onDeleteGroup: () -> Unit,
     onHydrateGroup: () -> Unit,
+    onHydrateSelected: (List<SavedTabEntity>) -> Unit,
     onTogglePauseHydration: () -> Unit,
     onCancelHydration: () -> Unit,
     onOpenImport: () -> Unit,
@@ -855,6 +874,46 @@ private fun TabGroupDetailContent(
                 }
             }
 
+            val gridState = rememberLazyGridState()
+            val latestTabs by rememberUpdatedState(tabs)
+            val latestSelectedIds by rememberUpdatedState(selectedIds)
+
+            // Long-press to select + drag across cards to multi-select!
+            // Keys intentionally exclude selectedIds so gesture never cancels on first selection.
+            val dragMultiSelectModifier = Modifier.pointerInput(group.id, gridState) {
+                var lastDraggedId: String? = null
+                fun findTabIdAt(pos: androidx.compose.ui.geometry.Offset): String? {
+                    val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                        val left = item.offset.x.toFloat()
+                        val top = item.offset.y.toFloat()
+                        pos.x in left..(left + item.size.width) && pos.y in top..(top + item.size.height)
+                    } ?: return null
+                    return info.key as? String ?: latestTabs.getOrNull(info.index)?.tab?.id
+                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { startOffset ->
+                        val id = findTabIdAt(startOffset)
+                        if (id != null) {
+                            lastDraggedId = id
+                            Haptics.click(context)
+                            selectedIds = latestSelectedIds + id
+                        }
+                    },
+                    onDrag = { change, _ ->
+                        val id = findTabIdAt(change.position)
+                        if (id != null && id != lastDraggedId) {
+                            lastDraggedId = id
+                            if (id !in latestSelectedIds) {
+                                Haptics.scrubDetent(context)
+                                selectedIds = latestSelectedIds + id
+                            }
+                        }
+                    },
+                    onDragEnd = { lastDraggedId = null },
+                    onDragCancel = { lastDraggedId = null },
+                )
+            }
+
             Box(Modifier.weight(1f).fillMaxWidth().then(pinchModifier)) {
                 if (tabs.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -870,8 +929,9 @@ private fun TabGroupDetailContent(
                         else -> 11.dp
                     }
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().then(dragMultiSelectModifier),
                         contentPadding = PaddingValues(
                             start = if (columns >= 6) 6.dp else Space.toolbarInset,
                             end = if (columns >= 6) 6.dp else Space.toolbarInset,
@@ -902,11 +962,7 @@ private fun TabGroupDetailContent(
                                 },
                                 onLongClick = {
                                     Haptics.click(context)
-                                    if (multiSelect) {
-                                        selectedIds = if (isSelected) selectedIds - item.tab.id else selectedIds + item.tab.id
-                                    } else {
-                                        activeTabMenu = item
-                                    }
+                                    selectedIds = selectedIds + item.tab.id
                                 },
                                 modifier = Modifier.animateItem(),
                             )
@@ -981,12 +1037,30 @@ private fun TabGroupDetailContent(
                                 tonalElevation = 0.dp,
                                 shadowElevation = 0.dp,
                             ) {
-                                MenuRow("Remove from Group", {
+                                MenuRow(stringResource(R.string.load_preview_selected, selectedIds.size), {
+                                    val chosen = tabs.filter { it.tab.id in selectedIds }.map { it.tab }
+                                    showBulkMore = false
+                                    selectedIds = emptySet()
+                                    if (chosen.isNotEmpty()) onHydrateSelected(chosen)
+                                }, icon = BrowserIcons.Photo)
+                                if (selectedIds.size == 1) {
+                                    val single = tabs.firstOrNull { it.tab.id == selectedIds.first() }
+                                    if (single != null) {
+                                        MenuDivider()
+                                        MenuRow("Tuỳ chọn thẻ này…", {
+                                            showBulkMore = false
+                                            selectedIds = emptySet()
+                                            activeTabMenu = single
+                                        }, icon = BrowserIcons.Edit)
+                                    }
+                                }
+                                MenuDivider()
+                                MenuRow(stringResource(R.string.remove_from_group_count, selectedIds.size), {
                                     showBulkMore = false
                                     onRemoveTabsFromGroup(selectedIds.toList())
                                     selectedIds = emptySet()
                                 }, icon = BrowserIcons.Close)
-                                MenuRow("Delete from All Groups", {
+                                MenuRow(stringResource(R.string.delete_everywhere_count, selectedIds.size), {
                                     showBulkMore = false
                                     onDeleteTabsEverywhere(selectedIds.toList())
                                     selectedIds = emptySet()
@@ -1190,7 +1264,7 @@ private fun SavedTabGridCard(
             .onGloballyPositioned { cardBounds = it.boundsInRoot() }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
-            .combinedClickable(onClick = { onClick(cardBounds) }, onLongClick = onLongClick),
+            .clickable { onClick(cardBounds) },
     ) {
         Box(
             modifier = Modifier

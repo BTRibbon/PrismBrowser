@@ -273,4 +273,8 @@
     <string name="hydrate_all_hint">Refreshes unpinned tabs (keeps pinned, cropped &amp; custom photos)</string>
     <string name="setting_tab_strip_toggle">Open tabs bar</string>
     <string name="setting_tab_strip_toggle_hint">Show quick tab switcher strip inside browser &amp; groups</string>
+    <string name="setting_switcher_bar_pos">Groups / Tabs bar position</string>
+    <string name="load_preview_selected">Load preview (%1$d)</string>
+    <string name="remove_from_group_count">Remove from group (%1$d)</string>
+    <string name="delete_everywhere_count">Delete from all groups (%1$d)</string>
 </resources>

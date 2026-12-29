@@ -273,4 +273,8 @@
     <string name="hydrate_all_hint">Làm mới toàn bộ, vẫn giữ ảnh ghim / cắt / ảnh riêng</string>
     <string name="setting_tab_strip_toggle">Thanh mở thẻ</string>
     <string name="setting_tab_strip_toggle_hint">Hiện thanh chuyển thẻ nhanh trên web &amp; bên trong nhóm</string>
+    <string name="setting_switcher_bar_pos">Vị trí thanh Nhóm / Thẻ</string>
+    <string name="load_preview_selected">Tải preview (%1$d thẻ)</string>
+    <string name="remove_from_group_count">Bỏ khỏi nhóm (%1$d)</string>
+    <string name="delete_everywhere_count">Xoá khỏi mọi nhóm (%1$d)</string>
 </resources>

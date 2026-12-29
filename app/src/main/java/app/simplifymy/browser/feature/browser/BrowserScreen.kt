@@ -66,6 +66,7 @@ import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
 import app.simplifymy.browser.core.tabgroups.ActiveGroupContext
+import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
 import app.simplifymy.browser.feature.addons.AddonsScreen
 import app.simplifymy.browser.feature.addons.AddonsViewModel
 import app.simplifymy.browser.feature.addons.ExtensionPopup
@@ -219,25 +220,36 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
 
     val close = { overlay = Overlay.None }
 
-    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, openInNewTab, cardRect ->
+    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?) -> Unit = { group, saved, _, cardRect ->
         if (cardRect != null) lastCardRect = cardRect
         val tracker = context.components.groupSessionTracker
         val aliveIds = context.components.store.state.tabs.map { it.id }.toSet()
+        // Trigger synchronous 0ms card -> fullscreen morph BEFORE closing overlay!
+        if (cardRect != null) {
+            val cachedBmp = context.components.previewStore.peekCachedSavedBitmap(saved.previewKey)
+            zoomRequest = TabZoomRequest(
+                bitmap = cachedBmp,
+                cardRect = cardRect,
+                expanding = true,
+                fallbackTitle = saved.title.ifBlank { saved.domain },
+            )
+        }
         val existingForSaved = tracker.findLiveTabForSavedTab(saved.id, aliveIds)
         val targetLiveId: String = if (existingForSaved != null) {
+            // Instant warm switch — zero reload, zero previous-tab flash!
             viewModel.selectTab(existingForSaved)
+            tracker.touch(existingForSaved)
             existingForSaved
-        } else if (!openInNewTab) {
-            val existingForGroup = tracker.findLiveTabForGroup(group.id, aliveIds)
-            if (existingForGroup != null) {
-                viewModel.selectTab(existingForGroup)
-                context.components.sessionUseCases.loadUrl(saved.url, existingForGroup)
-                existingForGroup
-            } else {
-                context.components.tabsUseCases.addTab(saved.url, selectTab = true)
-            }
         } else {
-            context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+            // Open fresh session so previous tab NEVER flashes! LRU pool caps RAM at 5 warm tabs.
+            val newId = context.components.tabsUseCases.addTab(saved.url, selectTab = true)
+            val evicted = tracker.evictLruBeyond(
+                maxWarmTabs = GroupSessionTracker.MAX_WARM_GROUP_TABS,
+                aliveTabIds = aliveIds + newId,
+                protectedTabId = newId,
+            )
+            evicted.forEach { context.components.tabsUseCases.removeTab(it) }
+            newId
         }
         tracker.bind(
             targetLiveId,
@@ -249,14 +261,6 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             ),
         )
         groupsViewModel.recordVisit(saved.id, targetLiveId)
-        if (cardRect != null) {
-            scope.launch {
-                val bmp = context.components.previewStore.loadSavedPreviewFull(saved.previewKey)
-                if (bmp != null) {
-                    zoomRequest = TabZoomRequest(bmp, cardRect, expanding = true)
-                }
-            }
-        }
         close()
     }
 
@@ -452,17 +456,15 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 },
             )
 
-            // Silky 120fps spring transitions for all overlays
+            // Clean fade transition when TabZoomOverlay is driving card <-> fullscreen morph
             AnimatedContent(
                 targetState = overlay,
                 transitionSpec = {
                     when {
                         targetState == Overlay.None ->
-                            (fadeIn(tween(120)) togetherWith
-                                (fadeOut(tween(180)) + scaleOut(spring(stiffness = Spring.StiffnessMediumLow), targetScale = 0.96f)))
+                            fadeIn(tween(150)) togetherWith fadeOut(tween(170))
                         targetState == Overlay.Groups || targetState == Overlay.Tabs ->
-                            (fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.88f, stiffness = 420f), initialScale = 0.95f)) togetherWith
-                                fadeOut(tween(150))
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
                         else ->
                             (fadeIn(tween(190)) + slideInHorizontally(spring(dampingRatio = 0.9f, stiffness = 420f)) { it / 6 }) togetherWith
                                 (fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { -it / 8 })
@@ -485,8 +487,23 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         currentLiveUrl = state.url,
                         initialGroupId = if (currentOverlay == Overlay.Groups) activeGroupContext?.groupId else null,
                         activeSavedTabId = activeGroupContext?.savedTabId,
+                        barAtBottom = settings.switcherBarPosition == ToolbarPosition.Bottom,
+                        generalColumns = settings.generalTabsColumns,
+                        onGeneralColumnsChange = { cols ->
+                            scope.launch { context.components.settings.setGeneralTabsColumns(cols) }
+                        },
                         onSelect = { tabId, rect ->
-                            if (rect != null) lastCardRect = rect
+                            if (rect != null) {
+                                lastCardRect = rect
+                                val cachedBmp = context.components.previewStore.peekCachedLiveBitmap(tabId)
+                                val tabTitleText = state.tabs.firstOrNull { it.id == tabId }?.title.orEmpty()
+                                zoomRequest = TabZoomRequest(
+                                    bitmap = cachedBmp,
+                                    cardRect = rect,
+                                    expanding = true,
+                                    fallbackTitle = tabTitleText,
+                                )
+                            }
                             viewModel.selectTab(tabId)
                             close()
                         },
