@@ -195,6 +195,7 @@ fun SettingsContent(
     var addingDomainRule by remember { mutableStateOf(false) }
     var editingMangaKey by remember { mutableStateOf(false) }
     var editingMangaEndpoint by remember { mutableStateOf(false) }
+    var editingMangaCustomPrompt by remember { mutableStateOf(false) }
     var localNotice by remember { mutableStateOf<String?>(null) }
     val rateConfig = remember(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson) {
         PreviewRateLimitConfig.fromJson(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson)
@@ -432,6 +433,16 @@ fun SettingsContent(
                             hint = stringResource(R.string.setting_manga_pronoun_style_hint),
                         ) { stringResource(it.labelRes) }
                     }
+                    ValueSetting(
+                        label = stringResource(R.string.setting_manga_custom_prompt),
+                        value = if (settings.mangaCustomPrompt.isBlank()) {
+                            stringResource(R.string.manga_endpoint_not_set)
+                        } else {
+                            settings.mangaCustomPrompt.take(22)
+                        },
+                        hint = stringResource(R.string.setting_manga_custom_prompt_hint),
+                        onClick = { editingMangaCustomPrompt = true },
+                    )
                     DropdownSetting(
                         label = stringResource(R.string.setting_manga_engine_mode),
                         options = MangaEngineMode.entries,
@@ -703,6 +714,17 @@ fun SettingsContent(
                     setMangaCustomModel(model)
                 }
                 editingMangaEndpoint = false
+            },
+        )
+    }
+
+    if (editingMangaCustomPrompt) {
+        app.simplifymy.browser.feature.manga.MangaCustomPromptDialog(
+            initialPrompt = settings.mangaCustomPrompt,
+            onDismiss = { editingMangaCustomPrompt = false },
+            onSave = { prompt ->
+                update { setMangaCustomPrompt(prompt) }
+                editingMangaCustomPrompt = false
             },
         )
     }

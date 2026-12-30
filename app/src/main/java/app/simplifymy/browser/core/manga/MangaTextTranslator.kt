@@ -62,6 +62,7 @@ class MangaTextTranslator(
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
         wantContextUpdate: Boolean = true,
         preferPcWhenOnline: Boolean = true,
+        customPrompt: String = "",
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
         // Fast path: 100% offline Japanese -> Romaji via Kuromoji IPADIC (~15 ms, 0 LLM / 0 RAM)
@@ -109,6 +110,7 @@ class MangaTextTranslator(
                         visionReadTimeoutMs = if (engineMode == MangaEngineMode.Auto) 45_000 else 60_000,
                         useFastPipeWithVision = pcVisionB64 != null,
                         extraHeaders = pcHeaders,
+                        customPrompt = customPrompt,
                     )
                 }
                 if (pcResult.isSuccess) {
@@ -164,6 +166,7 @@ class MangaTextTranslator(
                     pageHeight = pageBitmap?.height ?: 1000,
                     pronounStyle = pronounStyle,
                     wantContextUpdate = wantContextUpdate,
+                    customPrompt = customPrompt,
                 )
                 localLlama.markUsed()
                 res
@@ -210,6 +213,7 @@ class MangaTextTranslator(
                     pageHeight = pageBitmap?.height ?: 1000,
                     pronounStyle = pronounStyle,
                     wantContextUpdate = wantContextUpdate,
+                    customPrompt = customPrompt,
                 )
             }
             if (localResult.isSuccess) {
@@ -238,6 +242,7 @@ class MangaTextTranslator(
                     imageBase64Jpeg = annotatedBase64,
                     storyContextPrompt = storyContextPrompt,
                     pronounStyle = pronounStyle,
+                    customPrompt = customPrompt,
                 )
             }
             if (aiResult.isSuccess) {
@@ -270,10 +275,11 @@ class MangaTextTranslator(
         targetLang: MangaTargetLang,
         hasImage: Boolean,
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+        customPrompt: String = "",
     ): String = buildString {
         val langName = if (targetLang == MangaTargetLang.Vietnamese) "Vietnamese" else "English"
         if (!hasImage) {
-            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate = true))
+            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate = true, customPrompt = customPrompt))
             return@buildString
         }
         append("You are an elite professional uncensored manga scanlation translator translating Japanese to natural, idiomatic $langName.\n")
@@ -287,7 +293,7 @@ class MangaTextTranslator(
         append("5. Keep every translation concise, punchy, and natural so it fits cleanly inside manga speech bubbles.\n")
         if (targetLang == MangaTargetLang.Vietnamese) {
             append("6. Keep 先生 strictly as \"Sensei\" (NEVER translate 先生 as \"Thầy\"). Keep Japanese honorifics (-chan, -kun, -san, -sama, -senpai) natural.\n")
-            append("7. ").append(pronounRuleVi(pronounStyle)).append(" Keep character names natural in standard romanization. Never leave Japanese kanji/kana or romaji sentences.\n")
+            append("7. ").append(pronounRuleVi(pronounStyle)).append(' ').append(NO_INVENTED_PRONOUNS_RULE_VI).append(" Keep character names natural in standard romanization. Never leave Japanese kanji/kana or romaji sentences.\n")
             append("8. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Xuất phát!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!, ツゥ -> Keng…).\n")
         } else {
             append("6. Keep 先生 as \"Sensei\" and match character tone & honorific nuance naturally.\n")
@@ -295,6 +301,7 @@ class MangaTextTranslator(
         }
         append("9. Return an entry in \"translations\" for EVERY numbered box id provided (do not skip any!).\n")
         append("10. Also return \"summary\" (1 short sentence of what happened on this page) and \"glossary\" containing ONLY short proper character names/terms (max 6 Japanese chars per key -> VI name/pronoun). NEVER put full sentences into glossary.\n")
+        appendCustomPromptBlock(this, targetLang, customPrompt)
         append("Output ONLY a single compact JSON object starting with { and ending with }. No plan, no explanation, no markdown:\n")
         append("{\"translations\":[{\"id\":0,\"text\":\"...\"}],\"extra\":[],\"summary\":\"...\",\"glossary\":{\"JP\":\"VI\"}}")
     }
@@ -356,6 +363,7 @@ class MangaTextTranslator(
         visionReadTimeoutMs: Int = 45_000,
         useFastPipeWithVision: Boolean = false,
         extraHeaders: Map<String, String> = emptyMap(),
+        customPrompt: String = "",
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
         val headers = LinkedHashMap<String, String>()
@@ -384,9 +392,9 @@ class MangaTextTranslator(
             }
             fun buildFastPipeBody(withImg: Boolean): String {
                 val baseSys = if (withImg) {
-                    buildVisionFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+                    buildVisionFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate, customPrompt)
                 } else {
-                    buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+                    buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate, customPrompt)
                 }
                 val effectiveSys = if (!isOnDevice && Regex("qwen3(?!\\.5)", RegexOption.IGNORE_CASE).containsMatchIn(effectiveModel) && !baseSys.startsWith("/no_think")) {
                     "/no_think\n$baseSys"
@@ -537,7 +545,7 @@ class MangaTextTranslator(
                 userText
             }
             val messages = JSONArray()
-                .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang, withImage && !imageBase64Jpeg.isNullOrEmpty(), pronounStyle)))
+                .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang, withImage && !imageBase64Jpeg.isNullOrEmpty(), pronounStyle, customPrompt)))
                 .put(JSONObject().put("role", "user").put("content", userContent))
             return JSONObject()
                 .put("model", effectiveModel)
@@ -596,8 +604,9 @@ class MangaTextTranslator(
         imageBase64Jpeg: String?,
         storyContextPrompt: String,
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+        customPrompt: String = "",
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
-        val sysPrompt = buildSystemPrompt(targetLang, !imageBase64Jpeg.isNullOrEmpty(), pronounStyle)
+        val sysPrompt = buildSystemPrompt(targetLang, !imageBase64Jpeg.isNullOrEmpty(), pronounStyle, customPrompt)
         val userText = buildUserTextPrompt(clusters, storyContextPrompt)
 
         val inputNode: Any = if (!imageBase64Jpeg.isNullOrEmpty()) {
@@ -1066,32 +1075,48 @@ class MangaTextTranslator(
             return if (end > start) s.substring(start, end + 1) else s.substring(start)
         }
 
+        private const val NO_INVENTED_PRONOUNS_RULE_VI =
+            "KHÔNG TỰ THÊM XƯNG HÔ: Khi câu tiếng Nhật KHÔNG có đại từ/chủ ngữ trực tiếp (vd: なにしたの？, 大丈夫？, わかった, 行くの？, どうしたの？), TUYỆT ĐỐI KHÔNG tự thêm em/anh/tôi/cậu/tớ — hãy dịch thẳng tự nhiên không chủ ngữ (vd: \"Đã làm gì rồi vậy?\", \"Ổn không?\", \"Hiểu rồi\", \"Đi hả?\"). Chỉ dùng đại từ xưng hô khi câu gốc có đại từ rõ (私/俺/僕/あなた/お前/君/tên riêng) hoặc thật sự cần để câu không tối nghĩa."
+
+        private const val MAX_CUSTOM_PROMPT_CHARS = 800
+
+        private fun appendCustomPromptBlock(sb: StringBuilder, targetLang: MangaTargetLang, customPrompt: String) {
+            val clean = customPrompt.trim().take(MAX_CUSTOM_PROMPT_CHARS)
+            if (clean.isEmpty()) return
+            if (targetLang == MangaTargetLang.Vietnamese) {
+                sb.append("\nHƯỚNG DẪN TÙY CHỈNH CỦA NGƯỜI DÙNG (ưu tiên tuân thủ):\n").append(clean).append('\n')
+            } else {
+                sb.append("\nUSER CUSTOM TRANSLATION INSTRUCTIONS (follow strictly):\n").append(clean).append('\n')
+            }
+        }
+
         internal fun pronounRuleVi(pronounStyle: MangaPronounStyle): String = when (pronounStyle) {
             MangaPronounStyle.Auto ->
-                "Với 私/あなた: tự suy luận theo ngữ cảnh & quan hệ nhân vật (học trò–Sensei: em/Sensei; thân mật/tình cảm/ecchi: em/anh hoặc anh/em; bạn bè/học đường: tớ/cậu hoặc mình/cậu; trung tính/lạ: tôi/cậu) và giữ nhất quán."
+                "Nếu câu có đại từ rõ, tự suy luận xưng hô theo ngữ cảnh & quan hệ nhân vật (học trò–Sensei: em/Sensei; thân mật/tình cảm/ecchi: em/anh hoặc anh/em; bạn bè/học đường: tớ/cậu hoặc mình/cậu; trung tính/lạ: tôi/cậu) và giữ nhất quán."
             MangaPronounStyle.EmAnh ->
-                "Với 私/あなた: ưu tiên xưng hô em/anh (hoặc anh/em khi nam nói) thật tự nhiên, nhất quán."
+                "Khi câu có đại từ xưng hô rõ, ưu tiên em/anh (hoặc anh/em khi nam nói) thật tự nhiên, nhất quán."
             MangaPronounStyle.EmSensei ->
-                "Với 私/あなた: học trò xưng em và gọi Sensei; Sensei xưng tôi/anh và gọi em/tên, giữ nhất quán."
+                "Khi câu có đại từ xưng hô rõ, học trò xưng em và gọi Sensei; Sensei xưng tôi/anh và gọi em/tên, giữ nhất quán."
             MangaPronounStyle.ToCau ->
-                "Với 私/あなた: ưu tiên xưng hô tớ/cậu (bạn bè) tự nhiên, nhất quán."
+                "Khi câu có đại từ xưng hô rõ, ưu tiên tớ/cậu (bạn bè) tự nhiên, nhất quán."
             MangaPronounStyle.ToiCau ->
-                "Với 私/あなた: ưu tiên xưng hô tôi/cậu trung tính, tự nhiên, nhất quán."
+                "Khi câu có đại từ xưng hô rõ, ưu tiên tôi/cậu trung tính, tự nhiên, nhất quán."
         }
 
         internal fun buildVisionFastPipeSystemPrompt(
             targetLang: MangaTargetLang,
             pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
             wantContextUpdate: Boolean = true,
+            customPrompt: String = "",
         ): String = buildString {
-            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate))
+            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate, customPrompt))
             append('\n')
             if (targetLang == MangaTargetLang.Vietnamese) {
                 append("NHÌN KỸ ẢNH TRANG TRUYỆN: Ảnh có khung hồng đánh số [0], [1]... khớp từng dòng id|bản_OCR. ")
-                append("HÃY đọc trực tiếp chữ Kanji/Kana thật trong khung hồng để sửa lỗi OCR nếu có, đồng thời quan sát giới tính, biểu cảm, trang phục, hành động và bối cảnh 18+ để chọn xưng hô & sắc thái chuẩn nhất. ")
+                append("HÃY đọc trực tiếp chữ Kanji/Kana thật trong khung hồng để sửa lỗi OCR nếu có, đồng thời quan sát giới tính, biểu cảm, trang phục, hành động và bối cảnh 18+ để chọn xưng hô & sắc thái chuẩn nhất (vẫn giữ nguyên quy tắc KHÔNG tự thêm xưng hô nếu câu gốc không có). ")
                 append("TUYỆT ĐỐI không sót chữ Hán/Trung/Nhật và PHẢI giữ số thứ tự đầu mỗi dòng (0|..., 1|..., 2|...).")
                 if (wantContextUpdate) {
-                    append("\nVí dụ định dạng chuẩn (chỉ xuất kết quả tương tự, KHÔNG lặp lại câu hướng dẫn):\n0|Chào Sensei!\n1|Cho em mượn phòng tắm nhé?\nS|Saki trò chuyện với Sensei sau buổi tập.\nG|サキ=Saki;先生=Sensei")
+                    append("\nVí dụ định dạng chuẩn (chỉ xuất kết quả tương tự, KHÔNG lặp lại câu hướng dẫn):\n0|Chào Sensei!\n1|Đã làm gì rồi vậy?\nS|Saki trò chuyện với Sensei sau buổi tập.\nG|サキ=Saki;先生=Sensei")
                 }
             } else {
                 append("LOOK CLOSELY AT THE PAGE IMAGE: Magenta numbered boxes [0], [1]... match each id|OCR_draft line. ")
@@ -1107,11 +1132,13 @@ class MangaTextTranslator(
             targetLang: MangaTargetLang,
             pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
             wantContextUpdate: Boolean = true,
+            customPrompt: String = "",
         ): String = buildString {
             if (targetLang == MangaTargetLang.Vietnamese) {
                 append("Bạn là dịch giả manga Nhật sang tiếng Việt đẳng cấp (nhóm dịch chuyên nghiệp), KHÔNG kiểm duyệt hay làm nhẹ từ 18+/ecchi (パンツ=quần lót, 嗅ぎに行く=đi ngửi, 濡れてる=ướt đẫm). ")
                 append("Dịch 100% tiếng Việt tự nhiên, giàu cảm xúc, đúng ngữ cảnh hội thoại truyện tranh — tuyệt đối KHÔNG dịch máy cứng nhắc, KHÔNG viết romaji, KHÔNG để chữ Nhật. ")
                 append("Giữ nguyên từ \"Sensei\" cho 先生 (KHÔNG dịch thành Thầy). ")
+                append(NO_INVENTED_PRONOUNS_RULE_VI).append(' ')
                 append(pronounRuleVi(pronounStyle)).append(' ')
                 append("Giữ chính xác phủ định & sắc thái (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất, 嫌々=miễn cưỡng). ")
                 append("Dịch SFX sống động ngắn gọn (ドキッ=Thình thịch!, ドン=RẦM!, ビクッ=Giật mình!, ハァ=Hộc…). ")
@@ -1131,6 +1158,7 @@ class MangaTextTranslator(
                 }
                 append(" No JSON, no notes.")
             }
+            appendCustomPromptBlock(this, targetLang, customPrompt)
         }
 
         internal fun parsePipeOrJsonPayload(rawContent: String): ParsedVlmPayload {

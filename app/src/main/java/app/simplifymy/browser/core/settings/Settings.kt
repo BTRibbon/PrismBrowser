@@ -122,6 +122,7 @@ data class BrowserSettings(
     val mangaGeminiModel: MangaGeminiModel = MangaGeminiModel.FlashLite,
     val mangaCustomEndpoint: String = "",
     val mangaCustomModel: String = "",
+    val mangaCustomPrompt: String = "",
     val mangaPretranslateNext: Boolean = true,
     val mangaTranslateNoBubble: Boolean = true,
     val mangaVisionContext: Boolean = true,
@@ -173,6 +174,7 @@ private object Keys {
     val mangaGeminiModel = stringPreferencesKey("manga_gemini_model")
     val mangaCustomEndpoint = stringPreferencesKey("manga_custom_endpoint")
     val mangaCustomModel = stringPreferencesKey("manga_custom_model")
+    val mangaCustomPrompt = stringPreferencesKey("manga_custom_prompt")
     val mangaPretranslateNext = booleanPreferencesKey("manga_pretranslate_next")
     val mangaTranslateNoBubble = booleanPreferencesKey("manga_translate_no_bubble")
     val mangaVisionContext = booleanPreferencesKey("manga_vision_context")
@@ -240,6 +242,7 @@ class SettingsRepository(private val context: Context) {
             mangaGeminiModel = p.enum(Keys.mangaGeminiModel, defaults.mangaGeminiModel),
             mangaCustomEndpoint = p[Keys.mangaCustomEndpoint] ?: defaults.mangaCustomEndpoint,
             mangaCustomModel = p[Keys.mangaCustomModel] ?: defaults.mangaCustomModel,
+            mangaCustomPrompt = p[Keys.mangaCustomPrompt] ?: defaults.mangaCustomPrompt,
             mangaPretranslateNext = p[Keys.mangaPretranslateNext] ?: defaults.mangaPretranslateNext,
             mangaTranslateNoBubble = p[Keys.mangaTranslateNoBubble] ?: defaults.mangaTranslateNoBubble,
             mangaVisionContext = p[Keys.mangaVisionContext] ?: defaults.mangaVisionContext,
@@ -315,6 +318,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMangaGeminiModel(value: MangaGeminiModel) = put(Keys.mangaGeminiModel, value)
     suspend fun setMangaCustomEndpoint(value: String) = put(Keys.mangaCustomEndpoint, value.trim())
     suspend fun setMangaCustomModel(value: String) = put(Keys.mangaCustomModel, value.trim())
+    suspend fun setMangaCustomPrompt(value: String) = put(Keys.mangaCustomPrompt, value.trim())
     suspend fun setMangaPretranslateNext(value: Boolean) = put(Keys.mangaPretranslateNext, value)
     suspend fun setMangaTranslateNoBubble(value: Boolean) = put(Keys.mangaTranslateNoBubble, value)
     suspend fun setMangaVisionContext(value: Boolean) = put(Keys.mangaVisionContext, value)

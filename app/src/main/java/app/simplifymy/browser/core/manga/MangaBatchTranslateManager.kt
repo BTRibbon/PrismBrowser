@@ -33,6 +33,7 @@ data class BatchTranslateRequest(
     val targetGroupId: String,
     val targetGroupName: String,
     val targetLangOverride: MangaTargetLang? = null,
+    val targetLangs: List<MangaTargetLang> = emptyList(),
 )
 
 data class BatchTranslateProgress(
@@ -97,19 +98,23 @@ class MangaBatchTranslateManager(
         pausedFlag.set(false)
 
         val baseSettings = settingsProvider()
-        val effectiveSettings = if (request.targetLangOverride != null) {
-            baseSettings.copy(mangaTargetLang = request.targetLangOverride)
-        } else {
-            baseSettings
-        }
+        val chosenLangs = request.targetLangs
+            .ifEmpty { listOf(request.targetLangOverride ?: baseSettings.mangaTargetLang) }
+            .distinct()
+        val primaryLang = chosenLangs.first()
+        val effectiveSettings = baseSettings.copy(mangaTargetLang = primaryLang)
         val fromP = request.fromPage.coerceAtLeast(1)
         val toP = request.toPage.coerceAtLeast(fromP)
         val total = (toP - fromP + 1).coerceAtLeast(1)
         val chapterId = "ch_${UUID.randomUUID().toString().take(12)}"
         val cleanTitle = request.title.trim().ifBlank { "Manga Chapter" }.take(64)
-        val langTag = when (effectiveSettings.mangaTargetLang) {
-            MangaTargetLang.English -> "EN"
-            MangaTargetLang.Romaji -> "Romaji"
+        val langTag = when {
+            chosenLangs.size >= 2 && chosenLangs.contains(MangaTargetLang.Romaji) -> {
+                val main = chosenLangs.first { it != MangaTargetLang.Romaji }
+                if (main == MangaTargetLang.English) "EN+Romaji" else "VI+Romaji"
+            }
+            primaryLang == MangaTargetLang.English -> "EN"
+            primaryLang == MangaTargetLang.Romaji -> "Romaji"
             else -> "Dịch"
         }
         val tabTitle = "[$langTag $fromP–$toP] $cleanTitle"
@@ -134,12 +139,13 @@ class MangaBatchTranslateManager(
                     chapterId = chapterId,
                     title = cleanTitle,
                     sourceUrl = request.sourceUrl,
-                    targetLang = effectiveSettings.mangaTargetLang.code,
+                    targetLang = primaryLang.code,
                     fromPage = fromP,
                     toPage = toP,
                     totalTarget = total,
                     totalSourcePages = request.chapterInfo.totalPages.coerceAtLeast(toP),
                     sourceImageUrls = request.chapterInfo.images.filter { it.isNotBlank() },
+                    initialLayers = chosenLangs.map { it.code },
                 )
 
                 val chapterUrl = TranslatedChapterStore.chapterUrl(chapterId)
@@ -213,24 +219,28 @@ class MangaBatchTranslateManager(
                     }
 
                     try {
-                        val res = translatorController.translateBitmapDirect(
+                        val res = translatorController.translateBitmapMultiLang(
                             bitmap = bmp,
                             imageKey = imgUrl,
                             referer = refererUrl,
                             s = effectiveSettings,
+                            targetLangs = chosenLangs,
                         )
-                        val transBytes = res.translatedWebp ?: res.originalWebp
-                        chapterStore.appendPage(
+                        val layerMap = chosenLangs.associate { l ->
+                            l.code to (res.renderedByLang[l.code] ?: res.originalWebp)
+                        }
+                        chapterStore.appendPageLayers(
                             chapterId = chapterId,
                             pageNumber = pageNum,
                             origWebp = res.originalWebp,
-                            transWebp = transBytes,
+                            layerWebps = layerMap,
                             width = res.width,
                             height = res.height,
                         )
                         if (!firstCoverSaved) {
                             firstCoverSaved = true
-                            val coverBmp = BitmapFactory.decodeByteArray(transBytes, 0, transBytes.size)
+                            val coverBytes = layerMap[primaryLang.code] ?: res.originalWebp
+                            val coverBmp = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.size)
                             if (coverBmp != null) {
                                 tabGroupRepository.pinViewportPreview(savedTab.id, coverBmp)
                                 coverBmp.recycle()
@@ -283,21 +293,27 @@ class MangaBatchTranslateManager(
         chapterId: String,
         fromPage: Int,
         toPage: Int,
-        targetLangOverride: MangaTargetLang? = null,
+        targetLangsOverride: List<MangaTargetLang>? = null,
     ) {
         val meta = chapterStore.loadMeta(chapterId) ?: return
         batchJob?.cancel()
         pausedFlag.set(false)
 
         val baseSettings = settingsProvider()
-        val chosenLang = targetLangOverride
-            ?: MangaTargetLang.entries.find { it.code == meta.targetLang }
-            ?: baseSettings.mangaTargetLang
-        val effectiveSettings = baseSettings.copy(mangaTargetLang = chosenLang)
+        val chosenLangs = targetLangsOverride?.distinct()?.takeIf { it.isNotEmpty() }
+            ?: meta.availableLayers
+                .filter { it != TranslatedChapterStore.LAYER_ORIG }
+                .mapNotNull { code -> MangaTargetLang.entries.find { it.code == code } }
+                .distinct()
+                .ifEmpty {
+                    listOf(MangaTargetLang.entries.find { it.code == meta.targetLang } ?: baseSettings.mangaTargetLang)
+                }
+        val primaryLang = chosenLangs.first()
+        val effectiveSettings = baseSettings.copy(mangaTargetLang = primaryLang)
         val fromP = fromPage.coerceAtLeast(1)
         val toP = toPage.coerceAtLeast(fromP)
         val totalAdd = (toP - fromP + 1).coerceAtLeast(1)
-        val defaultMs = if (chosenLang == MangaTargetLang.Romaji) 2_500L else DEFAULT_AVG_PAGE_MS
+        val defaultMs = if (chosenLangs == listOf(MangaTargetLang.Romaji)) 2_500L else DEFAULT_AVG_PAGE_MS
 
         _progress.value = BatchTranslateProgress(
             active = true,
@@ -319,7 +335,7 @@ class MangaBatchTranslateManager(
                 val newFrom = minOf(meta.fromPage, fromP)
                 val newTo = maxOf(meta.toPage, toP)
                 val newTotal = maxOf(meta.totalTarget, (meta.pages.map { it.pageNumber }.toSet() + (fromP..toP).toSet()).size)
-                chapterStore.updateChapterLanguageAndRange(chapterId, chosenLang.code, newFrom, newTo, newTotal)
+                chapterStore.updateChapterLanguageAndRange(chapterId, primaryLang.code, newFrom, newTo, newTotal)
                 withContext(Dispatchers.Main) { MangaBatchTranslateService.startSafely(context) }
 
                 var rollingAvgMs = defaultMs
@@ -349,17 +365,21 @@ class MangaBatchTranslateManager(
                     if (imgUrl.isNullOrBlank()) continue
                     val bmp = translatorController.fetchImageBitmap(imgUrl, refererUrl) ?: continue
                     try {
-                        val res = translatorController.translateBitmapDirect(
+                        val res = translatorController.translateBitmapMultiLang(
                             bitmap = bmp,
                             imageKey = imgUrl,
                             referer = refererUrl,
                             s = effectiveSettings,
+                            targetLangs = chosenLangs,
                         )
-                        chapterStore.appendPage(
+                        val layerMap = chosenLangs.associate { l ->
+                            l.code to (res.renderedByLang[l.code] ?: res.originalWebp)
+                        }
+                        chapterStore.appendPageLayers(
                             chapterId = chapterId,
                             pageNumber = pageNum,
                             origWebp = res.originalWebp,
-                            transWebp = res.translatedWebp ?: res.originalWebp,
+                            layerWebps = layerMap,
                             width = res.width,
                             height = res.height,
                         )
@@ -382,7 +402,7 @@ class MangaBatchTranslateManager(
                 withContext(Dispatchers.Main) {
                     MangaBatchTranslateService.notifyCompleted(context, chapterId, meta.title, "Chapter", completedCount)
                 }
-                Log.i(TAG, "Continue DONE chapter=$chapterId added=$completedCount/$totalAdd")
+                Log.i(TAG, "Continue DONE chapter=$chapterId added=$completedCount/$totalAdd langs=${chosenLangs.map { it.code }}")
             } catch (_: CancellationException) {
                 chapterStore.markStatus(chapterId, "cancelled")
                 _progress.value = BatchTranslateProgress()
@@ -395,28 +415,33 @@ class MangaBatchTranslateManager(
     }
 
     /**
-     * Re-translates all saved offline pages in [chapterId] directly from `orig_XXXX.webp`
-     * into [newTargetLang] (`vi` / `en` / `romaji`) without re-downloading images from the web.
+     * Non-destructively translates & ADDS one or more language layers (e.g. `[English]`, `[Romaji]`,
+     * or `[Vietnamese, Romaji]`) directly from saved `orig_XXXX.webp` pages WITHOUT deleting any
+     * existing language layer!
      */
-    fun retranslateChapter(
+    fun addLanguagesToChapter(
         chapterId: String,
-        newTargetLang: MangaTargetLang,
+        langs: List<MangaTargetLang>,
+        switchPrimaryToFirst: Boolean = true,
     ) {
         val meta = chapterStore.loadMeta(chapterId) ?: return
-        if (meta.pages.isEmpty()) return
+        val chosenLangs = langs.distinct()
+        if (meta.pages.isEmpty() || chosenLangs.isEmpty()) return
         batchJob?.cancel()
         pausedFlag.set(false)
 
-        val effectiveSettings = settingsProvider().copy(mangaTargetLang = newTargetLang)
+        val primaryLang = chosenLangs.first()
+        val effectiveSettings = settingsProvider().copy(mangaTargetLang = primaryLang)
         val total = meta.pages.size
-        val defaultMs = if (newTargetLang == MangaTargetLang.Romaji) 2_200L else DEFAULT_AVG_PAGE_MS
+        val defaultMs = if (chosenLangs == listOf(MangaTargetLang.Romaji)) 2_200L else DEFAULT_AVG_PAGE_MS
+        val labelTag = chosenLangs.joinToString("+") { it.code.uppercase() }
 
         _progress.value = BatchTranslateProgress(
             active = true,
             paused = false,
             chapterId = chapterId,
             title = meta.title,
-            groupName = newTargetLang.code.uppercase(),
+            groupName = labelTag,
             completed = 0,
             total = total,
             currentPage = meta.pages.first().pageNumber,
@@ -428,7 +453,6 @@ class MangaBatchTranslateManager(
             var completedCount = 0
             try {
                 chapterStore.markStatus(chapterId, "running")
-                chapterStore.updateChapterLanguageAndRange(chapterId, targetLang = newTargetLang.code)
                 withContext(Dispatchers.Main) { MangaBatchTranslateService.startSafely(context) }
 
                 var rollingAvgMs = defaultMs
@@ -443,16 +467,20 @@ class MangaBatchTranslateManager(
                     val origFile = chapterStore.pageFile(chapterId, page.origFile)
                     val bmp = BitmapFactory.decodeFile(origFile.absolutePath) ?: return@forEachIndexed
                     try {
-                        val res = translatorController.translateBitmapDirect(
+                        val res = translatorController.translateBitmapMultiLang(
                             bitmap = bmp,
-                            imageKey = "${chapterId}_p${page.pageNumber}_${newTargetLang.code}",
+                            imageKey = "${chapterId}_p${page.pageNumber}_${chosenLangs.joinToString("_") { it.code }}",
                             referer = meta.sourceUrl,
                             s = effectiveSettings,
+                            targetLangs = chosenLangs,
                         )
-                        chapterStore.replaceTranslatedPage(
+                        val layerMap = chosenLangs.associate { l ->
+                            l.code to (res.renderedByLang[l.code] ?: res.originalWebp)
+                        }
+                        chapterStore.putPageLayers(
                             chapterId = chapterId,
                             pageNumber = page.pageNumber,
-                            transWebp = res.translatedWebp ?: res.originalWebp,
+                            layerWebps = layerMap,
                         )
                         completedCount++
                         val dt = (System.currentTimeMillis() - pageStart).coerceIn(500L, 120_000L)
@@ -466,21 +494,27 @@ class MangaBatchTranslateManager(
                         bmp.recycle()
                     }
                 }
+                if (switchPrimaryToFirst) {
+                    val prevPrimary = meta.primaryLayer
+                    val nextPrimary = primaryLang.code
+                    val nextSecondary = if (meta.secondaryLayer == nextPrimary) prevPrimary else meta.secondaryLayer
+                    chapterStore.setLayerPair(chapterId, nextPrimary, nextSecondary)
+                }
                 chapterStore.markStatus(chapterId, "done")
-                val ev = BatchCompletionEvent(chapterId, meta.title, newTargetLang.code.uppercase(), completedCount)
+                val ev = BatchCompletionEvent(chapterId, meta.title, labelTag, completedCount)
                 _progress.value = BatchTranslateProgress()
                 _completionNotice.tryEmit(ev)
                 withContext(Dispatchers.Main) {
-                    MangaBatchTranslateService.notifyCompleted(context, chapterId, meta.title, newTargetLang.code.uppercase(), completedCount)
+                    MangaBatchTranslateService.notifyCompleted(context, chapterId, meta.title, labelTag, completedCount)
                 }
-                Log.i(TAG, "Retranslate DONE chapter=$chapterId lang=${newTargetLang.code} pages=$completedCount/$total")
+                Log.i(TAG, "AddLanguages DONE chapter=$chapterId langs=${chosenLangs.map { it.code }} pages=$completedCount/$total")
             } catch (_: CancellationException) {
                 chapterStore.markStatus(chapterId, "cancelled")
                 _progress.value = BatchTranslateProgress()
             } catch (e: Throwable) {
-                Log.e(TAG, "Retranslate failed: ${e.message}", e)
+                Log.e(TAG, "AddLanguages failed: ${e.message}", e)
                 chapterStore.markStatus(chapterId, "error")
-                _progress.value = _progress.value.copy(active = false, error = e.message ?: "Lỗi dịch lại")
+                _progress.value = _progress.value.copy(active = false, error = e.message ?: "Lỗi dịch thêm")
             }
         }
     }

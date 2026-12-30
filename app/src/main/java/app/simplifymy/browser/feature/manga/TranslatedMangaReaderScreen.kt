@@ -70,7 +70,9 @@ import app.simplifymy.browser.components
 import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.PcAiConnectionState
 import app.simplifymy.browser.core.manga.TranslatedChapterPage
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.settings.MangaTargetLang
+import app.simplifymy.browser.ui.component.Toggle
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Haptics
@@ -122,12 +124,24 @@ fun TranslatedMangaReaderScreen(
         if (meta != null) showTranslatedFirst = meta.showTranslatedFirst
     }
 
+    val availableLayers = remember(meta) {
+        meta?.availableLayers?.takeIf { it.isNotEmpty() }
+            ?: listOf(TranslatedChapterStore.LAYER_ORIG, meta?.targetLang ?: TranslatedChapterStore.LAYER_VI).distinct()
+    }
+    val primaryLayer = remember(meta, availableLayers) {
+        meta?.primaryLayer?.takeIf { it in availableLayers } ?: meta?.targetLang ?: TranslatedChapterStore.LAYER_VI
+    }
+    val secondaryLayer = remember(meta, availableLayers) {
+        meta?.secondaryLayer?.takeIf { it in availableLayers } ?: TranslatedChapterStore.LAYER_ORIG
+    }
+
     var holdingPage by remember { mutableStateOf<Int?>(null) }
     var showControls by remember { mutableStateOf(true) }
     var cleanReadingMode by remember { mutableStateOf(false) }
     var showReaderMenu by remember { mutableStateOf(false) }
     var showContinueDialog by remember { mutableStateOf(false) }
-    var showRetranslateDialog by remember { mutableStateOf(false) }
+    var showAddLanguageDialog by remember { mutableStateOf(false) }
+    var showLayerPairDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(showControls, cleanReadingMode) {
         onControlsVisibleChanged(showControls && !cleanReadingMode)
@@ -237,16 +251,18 @@ fun TranslatedMangaReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 items(pages, key = { it.pageNumber }) { page ->
-                    val showTranslated = if (holdingPage == page.pageNumber) !showTranslatedFirst else showTranslatedFirst
-                    val file = remember(chapterId, page, showTranslated) {
-                        chapterStore.pageFile(chapterId, if (showTranslated) page.transFile else page.origFile)
+                    val showingPrimary = if (holdingPage == page.pageNumber) !showTranslatedFirst else showTranslatedFirst
+                    val activeLayer = if (showingPrimary) primaryLayer else secondaryLayer
+                    val fileName = page.fileForLayer(activeLayer) ?: page.fileForLayer(primaryLayer) ?: page.origFile
+                    val file = remember(chapterId, page, fileName) {
+                        chapterStore.pageFile(chapterId, fileName)
                     }
                     ReaderPageItem(
                         page = page,
                         file = file,
                         storeVersion = storeVersion,
                         isWideScreen = isWideScreen,
-                        showTranslated = showTranslated,
+                        activeLayerLabel = layerShortLabel(activeLayer),
                         isPeeking = holdingPage == page.pageNumber,
                         bmpCache = bmpCache,
                         maxDecodeWidthPx = maxDecodeWidthPx,
@@ -354,7 +370,7 @@ fun TranslatedMangaReaderScreen(
                             softWrap = false,
                         )
                     }
-                    // Default view switch: Translated | Original
+                    // Default view switch: primaryLayer | secondaryLayer (e.g. Tiếng Việt | Ảnh gốc, or Tiếng Việt | Romaji)
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -363,7 +379,7 @@ fun TranslatedMangaReaderScreen(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         ReaderModePill(
-                            label = stringResource(R.string.manga_reader_mode_translated),
+                            label = layerShortLabel(primaryLayer),
                             selected = showTranslatedFirst,
                             onClick = {
                                 Haptics.click(context)
@@ -372,7 +388,7 @@ fun TranslatedMangaReaderScreen(
                             },
                         )
                         ReaderModePill(
-                            label = stringResource(R.string.manga_reader_mode_original),
+                            label = layerShortLabel(secondaryLayer),
                             selected = !showTranslatedFirst,
                             onClick = {
                                 Haptics.click(context)
@@ -422,12 +438,22 @@ fun TranslatedMangaReaderScreen(
                                     icon = BrowserIcons.Download,
                                 )
                             }
-                            if (pages.isNotEmpty()) {
+                            if (pages.isNotEmpty() && availableLayers.size >= 2) {
                                 MenuRow(
-                                    label = stringResource(R.string.manga_reader_retranslate_menu),
+                                    label = stringResource(R.string.manga_reader_layer_pair_menu),
                                     onClick = {
                                         showReaderMenu = false
-                                        showRetranslateDialog = true
+                                        showLayerPairDialog = true
+                                    },
+                                    icon = BrowserIcons.Folder,
+                                )
+                            }
+                            if (pages.isNotEmpty()) {
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_add_lang_menu),
+                                    onClick = {
+                                        showReaderMenu = false
+                                        showAddLanguageDialog = true
                                     },
                                     icon = BrowserIcons.Translate,
                                 )
@@ -552,6 +578,8 @@ fun TranslatedMangaReaderScreen(
             val defaultEnd = if (meta.totalSourcePages >= nextStart) meta.totalSourcePages else nextStart + 4
             var fromText by remember { mutableStateOf(nextStart.toString()) }
             var toText by remember { mutableStateOf(defaultEnd.toString()) }
+            val hasRomaji = TranslatedChapterStore.LAYER_ROMAJI in availableLayers
+            var alsoRomaji by remember { mutableStateOf(hasRomaji) }
             BrowserDialog(
                 title = stringResource(R.string.manga_reader_continue_translate),
                 onDismiss = { showContinueDialog = false },
@@ -559,41 +587,141 @@ fun TranslatedMangaReaderScreen(
                 onConfirm = {
                     val f = fromText.toIntOrNull()?.coerceAtLeast(1) ?: nextStart
                     val t = toText.toIntOrNull()?.coerceAtLeast(f) ?: f
-                    context.components.mangaBatchTranslator.continueChapter(chapterId, f, t)
+                    val baseLangs = availableLayers
+                        .filter { it != TranslatedChapterStore.LAYER_ORIG && it != TranslatedChapterStore.LAYER_ROMAJI }
+                        .mapNotNull { code -> MangaTargetLang.entries.find { it.code == code } }
+                    val finalLangs = buildList {
+                        addAll(baseLangs)
+                        if (alsoRomaji) add(MangaTargetLang.Romaji)
+                    }.distinct().ifEmpty {
+                        listOf(MangaTargetLang.entries.find { it.code == meta.targetLang } ?: MangaTargetLang.Vietnamese)
+                    }
+                    context.components.mangaBatchTranslator.continueChapter(chapterId, f, t, finalLangs)
                     showContinueDialog = false
                 },
                 dismissLabel = stringResource(R.string.action_cancel),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = fromText,
-                        onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
-                        label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = toText,
-                        onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
-                        label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = fromText,
+                            onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
+                            label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = toText,
+                            onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
+                            label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (!hasRomaji) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.manga_include_romaji_label),
+                                style = BrowserTheme.type.meta,
+                                color = BrowserTheme.colors.text,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            Toggle(checked = alsoRomaji, onCheckedChange = { alsoRomaji = it })
+                        }
+                    }
                 }
             }
         }
 
-        if (showRetranslateDialog) {
+        if (showLayerPairDialog) {
+            var chosenPrimary by remember(primaryLayer) { mutableStateOf(primaryLayer) }
+            var chosenSecondary by remember(secondaryLayer) { mutableStateOf(secondaryLayer) }
             BrowserDialog(
-                title = stringResource(R.string.manga_reader_retranslate_menu),
-                onDismiss = { showRetranslateDialog = false },
+                title = stringResource(R.string.manga_reader_layer_pair_title),
+                onDismiss = { showLayerPairDialog = false },
+                confirmLabel = stringResource(R.string.action_save),
+                onConfirm = {
+                    Haptics.click(context)
+                    chapterStore.setLayerPair(chapterId, chosenPrimary, chosenSecondary)
+                    showTranslatedFirst = true
+                    showLayerPairDialog = false
+                },
+                dismissLabel = stringResource(R.string.action_cancel),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.manga_reader_primary_layer),
+                        style = BrowserTheme.type.label,
+                        color = BrowserTheme.colors.text,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        availableLayers.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                pair.forEach { layer ->
+                                    LayerChoiceChip(
+                                        label = layerShortLabel(layer),
+                                        selected = chosenPrimary == layer,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Haptics.tick(context)
+                                        chosenPrimary = layer
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.manga_reader_secondary_layer),
+                        style = BrowserTheme.type.label,
+                        color = BrowserTheme.colors.text,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        availableLayers.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                pair.forEach { layer ->
+                                    LayerChoiceChip(
+                                        label = layerShortLabel(layer),
+                                        selected = chosenSecondary == layer,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Haptics.tick(context)
+                                        chosenSecondary = layer
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showAddLanguageDialog) {
+            BrowserDialog(
+                title = stringResource(R.string.manga_reader_add_lang_menu),
+                onDismiss = { showAddLanguageDialog = false },
                 confirmLabel = stringResource(R.string.action_done),
-                onConfirm = { showRetranslateDialog = false },
+                onConfirm = { showAddLanguageDialog = false },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MangaTargetLang.entries.forEach { lang ->
+                    Text(
+                        text = stringResource(R.string.manga_reader_add_lang_hint),
+                        style = BrowserTheme.type.meta,
+                        color = BrowserTheme.colors.textMuted,
+                    )
+                    val options = listOf(
+                        Triple(stringResource(R.string.manga_lang_vi), listOf(MangaTargetLang.Vietnamese), TranslatedChapterStore.LAYER_VI in availableLayers),
+                        Triple(stringResource(R.string.manga_lang_en), listOf(MangaTargetLang.English), TranslatedChapterStore.LAYER_EN in availableLayers),
+                        Triple(stringResource(R.string.manga_lang_romaji), listOf(MangaTargetLang.Romaji), TranslatedChapterStore.LAYER_ROMAJI in availableLayers),
+                        Triple(stringResource(R.string.manga_lang_vi_plus_romaji), listOf(MangaTargetLang.Vietnamese, MangaTargetLang.Romaji), false),
+                        Triple(stringResource(R.string.manga_lang_en_plus_romaji), listOf(MangaTargetLang.English, MangaTargetLang.Romaji), false),
+                    )
+                    options.forEach { (label, langs, exists) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -601,28 +729,72 @@ fun TranslatedMangaReaderScreen(
                                 .background(BrowserTheme.colors.surface)
                                 .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                                     Haptics.click(context)
-                                    showRetranslateDialog = false
-                                    context.components.mangaBatchTranslator.retranslateChapter(chapterId, lang)
+                                    showAddLanguageDialog = false
+                                    context.components.mangaBatchTranslator.addLanguagesToChapter(chapterId, langs)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = stringResource(lang.labelRes),
+                                text = label,
                                 style = BrowserTheme.type.body,
                                 color = BrowserTheme.colors.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
                             )
-                            if (meta?.targetLang == lang.code) {
-                                Text("✓", color = BrowserTheme.colors.accent, style = BrowserTheme.type.label)
-                            }
+                            Text(
+                                text = stringResource(
+                                    if (exists) R.string.manga_layer_exists_update
+                                    else R.string.manga_layer_add_new,
+                                ),
+                                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (exists) BrowserTheme.colors.textMuted else BrowserTheme.colors.accent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun layerShortLabel(code: String): String = when (code) {
+    TranslatedChapterStore.LAYER_ORIG -> stringResource(R.string.manga_reader_mode_original)
+    TranslatedChapterStore.LAYER_VI -> stringResource(R.string.manga_layer_vi_short)
+    TranslatedChapterStore.LAYER_EN -> stringResource(R.string.manga_layer_en_short)
+    TranslatedChapterStore.LAYER_ROMAJI -> "Romaji"
+    else -> stringResource(R.string.manga_reader_mode_translated)
+}
+
+@Composable
+private fun LayerChoiceChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) colors.accent else colors.surface)
+            .tactilePress(scaleDown = 0.94f, hapticOnClick = false, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = BrowserTheme.type.meta.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = if (selected) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -657,7 +829,7 @@ private fun ReaderPageItem(
     file: File,
     storeVersion: Int,
     isWideScreen: Boolean,
-    showTranslated: Boolean,
+    activeLayerLabel: String,
     isPeeking: Boolean,
     bmpCache: LruCache<String, Bitmap>,
     maxDecodeWidthPx: Int,
@@ -784,10 +956,7 @@ private fun ReaderPageItem(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = stringResource(
-                        if (showTranslated) R.string.manga_reader_mode_translated
-                        else R.string.manga_reader_mode_original,
-                    ),
+                    text = activeLayerLabel,
                     style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,

@@ -36,8 +36,10 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.previews.PreviewHydrator
+import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.Haptics
+import app.simplifymy.browser.ui.component.Toggle
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import java.util.Locale
@@ -46,7 +48,14 @@ import java.util.Locale
 fun BatchMangaTranslateSheet(
     chapterInfo: MangaTranslatorController.ChapterInspectInfo,
     groups: List<TabGroupSummary>,
-    onStart: (fromPage: Int, toPage: Int, existingGroupId: String?, newGroupName: String?) -> Unit,
+    initialTargetLang: MangaTargetLang = MangaTargetLang.Vietnamese,
+    onStart: (
+        fromPage: Int,
+        toPage: Int,
+        existingGroupId: String?,
+        newGroupName: String?,
+        targetLangs: List<MangaTargetLang>,
+    ) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -59,15 +68,26 @@ fun BatchMangaTranslateSheet(
 
     var fromText by remember(chapterInfo) { mutableStateOf("1") }
     var toText by remember(chapterInfo) { mutableStateOf(defaultTo.toString()) }
+    var selectedLang by remember(initialTargetLang) { mutableStateOf(initialTargetLang) }
+    var includeRomaji by remember { mutableStateOf(false) }
     var selectedGroupId by remember(groups) { mutableStateOf(groups.firstOrNull()?.group?.id) }
     var creatingNewGroup by remember(groups) { mutableStateOf(groups.isEmpty()) }
     var newGroupName by remember { mutableStateOf("") }
+
+    val targetLangs = remember(selectedLang, includeRomaji) {
+        if (selectedLang != MangaTargetLang.Romaji && includeRomaji) {
+            listOf(selectedLang, MangaTargetLang.Romaji)
+        } else {
+            listOf(selectedLang)
+        }
+    }
 
     val fromVal = fromText.toIntOrNull()?.coerceAtLeast(1) ?: 1
     val toVal = toText.toIntOrNull()?.coerceAtLeast(fromVal) ?: fromVal
     val count = (toVal - fromVal + 1).coerceAtLeast(1)
     val isVi = Locale.getDefault().language == "vi"
-    val etaText = PreviewHydrator.formatEta(count * 16_000L, isVi)
+    val perPageMs = if (selectedLang == MangaTargetLang.Romaji) 2_500L else if (includeRomaji) 17_000L else 16_000L
+    val etaText = PreviewHydrator.formatEta(count * perPageMs, isVi)
 
     val canStart = if (creatingNewGroup) newGroupName.trim().isNotEmpty() else selectedGroupId != null
 
@@ -83,6 +103,7 @@ fun BatchMangaTranslateSheet(
                     toVal,
                     if (creatingNewGroup) null else selectedGroupId,
                     if (creatingNewGroup) newGroupName.trim() else null,
+                    targetLangs,
                 )
             }
         },
@@ -105,6 +126,57 @@ fun BatchMangaTranslateSheet(
                 style = BrowserTheme.type.meta,
                 color = colors.accent,
             )
+
+            // Language selector + optional simultaneous Romaji layer
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MangaTargetLang.entries.forEach { lang ->
+                    val chosen = selectedLang == lang
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (chosen) colors.accent else colors.surface)
+                            .tactilePress(scaleDown = 0.94f, hapticOnClick = false) {
+                                Haptics.tick(context)
+                                selectedLang = lang
+                            }
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(lang.labelRes),
+                            style = BrowserTheme.type.meta.copy(fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium),
+                            color = if (chosen) colors.onAccent else colors.text,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (selectedLang != MangaTargetLang.Romaji) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.manga_include_romaji_label),
+                        style = BrowserTheme.type.meta,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Toggle(
+                        checked = includeRomaji,
+                        onCheckedChange = { includeRomaji = it },
+                    )
+                }
+            }
 
             // Quick range presets
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,7 +229,7 @@ fun BatchMangaTranslateSheet(
             )
 
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(groups, key = { it.group.id }) { summary ->
@@ -172,7 +244,8 @@ fun BatchMangaTranslateSheet(
                                 color = if (chosen) colors.accent else Color.Transparent,
                                 shape = RoundedCornerShape(10.dp),
                             )
-                            .tactilePress(scaleDown = 0.96f) {
+                            .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
+                                Haptics.tick(context)
                                 creatingNewGroup = false
                                 selectedGroupId = summary.group.id
                             }
@@ -204,7 +277,10 @@ fun BatchMangaTranslateSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (creatingNewGroup) colors.accent.copy(alpha = 0.16f) else colors.surface)
-                            .tactilePress(scaleDown = 0.96f) { creatingNewGroup = true }
+                            .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
+                                Haptics.tick(context)
+                                creatingNewGroup = true
+                            }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

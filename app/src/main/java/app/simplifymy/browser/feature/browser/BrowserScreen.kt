@@ -1106,7 +1106,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 BatchMangaTranslateSheet(
                     chapterInfo = info,
                     groups = groups,
-                    onStart = { fromP, toP, existingGroupId, newGroupName ->
+                    initialTargetLang = context.components.currentSettings.value.mangaTargetLang,
+                    onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs ->
                         batchSheetInfo = null
                         val count = (toP - fromP + 1).coerceAtLeast(1)
                         if (existingGroupId != null) {
@@ -1120,6 +1121,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     toPage = toP,
                                     targetGroupId = existingGroupId,
                                     targetGroupName = gName,
+                                    targetLangs = targetLangs,
                                 ),
                             )
                             notice = Notice(context.getString(R.string.manga_batch_started_toast, count, gName))
@@ -1134,6 +1136,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         toPage = toP,
                                         targetGroupId = created.id,
                                         targetGroupName = created.name,
+                                        targetLangs = targetLangs,
                                     ),
                                 )
                                 notice = Notice(context.getString(R.string.manga_batch_started_toast, count, created.name))

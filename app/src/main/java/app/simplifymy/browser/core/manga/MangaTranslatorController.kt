@@ -137,6 +137,7 @@ class MangaTranslatorController(
                     prev.mangaGeminiModel != next.mangaGeminiModel ||
                     prev.mangaCustomEndpoint != next.mangaCustomEndpoint ||
                     prev.mangaCustomModel != next.mangaCustomModel ||
+                    prev.mangaCustomPrompt != next.mangaCustomPrompt ||
                     prev.mangaTranslateNoBubble != next.mangaTranslateNoBubble ||
                     prev.mangaVisionContext != next.mangaVisionContext ||
                     prev.mangaCrossPageContext != next.mangaCrossPageContext ||
@@ -317,6 +318,15 @@ class MangaTranslatorController(
         val elapsedMs: Long,
     )
 
+    data class DirectMultiLangResult(
+        val originalWebp: ByteArray,
+        val renderedByLang: Map<String, ByteArray>,
+        val width: Int,
+        val height: Int,
+        val clusterCount: Int,
+        val elapsedMs: Long,
+    )
+
     suspend fun inspectActiveChapter(): ChapterInspectInfo? {
         val port = connectedPort ?: return null
         val reqId = "insp_${inspectSeq.incrementAndGet()}_${System.currentTimeMillis()}"
@@ -358,59 +368,101 @@ class MangaTranslatorController(
         imageKey: String,
         referer: String?,
         s: BrowserSettings,
-    ): DirectTranslationResult = withContext(Dispatchers.Default) {
+    ): DirectTranslationResult {
+        val multi = translateBitmapMultiLang(bitmap, imageKey, referer, s, listOf(s.mangaTargetLang))
+        return DirectTranslationResult(
+            originalWebp = multi.originalWebp,
+            translatedWebp = multi.renderedByLang[s.mangaTargetLang.code],
+            width = multi.width,
+            height = multi.height,
+            clusterCount = multi.clusterCount,
+            elapsedMs = multi.elapsedMs,
+        )
+    }
+
+    /**
+     * Runs OCR & clustering ONCE per page, then translates and renders every requested language
+     * (e.g. `[Vietnamese, Romaji]` or `[English, Romaji]`) without paying OCR cost twice!
+     */
+    suspend fun translateBitmapMultiLang(
+        bitmap: Bitmap,
+        imageKey: String,
+        referer: String?,
+        s: BrowserSettings,
+        targetLangs: List<app.simplifymy.browser.core.settings.MangaTargetLang>,
+    ): DirectMultiLangResult = withContext(Dispatchers.Default) {
         val t0 = System.currentTimeMillis()
         val origWebp = encodeWebp(bitmap)
         val width = bitmap.width
         val height = bitmap.height
+        val langs = targetLangs.distinct().ifEmpty { listOf(s.mangaTargetLang) }
 
-        val (ocrPage, pixels, sampler) = runOcrAndSampler(bitmap, s)
+        val (ocrPage, _, sampler) = runOcrAndSampler(bitmap, s)
         val clusters = buildClusters(ocrPage, sampler, s)
         if (clusters.isEmpty()) {
-            return@withContext DirectTranslationResult(origWebp, null, width, height, 0, System.currentTimeMillis() - t0)
+            return@withContext DirectMultiLangResult(origWebp, emptyMap(), width, height, 0, System.currentTimeMillis() - t0)
         }
 
         val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
         _activeSeriesKey.value = seriesKey
-        val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
-        val batch = translator.translateBatch(
-            clusters = clusters,
-            targetLang = s.mangaTargetLang,
-            engineMode = s.mangaEngineMode,
-            geminiApiKey = s.mangaGeminiApiKey,
-            geminiModel = s.mangaGeminiModel,
-            customEndpoint = s.mangaCustomEndpoint,
-            customModel = s.mangaCustomModel,
-            pageBitmap = bitmap,
-            storyContextPrompt = ctxPrompt,
-            useVisionContext = s.mangaVisionContext,
-            onDeviceModel = s.mangaOnDeviceModel,
-            onDeviceUseVision = s.mangaOnDeviceVision,
-            pronounStyle = s.mangaPronounStyle,
-            wantContextUpdate = s.mangaCrossPageContext,
-            preferPcWhenOnline = s.mangaPreferPcWhenOnline,
-        )
-        val translatedItems = clusters.mapNotNull { c ->
-            val rawTr = batch.translations[c.id]?.trim()
-            if (rawTr.isNullOrEmpty()) null
-            else TranslatedCluster(c, MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang))
+        val renderedByLang = LinkedHashMap<String, ByteArray>()
+        var maxClusterCount = 0
+
+        for (lang in langs) {
+            val isRomaji = lang == app.simplifymy.browser.core.settings.MangaTargetLang.Romaji
+            val ctxPrompt = if (!isRomaji && s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
+            val batch = llmRequestMutex.withLock {
+                translator.translateBatch(
+                    clusters = clusters,
+                    targetLang = lang,
+                    engineMode = s.mangaEngineMode,
+                    geminiApiKey = s.mangaGeminiApiKey,
+                    geminiModel = s.mangaGeminiModel,
+                    customEndpoint = s.mangaCustomEndpoint,
+                    customModel = s.mangaCustomModel,
+                    pageBitmap = bitmap,
+                    storyContextPrompt = ctxPrompt,
+                    useVisionContext = s.mangaVisionContext,
+                    onDeviceModel = s.mangaOnDeviceModel,
+                    onDeviceUseVision = s.mangaOnDeviceVision,
+                    pronounStyle = s.mangaPronounStyle,
+                    wantContextUpdate = !isRomaji && s.mangaCrossPageContext,
+                    preferPcWhenOnline = s.mangaPreferPcWhenOnline,
+                    customPrompt = s.mangaCustomPrompt,
+                )
+            }
+            val translatedItems = clusters.mapNotNull { c ->
+                val rawTr = batch.translations[c.id]?.trim()
+                if (rawTr.isNullOrEmpty()) null
+                else {
+                    val clean = if (isRomaji) rawTr else {
+                        MangaTextTranslator.enforceSenseiRule(
+                            c.text,
+                            MangaTextTranslator.sanitizeCjkLeak(rawTr, lang),
+                            lang,
+                        )
+                    }
+                    TranslatedCluster(c, clean)
+                }
+            }
+            if (!isRomaji && s.mangaCrossPageContext && (batch.contextUpdate != null || translatedItems.isNotEmpty())) {
+                storyContext.recordUpdate(seriesKey, batch.contextUpdate, translatedItems.map { it.translatedText })
+                _storyMemoryVersion.value++
+            }
+            if (translatedItems.isNotEmpty()) {
+                maxClusterCount = maxOf(maxClusterCount, translatedItems.size)
+                val rendered = cleanerAndTypesetter.render(bitmap, translatedItems, ocrPage.segMask)
+                renderedByLang[lang.code] = encodeWebp(rendered)
+                rendered.recycle()
+            }
         }
-        if (s.mangaCrossPageContext && (batch.contextUpdate != null || translatedItems.isNotEmpty())) {
-            storyContext.recordUpdate(seriesKey, batch.contextUpdate, translatedItems.map { it.translatedText })
-            _storyMemoryVersion.value++
-        }
-        if (translatedItems.isEmpty()) {
-            return@withContext DirectTranslationResult(origWebp, null, width, height, 0, System.currentTimeMillis() - t0)
-        }
-        val rendered = cleanerAndTypesetter.render(bitmap, translatedItems, ocrPage.segMask)
-        val transWebp = encodeWebp(rendered)
-        rendered.recycle()
-        DirectTranslationResult(
+
+        DirectMultiLangResult(
             originalWebp = origWebp,
-            translatedWebp = transWebp,
+            renderedByLang = renderedByLang,
             width = width,
             height = height,
-            clusterCount = translatedItems.size,
+            clusterCount = maxClusterCount,
             elapsedMs = System.currentTimeMillis() - t0,
         )
     }
@@ -595,6 +647,7 @@ class MangaTranslatorController(
             append('|').append(s.mangaGeminiModel.apiModel)
             append('|').append(s.mangaCustomEndpoint)
             append('|').append(s.mangaCustomModel)
+            append('|').append(s.mangaCustomPrompt.hashCode())
             append('|').append(s.mangaTranslateNoBubble)
             append('|').append(s.mangaVisionContext)
             append('|').append(s.mangaCrossPageContext)
@@ -898,6 +951,7 @@ class MangaTranslatorController(
                     pronounStyle = s.mangaPronounStyle,
                     wantContextUpdate = s.mangaCrossPageContext,
                     preferPcWhenOnline = s.mangaPreferPcWhenOnline,
+                    customPrompt = s.mangaCustomPrompt,
                     onStatus = { st -> if (!isPrefetch) _status.value = st },
                 )
             }

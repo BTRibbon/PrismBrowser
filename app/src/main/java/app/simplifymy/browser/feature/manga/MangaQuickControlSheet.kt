@@ -76,6 +76,7 @@ fun MangaQuickControlSheet(
         context.components.mangaTranslator.activeStoryStats()
     }
     var expandLog by remember { mutableStateOf(false) }
+    var editingCustomPrompt by remember { mutableStateOf(false) }
 
     BrowserDialog(
         title = stringResource(R.string.manga_quick_title),
@@ -351,7 +352,56 @@ fun MangaQuickControlSheet(
                 }
             }
 
-            // 6. Toggles & Persistent Series Story Memory
+            // 6. Custom Prompt + Toggles & Persistent Series Story Memory
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .tactilePress(scaleDown = 0.97f, hapticOnClick = false) {
+                        Haptics.tick(context)
+                        editingCustomPrompt = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.setting_manga_custom_prompt),
+                        style = BrowserTheme.type.label,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = settings.mangaCustomPrompt.ifBlank {
+                            stringResource(R.string.setting_manga_custom_prompt_empty)
+                        },
+                        style = BrowserTheme.type.meta,
+                        color = if (settings.mangaCustomPrompt.isNotBlank()) colors.accent else colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.background)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (settings.mangaCustomPrompt.isNotBlank()) R.string.manga_prompt_edit
+                            else R.string.manga_prompt_add,
+                        ),
+                        style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.accent,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -596,6 +646,90 @@ fun MangaQuickControlSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if (editingCustomPrompt) {
+        MangaCustomPromptDialog(
+            initialPrompt = settings.mangaCustomPrompt,
+            onDismiss = { editingCustomPrompt = false },
+            onSave = { nextPrompt ->
+                scope.launch { settingsRepo.setMangaCustomPrompt(nextPrompt) }
+                editingCustomPrompt = false
+            },
+        )
+    }
+}
+
+@Composable
+internal fun MangaCustomPromptDialog(
+    initialPrompt: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = BrowserTheme.colors
+    var draft by remember(initialPrompt) { mutableStateOf(initialPrompt) }
+    BrowserDialog(
+        title = stringResource(R.string.setting_manga_custom_prompt),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_save),
+        onConfirm = {
+            Haptics.click(context)
+            onSave(draft.trim())
+        },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.setting_manga_custom_prompt_hint),
+                style = BrowserTheme.type.meta,
+                color = colors.textMuted,
+            )
+            androidx.compose.material3.OutlinedTextField(
+                value = draft,
+                onValueChange = { if (it.length <= 800) draft = it },
+                placeholder = {
+                    Text(
+                        stringResource(R.string.manga_custom_prompt_placeholder),
+                        style = BrowserTheme.type.meta,
+                    )
+                },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "${draft.length}/800",
+                    style = BrowserTheme.type.meta,
+                    color = colors.textFaint,
+                )
+                if (draft.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.surface)
+                            .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
+                                Haptics.tick(context)
+                                draft = ""
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.manga_custom_prompt_clear),
+                            style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }

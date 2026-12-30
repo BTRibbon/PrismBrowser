@@ -206,6 +206,32 @@ class MangaTextTranslatorTest {
             app.simplifymy.browser.core.settings.MangaPronounStyle.EmAnh,
         )
         assertTrue(emAnh.contains("em/anh"))
+        assertTrue(emAnh.contains("KHÔNG TỰ THÊM XƯNG HÔ"))
+        assertTrue(emAnh.contains("Đã làm gì rồi vậy?"))
+    }
+
+    @Test
+    fun injectsCustomPromptAndPreservesNoInventedPronounsRule() {
+        val vi = MangaTextTranslator.buildVisionFastPipeSystemPrompt(
+            targetLang = app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+            customPrompt = "  Saki là học sinh nghiêm túc, luôn giữ tên Kurumi.  ",
+        )
+        assertTrue(vi.contains("HƯỚNG DẪN TÙY CHỈNH"))
+        assertTrue(vi.contains("Saki là học sinh nghiêm túc, luôn giữ tên Kurumi."))
+        assertTrue(vi.contains("KHÔNG TỰ THÊM XƯNG HÔ"))
+
+        val en = MangaTextTranslator.buildFastPipeSystemPrompt(
+            targetLang = app.simplifymy.browser.core.settings.MangaTargetLang.English,
+            customPrompt = "Keep FOX Squad capitalized.",
+        )
+        assertTrue(en.contains("USER CUSTOM TRANSLATION INSTRUCTIONS"))
+        assertTrue(en.contains("Keep FOX Squad capitalized."))
+
+        val blank = MangaTextTranslator.buildFastPipeSystemPrompt(
+            targetLang = app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+            customPrompt = "   ",
+        )
+        assertTrue(!blank.contains("HƯỚNG DẪN TÙY CHỈNH"))
     }
 
     @Test
