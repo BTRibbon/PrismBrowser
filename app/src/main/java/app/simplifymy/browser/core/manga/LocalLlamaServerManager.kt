@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,7 +23,12 @@ import java.net.URL
  */
 class LocalLlamaServerManager(private val context: Context) {
 
+    enum class ServerRunState { Stopped, Starting, Running }
+
     private val mutex = Mutex()
+
+    private val _runState = MutableStateFlow(ServerRunState.Stopped)
+    val runState: StateFlow<ServerRunState> = _runState.asStateFlow()
 
     @Volatile
     private var process: Process? = null
@@ -84,6 +92,8 @@ class LocalLlamaServerManager(private val context: Context) {
             "--flash-attn", "on",
             "-b", "512",
             "-ub", "256",
+            "-ctk", "q8_0",
+            "-ctv", "q8_0",
         )
         if (useMmproj) {
             cmd += listOf("--mmproj", mmprojFile!!.absolutePath)
@@ -91,6 +101,7 @@ class LocalLlamaServerManager(private val context: Context) {
 
         Log.i(TAG, "Starting on-device llama-server: ${cmd.joinToString(" ")}")
         lastError = ""
+        _runState.value = ServerRunState.Starting
 
         val pb = ProcessBuilder(cmd)
             .directory(context.filesDir)
@@ -103,22 +114,30 @@ class LocalLlamaServerManager(private val context: Context) {
 
         // Drain stdout/stderr on daemon thread so pipe buffer never stalls
         Thread({
-            runCatching {
-                BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val l = line ?: continue
-                        if (l.contains("error", ignoreCase = true) ||
-                            l.contains("failed", ignoreCase = true) ||
-                            l.contains("listening", ignoreCase = true) ||
-                            l.contains("loaded", ignoreCase = true)
-                        ) {
-                            Log.i(TAG, l.take(300))
-                            if (l.contains("error", ignoreCase = true) || l.contains("failed", ignoreCase = true)) {
-                                lastError = l.take(240)
+            try {
+                runCatching {
+                    BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            val l = line ?: continue
+                            if (l.contains("error", ignoreCase = true) ||
+                                l.contains("failed", ignoreCase = true) ||
+                                l.contains("listening", ignoreCase = true) ||
+                                l.contains("loaded", ignoreCase = true)
+                            ) {
+                                Log.i(TAG, l.take(300))
+                                if (l.contains("error", ignoreCase = true) || l.contains("failed", ignoreCase = true)) {
+                                    lastError = l.take(240)
+                                }
                             }
                         }
                     }
+                }
+            } finally {
+                if (process === proc) {
+                    process = null
+                    loadedKey = ""
+                    _runState.value = ServerRunState.Stopped
                 }
             }
         }, "prism-llama-log").apply {
@@ -136,6 +155,7 @@ class LocalLlamaServerManager(private val context: Context) {
             }
             if (isHealthy()) {
                 lastUsedMs = System.currentTimeMillis()
+                _runState.value = ServerRunState.Running
                 Log.i(TAG, "On-device llama-server READY on $HOST:$PORT")
                 return@withLock endpointUrl()
             }
@@ -168,16 +188,20 @@ class LocalLlamaServerManager(private val context: Context) {
     }
 
     fun stopAsync() {
-        val p = process ?: return
+        val p = process
         process = null
         loadedKey = ""
-        runCatching { p.destroy() }
+        _runState.value = ServerRunState.Stopped
+        if (p != null) {
+            runCatching { p.destroy() }
+        }
     }
 
     private fun stopLocked() {
         val p = process
         process = null
         loadedKey = ""
+        _runState.value = ServerRunState.Stopped
         if (p != null) {
             runCatching {
                 p.destroy()
@@ -209,6 +233,6 @@ class LocalLlamaServerManager(private val context: Context) {
         const val HOST = "127.0.0.1"
         const val PORT = 18765
         private const val START_TIMEOUT_MS = 90_000L
-        private const val IDLE_STOP_MS = 5 * 60_000L
+        private const val IDLE_STOP_MS = 2 * 60_000L
     }
 }

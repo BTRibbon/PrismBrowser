@@ -319,10 +319,21 @@
 
     <!-- Dịch Manga Tiếng Nhật Tức Thì Native -->
     <string name="menu_manga_translate">Dịch Manga tức thì</string>
+    <string name="menu_manga_unload_ai">Tắt AI &amp; giải phóng RAM</string>
+    <string name="manga_ai_state_running">AI đang chạy</string>
+    <string name="manga_ai_state_starting">Đang nạp AI…</string>
+    <string name="manga_ai_state_stopped">Đã tắt (0 MB RAM)</string>
     <string name="section_manga_translate">Dịch Manga</string>
     <string name="setting_manga_enable">Dịch tiếng Nhật tức thì</string>
     <string name="setting_manga_enable_hint">Tự dịch bóng thoại &amp; chữ ngoài khung (nhấn giữ ảnh để xem bản gốc)</string>
     <string name="setting_manga_target_lang">Ngôn ngữ đích</string>
+    <string name="setting_manga_pronoun_style">Xưng hô (私 / あなた)</string>
+    <string name="setting_manga_pronoun_style_hint">Tự suy luận theo quan hệ nhân vật &amp; nhớ xuyên trang, hoặc cố định cặp xưng hô</string>
+    <string name="manga_pronoun_auto">Tự động theo ngữ cảnh</string>
+    <string name="manga_pronoun_em_anh">Em / Anh (Tình cảm · Ecchi)</string>
+    <string name="manga_pronoun_em_sensei">Em / Sensei (Học trò – Sensei)</string>
+    <string name="manga_pronoun_to_cau">Tớ / Cậu (Bạn bè · Học đường)</string>
+    <string name="manga_pronoun_toi_cau">Tôi / Cậu (Trung tính · Hành động)</string>
     <string name="manga_lang_vi">Tiếng Việt</string>
     <string name="manga_lang_en">English</string>
     <string name="setting_manga_engine">Bộ máy dịch</string>
@@ -342,8 +353,11 @@
     <string name="manga_ondevice_ready">Sẵn sàng (%1$d MB)</string>
     <string name="manga_ondevice_missing_llm">Thiếu file LLM</string>
     <string name="manga_ondevice_not_downloaded">Chạm để tải</string>
-    <string name="manga_ondevice_ready_hint">Comic Text Detector + Manga-OCR INT8 + Qwen 3.5 Uncensored đã sẵn sàng</string>
-    <string name="manga_ondevice_download_hint">Tải CTD + Manga-OCR (211 MB) + Qwen 3.5 Uncensored GGUF</string>
+    <string name="manga_ondevice_ready_hint">Comic Text Detector + Manga-OCR INT8 + AI không kiểm duyệt đã sẵn sàng</string>
+    <string name="manga_ondevice_download_hint">Tải CTD + Manga-OCR (211 MB) + mô hình AI không kiểm duyệt GGUF</string>
+    <string name="setting_manga_ai_runtime">Trạng thái bộ máy AI</string>
+    <string name="setting_manga_ai_runtime_running_hint">Đang nằm trong RAM để dịch nhanh — chạm để tắt ngay (tự tắt sau 45s thoát app / 2 phút rảnh)</string>
+    <string name="setting_manga_ai_runtime_stopped_hint">Không tốn RAM/CPU — tự khởi động lại khi mở trang manga</string>
     <string name="setting_manga_ondevice_delete">Xoá mô hình AI trên máy</string>
     <string name="setting_manga_ondevice_delete_hint">Giải phóng %1$d MB bộ nhớ</string>
     <string name="manga_ondevice_deleted">Đã xoá các mô hình dịch Manga trên máy</string>
@@ -369,9 +383,12 @@
     <string name="setting_manga_clear_cache_hint">Giải phóng các trang manga đã dịch trong bộ nhớ</string>
     <string name="manga_cache_cleared">Đã xoá bộ nhớ đệm dịch Manga</string>
     <string name="manga_toast_enabled">Đã bật Dịch Manga — nhấn giữ ảnh để xem bản gốc</string>
-    <string name="manga_toast_disabled">Đã tắt Dịch Manga</string>
+    <string name="manga_toast_disabled">Đã tắt Dịch Manga &amp; giải phóng RAM AI</string>
+    <string name="manga_toast_ai_unloaded">Đã tắt AI (0 MB RAM) — máy nhẹ mượt</string>
     <string name="manga_status_translating">Đang dịch Manga…</string>
     <string name="manga_status_downloading">Đang tải gói dịch Offline…</string>
     <string name="manga_status_ready">Đã dịch · %1$d khung (%2$dms)</string>
+    <string name="manga_status_ready_sec">Đã dịch · %1$d khung (%2$.1fs)</string>
+    <string name="manga_status_ready_instant">Đã dịch · tức thì (cache)</string>
     <string name="manga_status_error">Lỗi dịch Manga</string>
 </resources>

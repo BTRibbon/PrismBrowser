@@ -319,10 +319,21 @@
 
     <!-- Native Instant Japanese Manga Translator -->
     <string name="menu_manga_translate">Instant Manga Translate</string>
+    <string name="menu_manga_unload_ai">Stop AI &amp; free RAM</string>
+    <string name="manga_ai_state_running">AI active</string>
+    <string name="manga_ai_state_starting">Loading AI…</string>
+    <string name="manga_ai_state_stopped">Stopped (0 MB RAM)</string>
     <string name="section_manga_translate">Manga Translator</string>
     <string name="setting_manga_enable">Instant Japanese translation</string>
     <string name="setting_manga_enable_hint">Translates bubbles &amp; floating SFX seamlessly on page (press &amp; hold to peek original)</string>
     <string name="setting_manga_target_lang">Target language</string>
+    <string name="setting_manga_pronoun_style">Pronoun style (私 / あなた)</string>
+    <string name="setting_manga_pronoun_style_hint">Auto-infers character relationship &amp; tracks across pages, or lock a preferred pair</string>
+    <string name="manga_pronoun_auto">Auto by context</string>
+    <string name="manga_pronoun_em_anh">Em / Anh (Romantic · Ecchi)</string>
+    <string name="manga_pronoun_em_sensei">Em / Sensei (Student – Sensei)</string>
+    <string name="manga_pronoun_to_cau">Tớ / Cậu (Peers · School)</string>
+    <string name="manga_pronoun_toi_cau">Tôi / Cậu (Neutral · Action)</string>
     <string name="manga_lang_vi">Tiếng Việt</string>
     <string name="manga_lang_en">English</string>
     <string name="setting_manga_engine">Translation engine</string>
@@ -342,8 +353,11 @@
     <string name="manga_ondevice_ready">Ready (%1$d MB)</string>
     <string name="manga_ondevice_missing_llm">Need LLM download</string>
     <string name="manga_ondevice_not_downloaded">Tap to download</string>
-    <string name="manga_ondevice_ready_hint">Comic Text Detector + Manga-OCR INT8 + Uncensored Qwen 3.5 active</string>
-    <string name="manga_ondevice_download_hint">Downloads CTD + Manga-OCR (211 MB) + Qwen 3.5 Uncensored GGUF</string>
+    <string name="manga_ondevice_ready_hint">Comic Text Detector + Manga-OCR INT8 + Uncensored AI ready</string>
+    <string name="manga_ondevice_download_hint">Downloads CTD + Manga-OCR (211 MB) + uncensored GGUF model</string>
+    <string name="setting_manga_ai_runtime">On-device AI engine</string>
+    <string name="setting_manga_ai_runtime_running_hint">Loaded in RAM for fast translation — tap to stop now (auto-stops 45s in background / 2 min idle)</string>
+    <string name="setting_manga_ai_runtime_stopped_hint">Using 0 MB RAM/CPU — restarts automatically on manga pages</string>
     <string name="setting_manga_ondevice_delete">Delete on-device models</string>
     <string name="setting_manga_ondevice_delete_hint">Frees %1$d MB of storage</string>
     <string name="manga_ondevice_deleted">On-device manga models deleted</string>
@@ -369,9 +383,12 @@
     <string name="setting_manga_clear_cache_hint">Frees cached translated manga pages in memory</string>
     <string name="manga_cache_cleared">Translation cache cleared</string>
     <string name="manga_toast_enabled">Manga Translate ON — hold image to peek Japanese</string>
-    <string name="manga_toast_disabled">Manga Translate OFF</string>
+    <string name="manga_toast_disabled">Manga Translate OFF &amp; AI RAM freed</string>
+    <string name="manga_toast_ai_unloaded">AI stopped (0 MB RAM)</string>
     <string name="manga_status_translating">Translating…</string>
     <string name="manga_status_downloading">Downloading offline model…</string>
     <string name="manga_status_ready">Translated · %1$d boxes (%2$dms)</string>
+    <string name="manga_status_ready_sec">Translated · %1$d bubbles (%2$.1fs)</string>
+    <string name="manga_status_ready_instant">Translated · instant (cache)</string>
     <string name="manga_status_error">Translation error</string>
 </resources>

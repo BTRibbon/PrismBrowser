@@ -351,6 +351,11 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    override fun onStart() {
+        super.onStart()
+        components.mangaTranslator.onAppForegrounded()
+    }
+
     override fun onPause() {
         super.onPause()
         components.groupSessionTracker.flushSync()
@@ -364,12 +369,16 @@ class MainActivity : AppCompatActivity() {
         components.appIcons.flush()
         components.groupSessionTracker.flushSync()
         components.appSessionState.flushSync()
+        components.mangaTranslator.onAppBackgrounded()
         components.scope.launch { runCatching { components.persistAllState() } }
     }
 
     override fun onDestroy() {
         components.notificationsDelegate.unBindActivity(this)
-        if (isFinishing) components.pauseMedia()
+        if (isFinishing) {
+            components.pauseMedia()
+            components.mangaTranslator.releaseOnLowMemory()
+        }
         super.onDestroy()
     }
 

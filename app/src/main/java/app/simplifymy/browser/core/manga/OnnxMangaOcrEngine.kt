@@ -157,7 +157,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
         val vocabFile = modelManager.fileFor(OnDeviceMangaModelManager.OCR_VOCAB_FILE)
 
         val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(6)
+            setIntraOpNumThreads(4)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         Log.i(TAG, "Loading ONNX manga OCR sessions...")
@@ -296,7 +296,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
         val w = crop.width
         val h = crop.height
         // Only split dense multi-column vertical bubbles (never skinny single-column or wide horizontal bars)
-        if (w < 210 || h < 200) return null
+        if (w < 250 || h < 230) return null
         val aspect = w.toFloat() / h.toFloat()
         if (aspect < 0.72f || aspect > 1.75f) return null
 

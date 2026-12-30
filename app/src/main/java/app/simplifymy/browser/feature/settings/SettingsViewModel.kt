@@ -8,6 +8,7 @@ import app.simplifymy.browser.componentsFactory
 import app.simplifymy.browser.core.backup.BackupCounts
 import app.simplifymy.browser.core.history.HistoryPeriod
 import app.simplifymy.browser.core.history.clear
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.ModelDownloadProgress
 import app.simplifymy.browser.core.search.choices
 import app.simplifymy.browser.core.search.selectSearchEngine
@@ -83,6 +84,16 @@ class SettingsViewModel(private val components: Components) : ViewModel() {
 
     val mangaModelsVersion: StateFlow<Int> =
         components.mangaTranslator.modelManager.installedVersion
+
+    val mangaServerState: StateFlow<LocalLlamaServerManager.ServerRunState> =
+        components.mangaTranslator.serverState
+
+    fun unloadMangaAi() {
+        viewModelScope.launch {
+            components.settings.setMangaTranslateEnabled(false)
+            components.mangaTranslator.unloadAiNow()
+        }
+    }
 
     fun isMangaOnDeviceReady(preset: MangaOnDeviceModel): Boolean =
         components.mangaTranslator.modelManager.isReady(preset)

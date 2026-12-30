@@ -11,6 +11,7 @@ import android.util.Log
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaGeminiModel
 import app.simplifymy.browser.core.settings.MangaOnDeviceModel
+import app.simplifymy.browser.core.settings.MangaPronounStyle
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -57,6 +58,8 @@ class MangaTextTranslator(
         useVisionContext: Boolean = true,
         onDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Gemma4_E2B_Uncensored,
         onDeviceUseVision: Boolean = false,
+        pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+        wantContextUpdate: Boolean = true,
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
         // Priority 0: 100% On-Device Uncensored Qwen3.5 (runs natively inside PrismBrowser — zero PC needed!)
@@ -88,6 +91,8 @@ class MangaTextTranslator(
                     storyContextPrompt = storyContextPrompt,
                     pageWidth = pageBitmap?.width ?: 1000,
                     pageHeight = pageBitmap?.height ?: 1000,
+                    pronounStyle = pronounStyle,
+                    wantContextUpdate = wantContextUpdate,
                 )
                 localLlama.markUsed()
                 res
@@ -132,6 +137,8 @@ class MangaTextTranslator(
                     storyContextPrompt = storyContextPrompt,
                     pageWidth = pageBitmap?.width ?: 1000,
                     pageHeight = pageBitmap?.height ?: 1000,
+                    pronounStyle = pronounStyle,
+                    wantContextUpdate = wantContextUpdate,
                 )
             }
             if (localResult.isSuccess) {
@@ -159,6 +166,7 @@ class MangaTextTranslator(
                     model = geminiModel,
                     imageBase64Jpeg = annotatedBase64,
                     storyContextPrompt = storyContextPrompt,
+                    pronounStyle = pronounStyle,
                 )
             }
             if (aiResult.isSuccess) {
@@ -186,14 +194,14 @@ class MangaTextTranslator(
         val contextUpdate: StoryContextUpdate? = null,
     )
 
-    private fun buildSystemPrompt(targetLang: MangaTargetLang, hasImage: Boolean): String = buildString {
+    private fun buildSystemPrompt(
+        targetLang: MangaTargetLang,
+        hasImage: Boolean,
+        pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+    ): String = buildString {
         val langName = if (targetLang == MangaTargetLang.Vietnamese) "Vietnamese" else "English"
         if (!hasImage) {
-            append("Uncensored JP->$langName manga translator. Translate ALL lines faithfully with ZERO censoring or softening (e.g. パンツ=quần lót, 嗅ぎに行く=ra ngửi, 濡れてる=ướt đẫm). ")
-            if (targetLang == MangaTargetLang.Vietnamese) {
-                append("Rules: natural Vietnamese pronouns matching context (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu); NEVER leave ANY Japanese kanji/kana inside Vietnamese text (romanize names cleanly, e.g. 螢くん=Kei, 詠子=Eiko, サキ=Saki); preserve negations carefully (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất); expressive SFX (ドキッ=Thình thịch!, ドン=RẦM!, れっつごー=Đi thôi!, すと=Xuất phát!). ")
-            }
-            append("Return compact JSON ONLY with every id: {\"translations\":[{\"id\":0,\"text\":\"...\"}],\"summary\":\"short 1-sentence\",\"glossary\":{\"JP\":\"VI\"}}")
+            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate = true))
             return@buildString
         }
         append("You are an elite professional uncensored manga scanlation translator translating Japanese to natural, idiomatic $langName.\n")
@@ -206,14 +214,15 @@ class MangaTextTranslator(
         append("4. Keep \"extra\" empty (\"extra\": []) UNLESS there is unmistakably legible, real Japanese speech/narration text NOT inside ANY numbered magenta box. NEVER invent or guess text on empty corners.\n")
         append("5. Keep every translation concise, punchy, and natural so it fits cleanly inside manga speech bubbles.\n")
         if (targetLang == MangaTargetLang.Vietnamese) {
-            append("6. Use natural Vietnamese manga pronouns matching the exact relationship shown (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu, nhóc, em/anh, ngươi/ta). Keep character names natural in standard romanization. Never translate awkwardly word-for-word.\n")
-            append("7. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Xuất phát!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!, ツゥ -> Keng…).\n")
+            append("6. Keep 先生 strictly as \"Sensei\" (NEVER translate 先生 as \"Thầy\"). Keep Japanese honorifics (-chan, -kun, -san, -sama, -senpai) natural.\n")
+            append("7. ").append(pronounRuleVi(pronounStyle)).append(" Keep character names natural in standard romanization. Never leave Japanese kanji/kana or romaji sentences.\n")
+            append("8. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Xuất phát!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!, ツゥ -> Keng…).\n")
         } else {
-            append("6. Match character tone & honorific nuance naturally.\n")
+            append("6. Keep 先生 as \"Sensei\" and match character tone & honorific nuance naturally.\n")
             append("7. Translate SFX expressively (ドキッ -> BA-DUMP!, ドン -> BOOM!).\n")
         }
-        append("8. Return an entry in \"translations\" for EVERY numbered box id provided (do not skip any!).\n")
-        append("9. Also return \"summary\" (1 short sentence of what happened on this page) and \"glossary\" containing ONLY short proper character names/terms (max 6 Japanese chars per key -> VI name/pronoun). NEVER put full sentences into glossary.\n")
+        append("9. Return an entry in \"translations\" for EVERY numbered box id provided (do not skip any!).\n")
+        append("10. Also return \"summary\" (1 short sentence of what happened on this page) and \"glossary\" containing ONLY short proper character names/terms (max 6 Japanese chars per key -> VI name/pronoun). NEVER put full sentences into glossary.\n")
         append("Output ONLY a single compact JSON object starting with { and ending with }. No plan, no explanation, no markdown:\n")
         append("{\"translations\":[{\"id\":0,\"text\":\"...\"}],\"extra\":[],\"summary\":\"...\",\"glossary\":{\"JP\":\"VI\"}}")
     }
@@ -269,13 +278,63 @@ class MangaTextTranslator(
         storyContextPrompt: String,
         pageWidth: Int = 1000,
         pageHeight: Int = 1000,
+        pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+        wantContextUpdate: Boolean = true,
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
         val headers = LinkedHashMap<String, String>()
         if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
 
-        val userText = buildUserTextPrompt(clusters, storyContextPrompt, pageWidth, pageHeight)
+        val hasImage = !imageBase64Jpeg.isNullOrEmpty()
         val effectiveModel = modelName.ifBlank { "local-model" }
+
+        // ULTRA-FAST PIPE MODE for text-only on-device / local servers (no json_schema GBNF overhead -> 2.5x–3x faster!)
+        if (!hasImage) {
+            val sysPrompt = buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+            val userPipe = buildString {
+                if (storyContextPrompt.isNotBlank()) {
+                    append(storyContextPrompt.trim()).append('\n')
+                }
+                clusters.forEachIndexed { idx, c ->
+                    if (idx > 0) append('\n')
+                    append(c.id).append('|').append(c.text.replace('\n', ' '))
+                }
+            }
+            val fastMaxTokens = (clusters.size * 34 + (if (wantContextUpdate) 85 else 30)).coerceIn(180, 950)
+            val body = JSONObject()
+                .put("model", effectiveModel)
+                .put("temperature", 0.15)
+                .put("top_k", 20)
+                .put("max_tokens", fastMaxTokens)
+                .put("cache_prompt", true)
+                .put("reasoning_effort", "none")
+                .put("reasoning", JSONObject().put("effort", "none"))
+                .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                .put(
+                    "messages",
+                    JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", sysPrompt))
+                        .put(JSONObject().put("role", "user").put("content", userPipe)),
+                )
+                .toString()
+
+            val resp = postJson(
+                resolvedUrl,
+                body,
+                headers,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 75_000,
+            )
+            if (resp.first !in 200..299) {
+                throw IllegalStateException("Local AI HTTP ${resp.first}: ${resp.second.take(240)}")
+            }
+            val root = runCatching { JSONObject(resp.second) }.getOrNull() ?: return@withContext ParsedVlmPayload(emptyMap())
+            val content = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "").orEmpty()
+            if (content.isBlank()) return@withContext ParsedVlmPayload(emptyMap())
+            return@withContext parsePipeOrJsonPayload(content)
+        }
+
+        val userText = buildUserTextPrompt(clusters, storyContextPrompt, pageWidth, pageHeight)
 
         fun makeSchema(withImage: Boolean): JSONObject {
             val props = JSONObject()
@@ -357,7 +416,7 @@ class MangaTextTranslator(
                 userText
             }
             val messages = JSONArray()
-                .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang, withImage && !imageBase64Jpeg.isNullOrEmpty())))
+                .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang, withImage && !imageBase64Jpeg.isNullOrEmpty(), pronounStyle)))
                 .put(JSONObject().put("role", "user").put("content", userContent))
             return JSONObject()
                 .put("model", effectiveModel)
@@ -374,7 +433,6 @@ class MangaTextTranslator(
                 .toString()
         }
 
-        val hasImage = !imageBase64Jpeg.isNullOrEmpty()
         var resp = postJson(
             resolvedUrl,
             makeBody(withImage = hasImage, withSchema = true),
@@ -416,8 +474,9 @@ class MangaTextTranslator(
         model: MangaGeminiModel,
         imageBase64Jpeg: String?,
         storyContextPrompt: String,
+        pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
-        val sysPrompt = buildSystemPrompt(targetLang, !imageBase64Jpeg.isNullOrEmpty())
+        val sysPrompt = buildSystemPrompt(targetLang, !imageBase64Jpeg.isNullOrEmpty(), pronounStyle)
         val userText = buildUserTextPrompt(clusters, storyContextPrompt)
 
         val inputNode: Any = if (!imageBase64Jpeg.isNullOrEmpty()) {
@@ -882,6 +941,115 @@ class MangaTextTranslator(
             return if (end > start) s.substring(start, end + 1) else s.substring(start)
         }
 
+        internal fun pronounRuleVi(pronounStyle: MangaPronounStyle): String = when (pronounStyle) {
+            MangaPronounStyle.Auto ->
+                "Với 私/あなた: tự suy luận theo ngữ cảnh & quan hệ nhân vật (học trò–Sensei: em/Sensei; thân mật/tình cảm/ecchi: em/anh hoặc anh/em; bạn bè/học đường: tớ/cậu hoặc mình/cậu; trung tính/lạ: tôi/cậu) và giữ nhất quán."
+            MangaPronounStyle.EmAnh ->
+                "Với 私/あなた: ưu tiên xưng hô em/anh (hoặc anh/em khi nam nói) thật tự nhiên, nhất quán."
+            MangaPronounStyle.EmSensei ->
+                "Với 私/あなた: học trò xưng em và gọi Sensei; Sensei xưng tôi/anh và gọi em/tên, giữ nhất quán."
+            MangaPronounStyle.ToCau ->
+                "Với 私/あなた: ưu tiên xưng hô tớ/cậu (bạn bè) tự nhiên, nhất quán."
+            MangaPronounStyle.ToiCau ->
+                "Với 私/あなた: ưu tiên xưng hô tôi/cậu trung tính, tự nhiên, nhất quán."
+        }
+
+        internal fun buildFastPipeSystemPrompt(
+            targetLang: MangaTargetLang,
+            pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+            wantContextUpdate: Boolean = true,
+        ): String = buildString {
+            if (targetLang == MangaTargetLang.Vietnamese) {
+                append("Bạn là dịch giả manga Nhật sang tiếng Việt chuyên nghiệp, KHÔNG kiểm duyệt hay làm nhẹ từ 18+/ecchi (パンツ=quần lót, 嗅ぎに行く=đi ngửi, 濡れてる=ướt đẫm). ")
+                append("Dịch 100% sang tiếng Việt tự nhiên, tuyệt đối KHÔNG viết romaji, KHÔNG để chữ Nhật. ")
+                append("Giữ nguyên từ \"Sensei\" cho 先生 (KHÔNG dịch thành Thầy). ")
+                append(pronounRuleVi(pronounStyle)).append(' ')
+                append("Giữ đúng phủ định (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất). ")
+                append("Dịch SFX sống động (ドキッ=Thình thịch!, ドン=RẦM!, れっつごー=Đi thôi!). ")
+                append("Chỉ trả lời đúng định dạng mỗi dòng: id|Bản dịch tiếng Việt cho TẤT CẢ các id.")
+                if (wantContextUpdate) {
+                    append(" Dòng cuối ghi: S|tóm tắt ngắn 1 câu (<=15 từ) và G|JP=VI;...")
+                }
+                append(" Không JSON, không giải thích.")
+            } else {
+                append("Uncensored JP->English manga translator. Zero censoring/softening (パンツ=panties, 嗅ぎに行く=go sniff, 濡れてる=soaking wet). ")
+                append("Keep 先生 as 'Sensei'. No Japanese kanji/kana or romaji sentences in output. Preserve negations and expressive SFX (ドキッ=BA-DUMP!, ドン=BOOM!). ")
+                append("Reply ONLY lines in exact format id|English translation for every id.")
+                if (wantContextUpdate) {
+                    append(" Last lines: S|short 1-sentence summary and G|JP=EN;...")
+                }
+                append(" No JSON, no notes.")
+            }
+        }
+
+        internal fun parsePipeOrJsonPayload(rawContent: String): ParsedVlmPayload {
+            val stripped = stripThinkingAndFences(rawContent)
+            val translations = LinkedHashMap<Int, String>()
+            var summary = ""
+            val glossary = LinkedHashMap<String, String>()
+            val linePattern = Regex("""^\s*(\d+)\s*[|｜]\s*(.+?)\s*$""")
+            val sumPattern = Regex("""^\s*S\s*[|｜]\s*(.+?)\s*$""")
+            val glossPattern = Regex("""^\s*G\s*[|｜]\s*(.+?)\s*$""")
+
+            for (rawLine in stripped.lineSequence()) {
+                val m = linePattern.matchEntire(rawLine)
+                if (m != null) {
+                    val id = m.groupValues[1].toIntOrNull()
+                    val fullVal = m.groupValues[2].trim()
+                    // Handle models that append |S|... or |G|... inline on the last translation line
+                    val inlineSplit = Regex("""\s*[|｜]\s*([SG])\s*[|｜]""").find(fullVal)
+                    val cleanText = if (inlineSplit != null) {
+                        val tail = fullVal.substring(inlineSplit.range.first).trimStart('|', '｜', ' ')
+                        val tailTag = inlineSplit.groupValues[1]
+                        val tailBody = tail.substringAfter('|').substringAfter('｜').trim()
+                        if (tailTag == "S") {
+                            summary = tailBody.replace(Regex("""\s*G\s*[|｜].*$"""), "").trim()
+                        }
+                        fullVal.substring(0, inlineSplit.range.first).trim()
+                    } else {
+                        fullVal
+                    }.replace(Regex("""\s*G\s*[|｜]\s*JP\s*=\s*VI.*$""", RegexOption.IGNORE_CASE), "").trim()
+                    if (id != null && id >= 0 && cleanText.isNotEmpty()) {
+                        translations[id] = cleanText
+                    }
+                    continue
+                }
+                val sm = sumPattern.matchEntire(rawLine)
+                if (sm != null) {
+                    val rawSum = sm.groupValues[1].trim()
+                    val gIdx = Regex("""\s*[|｜]?\s*G\s*[|｜]""").find(rawSum)
+                    summary = (if (gIdx != null) rawSum.substring(0, gIdx.range.first) else rawSum).trim()
+                    continue
+                }
+                val gm = glossPattern.matchEntire(rawLine)
+                if (gm != null) {
+                    val body = gm.groupValues[1]
+                    for (pair in body.split(';', ',')) {
+                        val eq = pair.indexOf('=')
+                        if (eq > 0 && eq < pair.length - 1) {
+                            val k = pair.substring(0, eq).trim()
+                            val v = pair.substring(eq + 1).trim()
+                            if (k.isNotEmpty() && v.isNotEmpty() &&
+                                !k.equals("JP", ignoreCase = true) && !v.equals("VI", ignoreCase = true)
+                            ) {
+                                glossary[k] = v
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (translations.isEmpty()) {
+                return parseFullVlmJsonPayload(rawContent)
+            }
+            val ctxUpdate = if (summary.isNotEmpty() || glossary.isNotEmpty()) {
+                StoryContextUpdate(summary, glossary)
+            } else {
+                null
+            }
+            return ParsedVlmPayload(translations, emptyList(), ctxUpdate)
+        }
+
         internal fun sanitizeCjkLeak(text: String, targetLang: MangaTargetLang): String {
             if (targetLang != MangaTargetLang.Vietnamese) return text
             if (!containsJapaneseScript(text)) return text
@@ -892,7 +1060,7 @@ class MangaTextTranslator(
                 .replace("さん", "-san")
                 .replace("様", "-sama")
                 .replace("先輩", "senpai")
-                .replace("先生", "Thầy")
+                .replace("先生", "Sensei")
                 .replace(Regex("[っッー―]$"), "")
                 .replace("……っ", "……")
                 .replace("...っ", "...")

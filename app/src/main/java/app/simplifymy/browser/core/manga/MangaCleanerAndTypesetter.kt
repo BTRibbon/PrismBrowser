@@ -45,6 +45,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val originX: Int,
         val originY: Int,
         val mask: BooleanArray,
+        val unErodedMask: BooleanArray,
         val areaPx: Int,
         val inscribedRect: RectF,
     )
@@ -69,6 +70,9 @@ class MangaCleanerAndTypesetter(private val context: Context) {
                     if (interior != null) {
                         interiors[c.id] = interior
                         cleanFloodFilledBubble(pixels, w, h, c, interior)
+                        if (segMask != null) {
+                            cleanStrayInnerEdgeGlyphs(pixels, w, h, c, interior, segMask)
+                        }
                     } else {
                         cleanUniformBubbleCluster(pixels, w, h, c)
                     }
@@ -290,7 +294,39 @@ class MangaCleanerAndTypesetter(private val context: Context) {
             (rBottom - padY).coerceAtLeast(rTop + padY + 16f),
         )
 
-        return BubbleInterior(gw, gh, step, roi.left, roi.top, eroded, areaPx, inscribed)
+        return BubbleInterior(gw, gh, step, roi.left, roi.top, eroded, finalInside, areaPx, inscribed)
+    }
+
+    private fun cleanStrayInnerEdgeGlyphs(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        cluster: TextCluster,
+        interior: BubbleInterior,
+        segMask: MangaSegMask,
+    ) {
+        val fill = cluster.bgColorArgb
+        val box = cluster.box
+        val x0 = box.left.coerceIn(0, w - 1)
+        val x1 = box.right.coerceIn(x0, w)
+        val y0 = box.top.coerceIn(0, h - 1)
+        val y1 = box.bottom.coerceIn(y0, h)
+        val step = interior.step
+        val gw = interior.gridW
+        val gh = interior.gridH
+        for (y in y0 until y1) {
+            val gy = (y - interior.originY) / step
+            if (gy !in 0 until gh) continue
+            val rowOff = y * w
+            val gRow = gy * gw
+            for (x in x0 until x1) {
+                val gx = (x - interior.originX) / step
+                if (gx !in 0 until gw) continue
+                if (interior.unErodedMask[gRow + gx] && segMask.isTextAt(x, y, threshold = 95)) {
+                    pixels[rowOff + x] = fill
+                }
+            }
+        }
     }
 
     private fun cleanFloodFilledBubble(

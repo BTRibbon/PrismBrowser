@@ -92,6 +92,7 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.SPEED_DIAL_URL
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.MangaTranslatorStatus
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupEntity
@@ -180,6 +181,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val popup by addons.popup.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val mangaStatus by context.components.mangaTranslator.status.collectAsStateWithLifecycle()
+    val mangaServerState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
@@ -582,6 +584,14 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 else context.getString(R.string.manga_toast_disabled),
             )
         },
+        unloadMangaAi = {
+            Haptics.click(context)
+            scope.launch {
+                context.components.settings.setMangaTranslateEnabled(false)
+                context.components.mangaTranslator.unloadAiNow()
+            }
+            notice = Notice(context.getString(R.string.manga_toast_ai_unloaded))
+        },
         forward = viewModel::goForward,
         savePage = viewModel::savePage,
         mobileView = viewModel::setMobileView,
@@ -649,6 +659,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 adBlockEnabled = settings.adBlockEnabled,
                 mangaTranslateEnabled = settings.mangaTranslateEnabled,
                 mangaStatus = mangaStatus,
+                mangaServerState = mangaServerState,
                 blockedCount = blockedCount,
                 progress = { progress.value },
                 extensionActions = { extensionActions.value },
@@ -1042,6 +1053,7 @@ private fun BrowserChrome(
     adBlockEnabled: Boolean,
     mangaTranslateEnabled: Boolean = false,
     mangaStatus: MangaTranslatorStatus = MangaTranslatorStatus.Idle,
+    mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
     blockedCount: Int,
     progress: () -> Float,
     extensionActions: () -> List<ExtensionAction>,
@@ -1107,6 +1119,7 @@ private fun BrowserChrome(
                     actions = menuActions,
                     immersiveMode = immersiveMode,
                     mangaTranslateEnabled = mangaTranslateEnabled,
+                    mangaServerState = mangaServerState,
                 )
             },
             splitNavBar = bottomNavBar,
@@ -1311,6 +1324,7 @@ private fun BrowserChrome(
                                     icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
                                     immersiveMode = immersiveMode,
                                     mangaTranslateEnabled = mangaTranslateEnabled,
+                                    mangaServerState = mangaServerState,
                                 )
                             },
                         )
@@ -1353,7 +1367,15 @@ private fun BrowserChrome(
             is MangaTranslatorStatus.Translating -> stringResource(R.string.manga_status_translating)
             is MangaTranslatorStatus.DownloadingModel -> stringResource(R.string.manga_status_downloading)
             is MangaTranslatorStatus.Ready -> if (showReadyPill) {
-                stringResource(R.string.manga_status_ready, mangaStatus.clusterCount, mangaStatus.elapsedMs)
+                when {
+                    mangaStatus.elapsedMs == 0L -> stringResource(R.string.manga_status_ready_instant)
+                    mangaStatus.elapsedMs >= 1000L -> stringResource(
+                        R.string.manga_status_ready_sec,
+                        mangaStatus.clusterCount,
+                        mangaStatus.elapsedMs / 1000f,
+                    )
+                    else -> stringResource(R.string.manga_status_ready, mangaStatus.clusterCount, mangaStatus.elapsedMs)
+                }
             } else null
             is MangaTranslatorStatus.Error -> stringResource(R.string.manga_status_error)
             MangaTranslatorStatus.Idle -> null

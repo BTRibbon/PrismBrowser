@@ -49,6 +49,11 @@ class MangaTranslatorController(
     private val _status = MutableStateFlow<MangaTranslatorStatus>(MangaTranslatorStatus.Idle)
     val status: StateFlow<MangaTranslatorStatus> = _status.asStateFlow()
 
+    val serverState: StateFlow<LocalLlamaServerManager.ServerRunState> = localLlama.runState
+
+    @Volatile
+    private var bgUnloadJob: kotlinx.coroutines.Job? = null
+
     @Volatile
     private var latestSettings = BrowserSettings()
 
@@ -74,6 +79,7 @@ class MangaTranslatorController(
                 val configChanged = prev.mangaTranslateEnabled != next.mangaTranslateEnabled ||
                     prev.mangaPretranslateNext != next.mangaPretranslateNext
                 val translationChanged = prev.mangaTargetLang != next.mangaTargetLang ||
+                    prev.mangaPronounStyle != next.mangaPronounStyle ||
                     prev.mangaEngineMode != next.mangaEngineMode ||
                     prev.mangaGeminiModel != next.mangaGeminiModel ||
                     prev.mangaCustomEndpoint != next.mangaCustomEndpoint ||
@@ -98,10 +104,10 @@ class MangaTranslatorController(
                 }
             }
         }
-        // Periodically stop idle on-device llama-server (5 min idle) to free RAM & save battery
+        // Periodically stop idle on-device llama-server (2 min idle) to free RAM & save battery
         scope.launch {
             while (true) {
-                kotlinx.coroutines.delay(60_000L)
+                kotlinx.coroutines.delay(30_000L)
                 localLlama.stopIfIdle()
             }
         }
@@ -146,6 +152,29 @@ class MangaTranslatorController(
     fun releaseOnLowMemory() {
         localLlama.stopAsync()
         scope.launch { onnxOcrEngine.release() }
+    }
+
+    suspend fun unloadAiNow() {
+        bgUnloadJob?.cancel()
+        bgUnloadJob = null
+        localLlama.stop()
+        onnxOcrEngine.release()
+        _status.value = MangaTranslatorStatus.Idle
+    }
+
+    fun onAppBackgrounded() {
+        if (localLlama.runState.value == LocalLlamaServerManager.ServerRunState.Stopped) return
+        bgUnloadJob?.cancel()
+        bgUnloadJob = scope.launch {
+            kotlinx.coroutines.delay(45_000L)
+            Log.i(TAG, "Auto-unloading on-device manga AI after 45s in background")
+            unloadAiNow()
+        }
+    }
+
+    fun onAppForegrounded() {
+        bgUnloadJob?.cancel()
+        bgUnloadJob = null
     }
 
     fun retranslateActive() {
@@ -221,6 +250,7 @@ class MangaTranslatorController(
         val cacheKey = buildString {
             append(imageKey)
             append('|').append(s.mangaTargetLang.code)
+            append('|').append(s.mangaPronounStyle.name)
             append('|').append(s.mangaEngineMode.name)
             append('|').append(s.mangaGeminiModel.apiModel)
             append('|').append(s.mangaCustomEndpoint)
@@ -322,11 +352,14 @@ class MangaTranslatorController(
         isPrefetch: Boolean,
     ): TranslatedPayload? {
         val t0 = System.currentTimeMillis()
-        if (isPrefetch && activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey)) {
-            var waited = 0
-            while (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey) && waited < 225) {
-                kotlinx.coroutines.delay(400)
-                waited++
+        if (isPrefetch && !promotedKeys.contains(cacheKey)) {
+            kotlinx.coroutines.delay(900)
+            if (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey)) {
+                var waited = 0
+                while (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey) && waited < 225) {
+                    kotlinx.coroutines.delay(400)
+                    waited++
+                }
             }
         }
         val bitmap = decodeSourceBitmap(dataUrl, imageUrl, referer) ?: return null
@@ -493,6 +526,8 @@ class MangaTranslatorController(
                 useVisionContext = s.mangaVisionContext,
                 onDeviceModel = s.mangaOnDeviceModel,
                 onDeviceUseVision = s.mangaOnDeviceVision,
+                pronounStyle = s.mangaPronounStyle,
+                wantContextUpdate = s.mangaCrossPageContext,
                 onStatus = { st -> if (!isPrefetch) _status.value = st },
             )
             val tTrEnd = System.currentTimeMillis()

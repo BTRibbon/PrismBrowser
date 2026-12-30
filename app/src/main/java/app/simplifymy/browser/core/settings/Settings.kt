@@ -46,6 +46,14 @@ enum class MangaTargetLang(val code: String, @StringRes val labelRes: Int) {
     English("en", R.string.manga_lang_en),
 }
 
+enum class MangaPronounStyle(@StringRes val labelRes: Int) {
+    Auto(R.string.manga_pronoun_auto),
+    EmAnh(R.string.manga_pronoun_em_anh),
+    EmSensei(R.string.manga_pronoun_em_sensei),
+    ToCau(R.string.manga_pronoun_to_cau),
+    ToiCau(R.string.manga_pronoun_toi_cau),
+}
+
 enum class MangaEngineMode(@StringRes val labelRes: Int) {
     Auto(R.string.manga_engine_auto),
     OnDevice(R.string.manga_engine_on_device),
@@ -100,6 +108,7 @@ data class BrowserSettings(
     val maxWarmGroupTabs: Int = 15,
     val mangaTranslateEnabled: Boolean = false,
     val mangaTargetLang: MangaTargetLang = MangaTargetLang.Vietnamese,
+    val mangaPronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
     val mangaEngineMode: MangaEngineMode = MangaEngineMode.Auto,
     val mangaGeminiApiKey: String = "",
     val mangaGeminiModel: MangaGeminiModel = MangaGeminiModel.FlashLite,
@@ -147,6 +156,7 @@ private object Keys {
     val maxWarmGroupTabs = intPreferencesKey("max_warm_group_tabs")
     val mangaTranslateEnabled = booleanPreferencesKey("manga_translate_enabled")
     val mangaTargetLang = stringPreferencesKey("manga_target_lang")
+    val mangaPronounStyle = stringPreferencesKey("manga_pronoun_style")
     val mangaEngineMode = stringPreferencesKey("manga_engine_mode")
     val mangaGeminiApiKey = stringPreferencesKey("manga_gemini_api_key")
     val mangaGeminiModel = stringPreferencesKey("manga_gemini_model")
@@ -210,6 +220,7 @@ class SettingsRepository(private val context: Context) {
             maxWarmGroupTabs = (p[Keys.maxWarmGroupTabs] ?: defaults.maxWarmGroupTabs).coerceIn(3, 30),
             mangaTranslateEnabled = p[Keys.mangaTranslateEnabled] ?: defaults.mangaTranslateEnabled,
             mangaTargetLang = p.enum(Keys.mangaTargetLang, defaults.mangaTargetLang),
+            mangaPronounStyle = p.enum(Keys.mangaPronounStyle, defaults.mangaPronounStyle),
             mangaEngineMode = p.enum(Keys.mangaEngineMode, defaults.mangaEngineMode),
             mangaGeminiApiKey = p[Keys.mangaGeminiApiKey] ?: defaults.mangaGeminiApiKey,
             mangaGeminiModel = p.enum(Keys.mangaGeminiModel, defaults.mangaGeminiModel),
@@ -281,6 +292,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMaxWarmGroupTabs(value: Int) = put(Keys.maxWarmGroupTabs, value.coerceIn(3, 30))
     suspend fun setMangaTranslateEnabled(value: Boolean) = put(Keys.mangaTranslateEnabled, value)
     suspend fun setMangaTargetLang(value: MangaTargetLang) = put(Keys.mangaTargetLang, value)
+    suspend fun setMangaPronounStyle(value: MangaPronounStyle) = put(Keys.mangaPronounStyle, value)
     suspend fun setMangaEngineMode(value: MangaEngineMode) = put(Keys.mangaEngineMode, value)
     suspend fun setMangaGeminiApiKey(value: String) = put(Keys.mangaGeminiApiKey, value.trim())
     suspend fun setMangaGeminiModel(value: MangaGeminiModel) = put(Keys.mangaGeminiModel, value)

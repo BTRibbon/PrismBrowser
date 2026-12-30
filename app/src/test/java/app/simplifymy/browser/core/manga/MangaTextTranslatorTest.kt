@@ -147,5 +147,64 @@ class MangaTextTranslatorTest {
             "Nếu có cậu ở đây thì tốt quá",
             MangaTextTranslator.sanitizeCjkLeak("Nếu có cậu 蜜君 ở đây thì tốt quá", app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese),
         )
+        val senseiKept = MangaTextTranslator.sanitizeCjkLeak(
+            "Cảm ơn 螢多朗先生 rất nhiều!",
+            app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+        )
+        assertTrue(senseiKept.contains("Sensei"))
+        assertTrue(!senseiKept.contains("Thầy"))
+        assertEquals(
+            "Chào Sensei nhé",
+            MangaTextTranslator.sanitizeCjkLeak("Chào 先生 nhé", app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese),
+        )
+    }
+
+    @Test
+    fun parsesFastPipeFormatWithSummaryAndGlossaryAndFallsBackToJson() {
+        val pipe = """
+            0|Ưm~ Hôm nay lại mệt mỏi nhỉ
+            3|Sensei
+            4|Chào Sensei, Saki
+            S|Saki mượn phòng tắm của Sensei.
+            G|先生=Sensei;サキ=Saki
+        """.trimIndent()
+        val parsed = MangaTextTranslator.parsePipeOrJsonPayload(pipe)
+        assertEquals(3, parsed.translations.size)
+        assertEquals("Sensei", parsed.translations[3])
+        assertEquals("Chào Sensei, Saki", parsed.translations[4])
+        assertEquals("Saki mượn phòng tắm của Sensei.", parsed.contextUpdate?.summary)
+        assertEquals("Sensei", parsed.contextUpdate?.glossary?.get("先生"))
+
+        val jsonFallback = """{"translations":[{"id":0,"text":"Xin chào Sensei"}],"summary":"ok","glossary":{}}"""
+        val fallbackParsed = MangaTextTranslator.parsePipeOrJsonPayload(jsonFallback)
+        assertEquals("Xin chào Sensei", fallbackParsed.translations[0])
+
+        val inlineLeak = """
+            7|Chắc là không kìm được rồi nhỉ?|S|Học trò và Sensei trò chuyện. G|JP=VI;
+            G|JP=VI;サキ=Saki
+        """.trimIndent()
+        val cleaned = MangaTextTranslator.parsePipeOrJsonPayload(inlineLeak)
+        assertEquals("Chắc là không kìm được rồi nhỉ?", cleaned.translations[7])
+        assertEquals("Học trò và Sensei trò chuyện.", cleaned.contextUpdate?.summary)
+        assertEquals("Saki", cleaned.contextUpdate?.glossary?.get("サキ"))
+        assertTrue(cleaned.contextUpdate?.glossary?.containsKey("JP") == false)
+    }
+
+    @Test
+    fun fastPipePromptKeepsSenseiOmitsRomajiAndHonorsPronounStyles() {
+        for (style in app.simplifymy.browser.core.settings.MangaPronounStyle.entries) {
+            val prompt = MangaTextTranslator.buildFastPipeSystemPrompt(
+                app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+                style,
+            )
+            assertTrue(prompt.contains("Sensei"))
+            assertTrue(!prompt.contains("watashi", ignoreCase = true))
+            assertTrue(!prompt.contains("anata", ignoreCase = true))
+        }
+        val emAnh = MangaTextTranslator.buildFastPipeSystemPrompt(
+            app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+            app.simplifymy.browser.core.settings.MangaPronounStyle.EmAnh,
+        )
+        assertTrue(emAnh.contains("em/anh"))
     }
 }

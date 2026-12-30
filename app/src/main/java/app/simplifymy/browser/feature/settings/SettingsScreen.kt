@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.history.HistoryPeriod
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.ModelDownloadProgress
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
 import app.simplifymy.browser.core.settings.BrowserSettings
@@ -44,6 +45,7 @@ import app.simplifymy.browser.core.settings.Language
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaGeminiModel
 import app.simplifymy.browser.core.settings.MangaOnDeviceModel
+import app.simplifymy.browser.core.settings.MangaPronounStyle
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.core.settings.SPEED_DIAL_COLUMNS
 import app.simplifymy.browser.core.settings.SettingsRepository
@@ -98,6 +100,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
     val backup by viewModel.backup.collectAsStateWithLifecycle()
     val mangaDownload by viewModel.mangaDownloadProgress.collectAsStateWithLifecycle()
     val mangaModelsVersion by viewModel.mangaModelsVersion.collectAsStateWithLifecycle()
+    val mangaServerState by viewModel.mangaServerState.collectAsStateWithLifecycle()
     val exporterJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
         uri?.let(viewModel::export)
     }
@@ -147,6 +150,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         onDownloadMangaModels = { viewModel.startMangaModelDownload(settings.mangaOnDeviceModel, settings.mangaOnDeviceVision) },
         onCancelMangaDownload = viewModel::cancelMangaModelDownload,
         onDeleteMangaModels = viewModel::deleteMangaModels,
+        mangaServerState = mangaServerState,
+        onUnloadMangaAi = viewModel::unloadMangaAi,
         onOpenUrl = onOpenUrl,
         onOpenImport = onOpenImport,
         onBack = onBack,
@@ -178,6 +183,8 @@ fun SettingsContent(
     onDownloadMangaModels: () -> Unit = {},
     onCancelMangaDownload: () -> Unit = {},
     onDeleteMangaModels: () -> Unit = {},
+    mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
+    onUnloadMangaAi: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
@@ -404,6 +411,15 @@ fun SettingsContent(
                             { update { setMangaTargetLang(it) } },
                         ) { stringResource(it.labelRes) }
                     }
+                    if (settings.mangaTargetLang == MangaTargetLang.Vietnamese) {
+                        DropdownSetting(
+                            label = stringResource(R.string.setting_manga_pronoun_style),
+                            options = MangaPronounStyle.entries,
+                            selected = settings.mangaPronounStyle,
+                            onSelect = { update { setMangaPronounStyle(it) } },
+                            hint = stringResource(R.string.setting_manga_pronoun_style_hint),
+                        ) { stringResource(it.labelRes) }
+                    }
                     DropdownSetting(
                         label = stringResource(R.string.setting_manga_engine_mode),
                         options = MangaEngineMode.entries,
@@ -466,6 +482,26 @@ fun SettingsContent(
                         )
                     }
                     if (mangaModelsSizeMb > 0L && !mangaDownload.isDownloading) {
+                        val unloadedMsg = stringResource(R.string.manga_toast_ai_unloaded)
+                        val aiActive = mangaServerState != LocalLlamaServerManager.ServerRunState.Stopped
+                        ValueSetting(
+                            label = stringResource(R.string.setting_manga_ai_runtime),
+                            value = when (mangaServerState) {
+                                LocalLlamaServerManager.ServerRunState.Running -> stringResource(R.string.manga_ai_state_running)
+                                LocalLlamaServerManager.ServerRunState.Starting -> stringResource(R.string.manga_ai_state_starting)
+                                LocalLlamaServerManager.ServerRunState.Stopped -> stringResource(R.string.manga_ai_state_stopped)
+                            },
+                            hint = stringResource(
+                                if (aiActive) R.string.setting_manga_ai_runtime_running_hint
+                                else R.string.setting_manga_ai_runtime_stopped_hint,
+                            ),
+                            onClick = if (aiActive) {
+                                {
+                                    onUnloadMangaAi()
+                                    localNotice = unloadedMsg
+                                }
+                            } else null,
+                        )
                         val deletedMsg = stringResource(R.string.manga_ondevice_deleted)
                         LinkSetting(
                             label = stringResource(R.string.setting_manga_ondevice_delete),

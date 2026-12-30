@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.ui.component.BitmapImage
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.IconAction
@@ -39,6 +40,7 @@ class MenuActions(
     val pinPreview: () -> Unit,
     val toggleAdBlock: (Boolean) -> Unit,
     val toggleMangaTranslate: (Boolean) -> Unit = {},
+    val unloadMangaAi: () -> Unit = {},
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
@@ -59,6 +61,7 @@ fun BrowserMenu(
     icon: androidx.compose.ui.graphics.vector.ImageVector = BrowserIcons.More,
     immersiveMode: Boolean = false,
     mangaTranslateEnabled: Boolean = false,
+    mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
 ) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
@@ -116,6 +119,15 @@ fun BrowserMenu(
                 enabled = page,
                 checked = mangaTranslateEnabled,
             )
+            if (mangaServerState != LocalLlamaServerManager.ServerRunState.Stopped) {
+                MenuRow(
+                    label = stringResource(R.string.menu_manga_unload_ai),
+                    onClick = run(actions.unloadMangaAi),
+                    icon = BrowserIcons.Exit,
+                    value = if (mangaServerState == LocalLlamaServerManager.ServerRunState.Starting) "…" else "●",
+                    destructive = true,
+                )
+            }
             MenuDivider()
             MenuRow(stringResource(R.string.action_bookmarks), run { actions.open(Overlay.Bookmarks) }, icon = BrowserIcons.Bookmark)
             MenuRow(stringResource(R.string.action_history), run { actions.open(Overlay.History) }, icon = BrowserIcons.History)
