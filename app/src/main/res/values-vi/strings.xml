@@ -191,7 +191,7 @@
     <string name="tab_groups_select">Chọn nhiều thẻ</string>
     <string name="tab_groups_delete">Xoá nhóm</string>
     <string name="tab_groups_move">Chuyển</string>
-    <string name="tab_groups_add_to">Thêm vào</string>
+    <string name="tab_groups_add_to">Thêm</string>
     <string name="tab_groups_open">Mở</string>
     <string name="tab_groups_selected">Đã chọn %1$d</string>
     <string name="tab_groups_all">Tất cả</string>
