@@ -1,5 +1,10 @@
 package app.simplifymy.browser.feature.manga
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -131,7 +136,7 @@ fun MangaQuickControlSheet(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(colors.background)
-                            .tactilePress(scaleDown = 0.92f) {
+                            .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
                                 Haptics.tick(context)
                                 scope.launch { context.components.pcAiDiscovery.probeNow(silent = false) }
                             }
@@ -200,7 +205,7 @@ fun MangaQuickControlSheet(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(Color(0xFFEF4444))
-                            .tactilePress(scaleDown = 0.92f) {
+                            .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
                                 Haptics.click(context)
                                 scope.launch {
                                     settingsRepo.setMangaTranslateEnabled(false)
@@ -267,17 +272,21 @@ fun MangaQuickControlSheet(
                 }
             }
 
-            // 5. Pronoun chips (VI only)
-            if (settings.mangaTargetLang == MangaTargetLang.Vietnamese) {
-                Text(stringResource(R.string.setting_manga_pronoun_style), style = BrowserTheme.type.label, color = colors.text)
-                val shortLabels = mapOf(
-                    MangaPronounStyle.Auto to "Auto",
-                    MangaPronounStyle.EmAnh to "Em / Anh",
-                    MangaPronounStyle.EmSensei to "Em / Sensei",
-                    MangaPronounStyle.ToCau to "Tớ / Cậu",
-                    MangaPronounStyle.ToiCau to "Tôi / Cậu",
-                )
+            // 5. Pronoun chips (VI only, smooth expand/collapse animation)
+            AnimatedVisibility(
+                visible = settings.mangaTargetLang == MangaTargetLang.Vietnamese,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.setting_manga_pronoun_style), style = BrowserTheme.type.label, color = colors.text)
+                    val shortLabels = mapOf(
+                        MangaPronounStyle.Auto to "Auto",
+                        MangaPronounStyle.EmAnh to "Em / Anh",
+                        MangaPronounStyle.EmSensei to "Em / Sensei",
+                        MangaPronounStyle.ToCau to "Tớ / Cậu",
+                        MangaPronounStyle.ToiCau to "Tôi / Cậu",
+                    )
                     MangaPronounStyle.entries.chunked(3).forEach { rowItems ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             rowItems.forEach { st ->
@@ -339,7 +348,7 @@ fun MangaQuickControlSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.accent.copy(alpha = 0.14f))
-                        .tactilePress(scaleDown = 0.96f) {
+                        .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                             Haptics.click(context)
                             onDismiss()
                             onStartBatch()
@@ -375,7 +384,7 @@ private fun QuickChip(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) colors.accent else colors.surface)
-            .tactilePress(scaleDown = 0.94f, onClick = onClick)
+            .tactilePress(scaleDown = 0.94f, hapticOnClick = false, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -95,6 +95,7 @@ fun SafariImageContextOverlay(
     val progress = remember(request.id) { Animatable(0f) }
     val menuProgress = remember(request.id) { Animatable(0f) }
     var dragOffsetY by remember(request.id) { mutableFloatStateOf(0f) }
+    var crossedDismissThreshold by remember(request.id) { mutableStateOf(false) }
     var dismissing by remember(request.id) { mutableStateOf(false) }
 
     val animateDismiss: (() -> Unit) -> Unit = { after ->
@@ -153,7 +154,10 @@ fun SafariImageContextOverlay(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = { animateDismiss {} },
+                    onClick = {
+                        Haptics.tick(context)
+                        animateDismiss {}
+                    },
                 ),
         )
 
@@ -225,6 +229,7 @@ fun SafariImageContextOverlay(
         val dismissThresholdPx = with(density) { 90.dp.toPx() }
 
         // 1. Lifted Image Preview Card
+        val dragScale = (1f - (kotlin.math.abs(dragOffsetY) / 900f)).coerceIn(0.92f, 1f)
         Box(
             modifier = Modifier
                 .offset { IntOffset(curLeft.roundToInt(), curTop.roundToInt()) }
@@ -232,6 +237,10 @@ fun SafariImageContextOverlay(
                     width = with(density) { curW.toDp() },
                     height = with(density) { curH.toDp() },
                 )
+                .graphicsLayer {
+                    scaleX = dragScale
+                    scaleY = dragScale
+                }
                 .shadow(
                     elevation = (24f * p).coerceAtLeast(0f).dp,
                     shape = cardShape,
@@ -239,11 +248,18 @@ fun SafariImageContextOverlay(
                 )
                 .clip(cardShape)
                 .background(Color(0xFF181920))
-                .border(0.75.dp, Color.White.copy(alpha = 0.22f * p.coerceIn(0f, 1f)), cardShape)
+                .border(
+                    0.75.dp,
+                    if (colors.isLight) Color.Black.copy(alpha = 0.08f * p.coerceIn(0f, 1f))
+                    else Color.White.copy(alpha = 0.22f * p.coerceIn(0f, 1f)),
+                    cardShape,
+                )
                 .pointerInput(request.id) {
                     detectVerticalDragGestures(
                         onDragEnd = {
-                            if (kotlin.math.abs(dragOffsetY) > dismissThresholdPx) {
+                            val shouldDismiss = kotlin.math.abs(dragOffsetY) > dismissThresholdPx
+                            crossedDismissThreshold = false
+                            if (shouldDismiss) {
                                 animateDismiss {}
                             } else {
                                 scope.launch {
@@ -254,9 +270,17 @@ fun SafariImageContextOverlay(
                                 }
                             }
                         },
-                        onDragCancel = { dragOffsetY = 0f },
+                        onDragCancel = {
+                            crossedDismissThreshold = false
+                            dragOffsetY = 0f
+                        },
                         onVerticalDrag = { _, delta ->
                             dragOffsetY += delta * 0.45f
+                            val nowCrossed = kotlin.math.abs(dragOffsetY) > dismissThresholdPx
+                            if (nowCrossed != crossedDismissThreshold) {
+                                crossedDismissThreshold = nowCrossed
+                                Haptics.tick(context)
+                            }
                         },
                     )
                 },
@@ -302,7 +326,11 @@ fun SafariImageContextOverlay(
                 .shadow(20.dp, RoundedCornerShape(16.dp), clip = false)
                 .clip(RoundedCornerShape(16.dp))
                 .background(platterBg)
-                .border(0.75.dp, Color.White.copy(alpha = if (colors.isLight) 0.55f else 0.16f), RoundedCornerShape(16.dp)),
+                .border(
+                    0.75.dp,
+                    if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
+                    RoundedCornerShape(16.dp),
+                ),
         ) {
             actions.forEachIndexed { idx, item ->
                 val itemTint = if (item.accent) colors.accent else platterText
@@ -315,8 +343,8 @@ fun SafariImageContextOverlay(
                             alpha = reveal
                             translationY = (1f - reveal) * 8f
                         }
-                        .tactilePress(scaleDown = 0.97f) {
-                            Haptics.tick(context)
+                        .tactilePress(scaleDown = 0.97f, hapticOnClick = false) {
+                            if (item.accent) Haptics.click(context) else Haptics.tick(context)
                             item.onClick()
                         }
                         .padding(horizontal = 16.dp),

@@ -58,4 +58,29 @@ class UrlPrefixRewriterTest {
             ),
         )
     }
+
+    @Test
+    fun rejectsUnsafeSchemesCredentialSpoofingAndWhitespace() {
+        assertNull(
+            UrlPrefixRewriter.rewriteUrlPrefix(
+                "https://youtube.com/watch?v=1",
+                "youtube.com",
+                "javascript:alert(1)",
+            ),
+        )
+        assertNull(
+            UrlPrefixRewriter.rewriteUrlPrefix(
+                "https://youtube.com/watch?v=1",
+                "youtube.com",
+                "user@evil.com",
+            ),
+        )
+        assertNull(
+            UrlPrefixRewriter.rewriteUrlPrefix(
+                "https://youtube.com/watch?v=1",
+                "youtube.com",
+                "bad host.com",
+            ),
+        )
+    }
 }

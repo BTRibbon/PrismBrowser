@@ -39,10 +39,14 @@ object UrlPrefixRewriter {
         } else {
             scheme
         }
+        if (newScheme != "http" && newScheme != "https") return null
         val newSlash = newClean.indexOf('/')
         val newHostRaw = if (newSlash >= 0) newClean.substring(0, newSlash) else newClean
         val newPathPrefix = if (newSlash >= 0) newClean.substring(newSlash).trimEnd('/') else ""
-        if (newHostRaw.isEmpty()) return null
+        if (newHostRaw.isEmpty() || newHostRaw.contains('@') || newHostRaw.any { it.isWhitespace() || it.isISOControl() }) {
+            return null
+        }
+        if (newPathPrefix.any { it.isWhitespace() || it.isISOControl() }) return null
 
         if (hasExplicitOldScheme) {
             val oldScheme = oldIn.substringBefore("://").lowercase()
@@ -91,6 +95,8 @@ object UrlPrefixRewriter {
         val queryPart = uri.rawQuery?.let { "?$it" }.orEmpty()
         val fragPart = uri.rawFragment?.let { "#$it" }.orEmpty()
         val rewritten = "$newScheme://$newHostFinal$portPart$updatedPath$queryPart$fragPart"
+        val validated = runCatching { URI(rewritten) }.getOrNull() ?: return null
+        if (validated.scheme?.lowercase() !in setOf("http", "https") || validated.host.isNullOrBlank()) return null
         return rewritten.takeIf { it != trimmedUrl }
     }
 

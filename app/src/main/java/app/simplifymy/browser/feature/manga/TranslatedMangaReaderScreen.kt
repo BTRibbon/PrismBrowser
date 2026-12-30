@@ -405,6 +405,7 @@ fun TranslatedMangaReaderScreen(
                             MenuRow(
                                 label = stringResource(R.string.manga_reader_clean_mode),
                                 onClick = {
+                                    Haptics.tick(context)
                                     showReaderMenu = false
                                     cleanReadingMode = true
                                     showControls = false
@@ -489,7 +490,7 @@ fun TranslatedMangaReaderScreen(
                             )
                             .then(
                                 if (aiRunning) {
-                                    Modifier.tactilePress(scaleDown = 0.92f) {
+                                    Modifier.tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
                                         Haptics.click(context)
                                         scope.launch {
                                             context.components.settings.setMangaTranslateEnabled(false)
@@ -598,7 +599,7 @@ fun TranslatedMangaReaderScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(BrowserTheme.colors.surface)
-                                .tactilePress(scaleDown = 0.96f) {
+                                .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                                     Haptics.click(context)
                                     showRetranslateDialog = false
                                     context.components.mangaBatchTranslator.retranslateChapter(chapterId, lang)
@@ -635,7 +636,7 @@ private fun ReaderModePill(
         modifier = Modifier
             .clip(CircleShape)
             .background(if (selected) BrowserTheme.colors.accent else Color.Transparent)
-            .tactilePress(scaleDown = 0.92f, onClick = onClick)
+            .tactilePress(scaleDown = 0.92f, hapticOnClick = false, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {

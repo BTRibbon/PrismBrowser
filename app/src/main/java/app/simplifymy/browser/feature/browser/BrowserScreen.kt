@@ -1196,18 +1196,24 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
 
             // Dismissible WARP 1.1.1.1 status pill when current site requires WARP and VPN isn't active
             val curHost = remember(state.url) { SiteDnsWarpManager.normalizeHost(state.url) }
-            if (overlay == Overlay.None && activeMangaChapterId == null &&
+            val showWarpPill = overlay == Overlay.None && activeMangaChapterId == null &&
                 activeSiteNetworkMode == SiteNetworkMode.Warp1111 &&
                 curHost.isNotEmpty() && dismissedWarpPillHost != curHost &&
                 !SiteDnsWarpManager.isSystemVpnActive(context)
+            val warpBottomPad = if (settings.toolbarPosition == ToolbarPosition.Bottom) 126.dp else 72.dp
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showWarpPill,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = warpBottomPad, start = 16.dp, end = 16.dp),
             ) {
                 androidx.compose.foundation.layout.Row(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 72.dp, start = 16.dp, end = 16.dp)
                         .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.92f, useBackdropBlur = false)
-                        .tactilePress(scaleDown = 0.95f) {
+                        .tactilePress(scaleDown = 0.95f, hapticOnClick = false) {
                             Haptics.click(context)
                             SiteDnsWarpManager.launchCloudflareWarp(context)
                         }
@@ -1229,7 +1235,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         tint = BrowserTheme.colors.textMuted,
                         modifier = Modifier
                             .size(16.dp)
-                            .tactilePress(scaleDown = 0.85f) { dismissedWarpPillHost = curHost },
+                            .tactilePress(scaleDown = 0.85f, hapticOnClick = false) {
+                                Haptics.tick(context)
+                                dismissedWarpPillHost = curHost
+                            },
                     )
                 }
             }
@@ -1270,7 +1279,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         surfaceAlpha = if (activeSiteNetworkMode == mode) 0.25f else 0.7f,
                                         useBackdropBlur = false,
                                     )
-                                    .tactilePress(scaleDown = 0.96f) {
+                                    .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                                         Haptics.click(context)
                                         val nextJson = SiteDnsWarpManager.withRule(settings.siteNetworkRulesJson, hostLabel, mode)
                                         scope.launch { context.components.settings.setSiteNetworkRulesJson(nextJson) }

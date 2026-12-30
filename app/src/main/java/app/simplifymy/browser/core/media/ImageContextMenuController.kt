@@ -89,7 +89,10 @@ class ImageContextMenuController(
 
     private fun handleLongPress(json: JSONObject) {
         val url = json.optString("imageUrl").trim()
-        if (url.isEmpty()) return
+        val low = url.lowercase()
+        if (url.isEmpty() || !(low.startsWith("http://") || low.startsWith("https://") || low.startsWith("data:image/"))) {
+            return
+        }
         Log.i(TAG, "image_long_press received: ${url.take(80)} (hasDataUrl=${json.optString("dataUrl").isNotEmpty()})")
         val referer = json.optString("referer").trim()
         val dataUrl = json.optString("dataUrl").trim()
@@ -233,7 +236,7 @@ class ImageContextMenuController(
             val headers = MutableHeaders()
             if (cleanRef.isNotEmpty()) headers.set("Referer", cleanRef)
             client.fetch(Request(url = url, headers = headers, referrerUrl = cleanRef.takeIf { it.isNotEmpty() })).use { resp ->
-                if (resp.status in 200..299) resp.body.useStream { it.readBytes() } else null
+                if (resp.status in 200..299) resp.body.useStream { readBoundedBytes(it, MAX_IMAGE_BYTES) } else null
             }
         }.getOrNull()
         if (viaGecko != null && viaGecko.isNotEmpty()) return viaGecko
@@ -248,11 +251,28 @@ class ImageContextMenuController(
                 if (cleanRef.isNotEmpty()) setRequestProperty("Referer", cleanRef)
             }
             try {
-                if (conn.responseCode in 200..299) conn.inputStream.use { it.readBytes() } else null
+                if (conn.responseCode in 200..299) conn.inputStream.use { readBoundedBytes(it, MAX_IMAGE_BYTES) } else null
             } finally {
                 conn.disconnect()
             }
         }.onFailure { Log.w(TAG, "fetchImageBytes failed: ${it.message}") }.getOrNull()
+    }
+
+    private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) {
+                Log.w(TAG, "Image exceeded max cap (${maxBytes / (1024 * 1024)} MiB), aborting")
+                return null
+            }
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun detectImageFormat(url: String, bytes: ByteArray): Pair<String, String> {
@@ -294,5 +314,6 @@ class ImageContextMenuController(
     companion object {
         private const val TAG = "PrismImgMenu"
         const val NATIVE_APP_NAME = "prism_image_menu"
+        private const val MAX_IMAGE_BYTES = 25 * 1024 * 1024
     }
 }

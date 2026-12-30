@@ -1168,10 +1168,15 @@ class MangaTextTranslator(
             translated: String,
             targetLang: MangaTargetLang,
         ): String {
-            if (targetLang != MangaTargetLang.Vietnamese || !originalJp.contains("先生")) return translated
-            return translated
-                .replace(Regex("(?iu)\\bthầy\\s+giáo\\b"), "Sensei")
-                .replace(Regex("(?iu)\\bthầy\\b"), "Sensei")
+            if (!originalJp.contains("先生")) return translated
+            return when (targetLang) {
+                MangaTargetLang.Vietnamese -> translated
+                    .replace(Regex("(?iu)\\bthầy\\s+giáo\\b"), "Sensei")
+                    .replace(Regex("(?iu)\\bthầy\\b"), "Sensei")
+                MangaTargetLang.English -> translated
+                    .replace(Regex("(?i)\\b(?:Mr\\.|Teacher|Professor)\\s+"), "Sensei ")
+                else -> translated
+            }
         }
 
         internal fun polishTranslatedLine(raw: String): String {
