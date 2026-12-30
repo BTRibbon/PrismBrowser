@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -46,9 +48,18 @@ sealed class PcAiConnectionState {
 class PcAiDiscoveryManager(
     private val scope: CoroutineScope,
     private val customEndpointProvider: () -> String,
+    private val desiredTaskProvider: () -> Pair<app.simplifymy.browser.core.settings.MangaTargetLang, Boolean> = {
+        app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese to true
+    },
+    private val preferPcProvider: () -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow<PcAiConnectionState>(PcAiConnectionState.Offline)
     val state: StateFlow<PcAiConnectionState> = _state.asStateFlow()
+
+    private val syncMutex = Mutex()
+
+    @Volatile
+    private var isSyncingProfile = false
 
     @Volatile
     private var lastBeaconHost: String? = null
@@ -108,55 +119,65 @@ class PcAiDiscoveryManager(
         if (targetLang == app.simplifymy.browser.core.settings.MangaTargetLang.Romaji) {
             return@withContext activeReady()
         }
-        val current = activeReady() ?: return@withContext null
-        val baseUrl = baseUrlFromEndpoint(current.endpointUrl)
-        val langCode = if (targetLang == app.simplifymy.browser.core.settings.MangaTargetLang.English) "en" else "vi"
-        // Fast path: already on matching profile & not switching
-        if (!current.switching && current.activeProfile == langCode && current.modelName.isNotBlank() && (!wantVision || current.supportsVision)) {
-            return@withContext current
-        }
-        val expectedModel = current.availableProfiles[langCode]
-        if (!expectedModel.isNullOrBlank() && current.activeProfile == langCode && current.modelName.equals(expectedModel, ignoreCase = true)) {
-            return@withContext current
-        }
-
-        // Optimistically mark UI as switching while PC hot-swaps models
-        _state.value = current.copy(switching = true, targetProfile = langCode)
-        val payload = JSONObject()
-            .put("lang", langCode)
-            .put("vision", wantVision)
-            .toString()
-        val res = httpPostJson("$baseUrl/select-profile", payload, connectTimeoutMs = 3_000, readTimeoutMs = 35_000)
-        if (res != null && res.first in 200..299) {
-            val obj = runCatching { JSONObject(res.second) }.getOrNull()
-            if (obj != null && obj.optString("service") == "prism-manga-pc") {
-                val updated = PcAiConnectionState.Ready(
-                    endpointUrl = "$baseUrl/v1/chat/completions",
-                    modelName = obj.optString("model", current.modelName).ifBlank { current.modelName },
-                    gpuName = obj.optString("gpu", current.gpuName),
-                    supportsVision = obj.optBoolean("vision", current.supportsVision),
-                    latencyMs = res.third,
-                    source = current.source,
-                    activeProfile = obj.optString("activeProfile", langCode),
-                    availableProfiles = parseProfilesMap(obj).ifEmpty { current.availableProfiles },
-                    switching = obj.optBoolean("switching", false),
-                    targetProfile = obj.optString("targetProfile", ""),
-                )
-                Log.i(TAG, "PC AI synced profile=$langCode model=${updated.modelName} vision=${updated.supportsVision} switched=${obj.optBoolean("switched", false)} (${obj.optLong("switchMs", 0L)}ms)")
-                _state.value = updated
-                return@withContext updated
+        syncMutex.withLock {
+            val current = activeReady() ?: return@withLock null
+            val baseUrl = baseUrlFromEndpoint(current.endpointUrl)
+            val langCode = if (targetLang == app.simplifymy.browser.core.settings.MangaTargetLang.English) "en" else "vi"
+            // Fast path: already on matching profile & not switching
+            if (!current.switching && current.activeProfile == langCode && current.modelName.isNotBlank() && (!wantVision || current.supportsVision)) {
+                return@withLock current
             }
-        } else if (res != null && res.first == 404) {
-            // Older PrismMangaPC or direct LM Studio endpoint without /select-profile
-            _state.value = current.copy(switching = false, targetProfile = "")
-            return@withContext current
+            val expectedModel = current.availableProfiles[langCode]
+            if (!expectedModel.isNullOrBlank() && current.activeProfile == langCode && current.modelName.equals(expectedModel, ignoreCase = true)) {
+                return@withLock current
+            }
+
+            isSyncingProfile = true
+            try {
+                // Optimistically mark UI as switching while PC hot-swaps models
+                _state.value = current.copy(switching = true, targetProfile = langCode)
+                val payload = JSONObject()
+                    .put("lang", langCode)
+                    .put("vision", wantVision)
+                    .toString()
+                val res = httpPostJson("$baseUrl/select-profile", payload, connectTimeoutMs = 3_000, readTimeoutMs = 35_000)
+                if (res != null && res.first in 200..299) {
+                    val obj = runCatching { JSONObject(res.second) }.getOrNull()
+                    if (obj != null && obj.optString("service") == "prism-manga-pc") {
+                        val updated = PcAiConnectionState.Ready(
+                            endpointUrl = "$baseUrl/v1/chat/completions",
+                            modelName = obj.optString("model", current.modelName).ifBlank { current.modelName },
+                            gpuName = obj.optString("gpu", current.gpuName),
+                            supportsVision = obj.optBoolean("vision", current.supportsVision),
+                            latencyMs = res.third,
+                            source = current.source,
+                            activeProfile = obj.optString("activeProfile", langCode),
+                            availableProfiles = parseProfilesMap(obj).ifEmpty { current.availableProfiles },
+                            switching = obj.optBoolean("switching", false),
+                            targetProfile = obj.optString("targetProfile", ""),
+                        )
+                        Log.i(TAG, "PC AI synced profile=$langCode model=${updated.modelName} vision=${updated.supportsVision} switched=${obj.optBoolean("switched", false)} (${obj.optLong("switchMs", 0L)}ms)")
+                        _state.value = updated
+                        return@withLock updated
+                    }
+                } else if (res != null && res.first == 404) {
+                    // Older PrismMangaPC or direct LM Studio endpoint without /select-profile
+                    _state.value = current.copy(switching = false, targetProfile = "")
+                    return@withLock current
+                }
+                Log.w(TAG, "PC AI syncProfileForTask($langCode) failed: http=${res?.first}")
+                _state.value = current.copy(switching = false, targetProfile = "")
+                current
+            } finally {
+                isSyncingProfile = false
+            }
         }
-        Log.w(TAG, "PC AI syncProfileForTask($langCode) failed: http=${res?.first}")
-        _state.value = current.copy(switching = false, targetProfile = "")
-        current
     }
 
     suspend fun probeNow(silent: Boolean = false): PcAiConnectionState = withContext(Dispatchers.IO) {
+        if (silent && isSyncingProfile) {
+            return@withContext _state.value
+        }
         if (!silent && _state.value !is PcAiConnectionState.Ready) {
             _state.value = PcAiConnectionState.Checking
         }
@@ -184,11 +205,24 @@ class PcAiDiscoveryManager(
         for ((base, source) in candidates) {
             val found = probeBase(base, source)
             if (found != null) {
+                if (isSyncingProfile) {
+                    return@withContext _state.value
+                }
                 val prev = _state.value
                 if (prev !is PcAiConnectionState.Ready || prev.endpointUrl != found.endpointUrl || prev.modelName != found.modelName) {
-                    Log.i(TAG, "PC AI READY [$source]: ${found.endpointUrl} model=${found.modelName} (${found.latencyMs}ms)")
+                    Log.i(TAG, "PC AI READY [$source]: ${found.endpointUrl} model=${found.modelName} profile=${found.activeProfile} (${found.latencyMs}ms)")
                 }
                 _state.value = found
+                // Auto-sync PC model if user's current language differs from PC's active profile
+                if (preferPcProvider() && !found.switching && found.availableProfiles.isNotEmpty()) {
+                    val (desiredLang, wantVision) = desiredTaskProvider()
+                    if (desiredLang != app.simplifymy.browser.core.settings.MangaTargetLang.Romaji) {
+                        val desiredCode = if (desiredLang == app.simplifymy.browser.core.settings.MangaTargetLang.English) "en" else "vi"
+                        if (found.activeProfile.isNotBlank() && found.activeProfile != desiredCode) {
+                            scope.launch { syncProfileForTask(desiredLang, wantVision) }
+                        }
+                    }
+                }
                 return@withContext found
             }
         }
@@ -357,5 +391,18 @@ class PcAiDiscoveryManager(
         const val PROXY_PORT = 18767
         const val UDP_PORT = 18766
         private const val POLL_INTERVAL_MS = 4_000L
+
+        fun formatShortModelLabel(modelKey: String): String {
+            val base = modelKey.substringAfterLast('/').trim()
+            return when {
+                base.startsWith("gemma-4-e4b", ignoreCase = true) -> "Gemma 4 E4B"
+                base.startsWith("qwen3.5-4b", ignoreCase = true) -> "Qwen3.5 4B"
+                base.startsWith("qwen3.5-9b", ignoreCase = true) -> "Qwen3.5 9B"
+                base.startsWith("qwen3-8b", ignoreCase = true) -> "Qwen3 8B"
+                base.length > 18 -> base.take(18)
+                base.isNotEmpty() -> base
+                else -> "PC AI"
+            }
+        }
     }
 }

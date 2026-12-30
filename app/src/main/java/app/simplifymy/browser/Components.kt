@@ -213,7 +213,21 @@ class Components(private val context: Context) {
     val tabThumbnails by lazy { TabThumbnails(thumbnails, scope, previewStore, tabGroupRepository) }
 
     val pcAiDiscovery by lazy {
-        PcAiDiscoveryManager(scope) { currentSettings.value.mangaCustomEndpoint }
+        PcAiDiscoveryManager(
+            scope = scope,
+            customEndpointProvider = { currentSettings.value.mangaCustomEndpoint },
+            desiredTaskProvider = {
+                val s = currentSettings.value
+                s.mangaTargetLang to s.mangaVisionContext
+            },
+            preferPcProvider = {
+                val s = currentSettings.value
+                s.mangaPreferPcWhenOnline &&
+                    s.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Offline &&
+                    s.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Gemini &&
+                    s.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.OnDevice
+            },
+        )
     }
 
     val mangaTranslator by lazy {

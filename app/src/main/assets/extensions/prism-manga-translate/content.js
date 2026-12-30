@@ -4,6 +4,7 @@
 
   let config = { enabled: false, pretranslateNext: true };
   let reqSeq = 0;
+  let retranslateGen = 0;
 
   // Map target element -> { key, overlay, shimmer, resizeObs, src, holdBound }
   const tracked = new Map();
@@ -480,7 +481,7 @@
     }
 
     const requestId = `m_${++reqSeq}_${Date.now()}`;
-    pending.set(requestId, { target: el, key, isPrefetch: false });
+    pending.set(requestId, { target: el, key, isPrefetch: false, gen: retranslateGen });
     browser.runtime.sendMessage({
       type: "translate_image",
       requestId,
@@ -509,7 +510,7 @@
     prefetchedImages.add(absUrl);
 
     const requestId = `p_${++reqSeq}_${Date.now()}`;
-    pending.set(requestId, { target: null, key: absUrl, isPrefetch: true });
+    pending.set(requestId, { target: null, key: absUrl, isPrefetch: true, gen: retranslateGen });
     browser.runtime.sendMessage({
       type: "translate_image",
       requestId,
@@ -834,8 +835,13 @@
       return;
     }
     if (msg.type === "retranslate_active") {
+      retranslateGen++;
       localCache.clear();
       completed.clear();
+      prefetchedImages.clear();
+      prefetchedPages.clear();
+      pending.clear();
+      showingOriginal = false;
       scanPage(true);
       return;
     }
@@ -846,12 +852,13 @@
     if (msg.type === "translated_image") {
       const p = pending.get(msg.requestId);
       if (p) pending.delete(msg.requestId);
-      const key = msg.imageKey || (p && p.key);
+      if (!p || p.gen !== retranslateGen) return;
+      const key = msg.imageKey || p.key;
       if (key && msg.dataUrl) {
         localCache.set(key, msg.dataUrl);
         completed.add(key);
       }
-      if (p && p.target && tracked.has(p.target)) {
+      if (p.target && tracked.has(p.target)) {
         const entry = tracked.get(p.target);
         if (entry && entry.key === key && msg.dataUrl) {
           mountOverlay(p.target, entry, msg.dataUrl);
@@ -867,9 +874,10 @@
     if (msg.type === "no_text") {
       const p = pending.get(msg.requestId);
       if (p) pending.delete(msg.requestId);
-      const key = msg.imageKey || (p && p.key);
+      if (!p || p.gen !== retranslateGen) return;
+      const key = msg.imageKey || p.key;
       if (key) completed.add(key);
-      if (p && p.target && tracked.has(p.target)) {
+      if (p.target && tracked.has(p.target)) {
         removeShimmer(tracked.get(p.target));
       }
       return;
@@ -877,7 +885,8 @@
     if (msg.type === "error") {
       const p = pending.get(msg.requestId);
       if (p) pending.delete(msg.requestId);
-      if (p && p.target && tracked.has(p.target)) {
+      if (!p || p.gen !== retranslateGen) return;
+      if (p.target && tracked.has(p.target)) {
         removeShimmer(tracked.get(p.target));
       }
     }

@@ -40,6 +40,7 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.PcAiConnectionState
+import app.simplifymy.browser.core.manga.PcAiDiscoveryManager
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaPronounStyle
 import app.simplifymy.browser.core.settings.MangaTargetLang
@@ -137,7 +138,7 @@ fun MangaQuickControlSheet(
                             text = when {
                                 pcReady?.switching == true -> "Đang đổi model PC (${pcReady.targetProfile.uppercase()})…"
                                 pcReady != null -> {
-                                    val modelShort = pcReady.modelName.substringAfterLast('/')
+                                    val modelShort = PcAiDiscoveryManager.formatShortModelLabel(pcReady.modelName)
                                     val eye = if (pcReady.supportsVision) " 👁" else ""
                                     "$modelShort$eye"
                                 }
@@ -149,8 +150,8 @@ fun MangaQuickControlSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (pcReady != null && pcReady.availableProfiles.isNotEmpty()) {
-                            val viLabel = pcReady.availableProfiles["vi"]?.substringAfterLast('/')?.take(16) ?: "—"
-                            val enLabel = pcReady.availableProfiles["en"]?.substringAfterLast('/')?.take(16) ?: "—"
+                            val viLabel = pcReady.availableProfiles["vi"]?.let(PcAiDiscoveryManager::formatShortModelLabel) ?: "—"
+                            val enLabel = pcReady.availableProfiles["en"]?.let(PcAiDiscoveryManager::formatShortModelLabel) ?: "—"
                             Text(
                                 text = "VI: $viLabel · EN: $enLabel",
                                 style = BrowserTheme.type.meta,

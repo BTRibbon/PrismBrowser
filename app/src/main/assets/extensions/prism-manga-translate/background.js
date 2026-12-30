@@ -52,13 +52,7 @@
       return;
     }
     if (msg.type === "retranslate_active") {
-      browser.tabs.query({ active: true }).then((tabs) => {
-        for (const tab of tabs) {
-          if (tab.id != null) {
-            browser.tabs.sendMessage(tab.id, { type: "retranslate_active" }).catch(() => {});
-          }
-        }
-      }).catch(() => {});
+      broadcastToTabs({ type: "retranslate_active" });
       return;
     }
     if (msg.type === "inspect_chapter") {

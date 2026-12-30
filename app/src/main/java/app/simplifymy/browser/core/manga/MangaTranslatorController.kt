@@ -43,7 +43,7 @@ class MangaTranslatorController(
     private val scope: CoroutineScope,
     private val client: Client,
     private val settingsRepo: SettingsRepository,
-    val pcAiDiscovery: PcAiDiscoveryManager = PcAiDiscoveryManager(scope) { "" },
+    val pcAiDiscovery: PcAiDiscoveryManager = PcAiDiscoveryManager(scope, customEndpointProvider = { "" }),
 ) {
     val modelManager = OnDeviceMangaModelManager(context)
     val localLlama = LocalLlamaServerManager(context)
@@ -114,6 +114,8 @@ class MangaTranslatorController(
     private val promotedKeys = ConcurrentHashMap.newKeySet<String>()
     private val pendingInspects = ConcurrentHashMap<String, CompletableDeferred<ChapterInspectInfo>>()
     private val inspectSeq = AtomicInteger(0)
+    private val settingsEpoch = AtomicInteger(0)
+    private val activePrefetchJobs = ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
 
     var isBatchRunning: () -> Boolean = { false }
 
@@ -141,6 +143,13 @@ class MangaTranslatorController(
                     prev.mangaOnDeviceModel != next.mangaOnDeviceModel ||
                     prev.mangaOnDeviceVision != next.mangaOnDeviceVision ||
                     prev.mangaPreferPcWhenOnline != next.mangaPreferPcWhenOnline
+                if (configChanged || translationChanged) {
+                    Log.i(
+                        TAG,
+                        "Settings changed: enabled=${next.mangaTranslateEnabled} lang=${prev.mangaTargetLang}->${next.mangaTargetLang} " +
+                            "vision=${next.mangaVisionContext} pc=${next.mangaPreferPcWhenOnline} mode=${next.mangaEngineMode}",
+                    )
+                }
                 if (configChanged) {
                     pushConfigToPort()
                     if (!next.mangaTranslateEnabled) {
@@ -151,7 +160,10 @@ class MangaTranslatorController(
                         }
                     }
                 }
-                if (translationChanged && next.mangaTranslateEnabled) {
+                if (translationChanged) {
+                    settingsEpoch.incrementAndGet()
+                    activePrefetchJobs.forEach { it.cancel() }
+                    activePrefetchJobs.clear()
                     val pcRoutingChanged = prev.mangaTargetLang != next.mangaTargetLang ||
                         prev.mangaVisionContext != next.mangaVisionContext ||
                         prev.mangaPreferPcWhenOnline != next.mangaPreferPcWhenOnline ||
@@ -166,7 +178,10 @@ class MangaTranslatorController(
                             pcAiDiscovery.syncProfileForTask(next.mangaTargetLang, next.mangaVisionContext)
                         }
                     }
-                    retranslateActive()
+                    if (next.mangaTranslateEnabled) {
+                        Log.i(TAG, "Triggering retranslateActive() -> lang=${next.mangaTargetLang}")
+                        retranslateActive()
+                    }
                 }
             }
         }
@@ -569,6 +584,8 @@ class MangaTranslatorController(
     ) {
         val s = latestSettings
         if (!s.mangaTranslateEnabled) return
+        val reqEpoch = settingsEpoch.get()
+        _activeSeriesKey.value = MangaStoryContext.deriveSeriesKey(referer, imageKey)
 
         val cacheKey = buildString {
             append(imageKey)
@@ -616,7 +633,7 @@ class MangaTranslatorController(
             }
         }
 
-        scope.launch {
+        val jobHandle = scope.launch {
             if (!isPrefetch) {
                 _status.value = MangaTranslatorStatus.Translating(activeHighCount.incrementAndGet())
             }
@@ -633,7 +650,7 @@ class MangaTranslatorController(
                     val gate = if (isPrefetch) prefetchGate else highPriorityGate
                     val job = scope.async(Dispatchers.Default) {
                         gate.withPermit {
-                            runPipeline(cacheKey, imageKey, dataUrl, imageUrl, referer, s, isPrefetch)
+                            runPipeline(cacheKey, imageKey, dataUrl, imageUrl, referer, s, isPrefetch, reqEpoch)
                         }
                     }
                     inFlight[cacheKey] = job
@@ -642,6 +659,12 @@ class MangaTranslatorController(
                     } finally {
                         inFlight.remove(cacheKey, job)
                     }
+                }
+
+                // Drop stale results if user changed language/settings mid-flight
+                if (settingsEpoch.get() != reqEpoch) {
+                    Log.i(TAG, "Dropping stale translation for $imageKey (reqEpoch=$reqEpoch cur=${settingsEpoch.get()})")
+                    return@launch
                 }
 
                 if (payload == null || payload.webpBytes == null) {
@@ -679,6 +702,10 @@ class MangaTranslatorController(
                 }
             }
         }
+        if (isPrefetch) {
+            activePrefetchJobs.add(jobHandle)
+            jobHandle.invokeOnCompletion { activePrefetchJobs.remove(jobHandle) }
+        }
     }
 
     private suspend fun runPipeline(
@@ -689,6 +716,7 @@ class MangaTranslatorController(
         referer: String?,
         s: BrowserSettings,
         isPrefetch: Boolean,
+        reqEpoch: Int = settingsEpoch.get(),
     ): TranslatedPayload? {
         val t0 = System.currentTimeMillis()
         if (isPrefetch && !promotedKeys.contains(cacheKey)) {
@@ -927,6 +955,11 @@ class MangaTranslatorController(
             val webpBytes = encodeWebp(rendered)
             rendered.recycle()
             val tRenEnd = System.currentTimeMillis()
+
+            if (settingsEpoch.get() != reqEpoch) {
+                Log.i(TAG, "Skipping cache/log for stale page $imageKey (reqEpoch=$reqEpoch cur=${settingsEpoch.get()})")
+                return null
+            }
 
             pageCache.put(cacheKey, webpBytes)
             val ocrMs = tOcrEnd - tOcrStart

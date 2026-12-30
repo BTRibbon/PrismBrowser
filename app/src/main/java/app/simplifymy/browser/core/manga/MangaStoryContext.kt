@@ -140,7 +140,7 @@ class MangaStoryContext(
     }
 
     fun statsForSeries(seriesKey: String): SeriesMemoryStats {
-        if (seriesKey.isBlank()) return SeriesMemoryStats(0, 0, 0)
+        if (seriesKey.isBlank()) return latestSeriesStats()
         synchronized(lock) {
             val state = getOrLoadLocked(seriesKey) ?: return SeriesMemoryStats(0, 0, 0)
             return SeriesMemoryStats(
@@ -148,6 +148,32 @@ class MangaStoryContext(
                 glossaryCount = state.glossary.size,
                 lastLineCount = state.lastPageLines.size,
             )
+        }
+    }
+
+    fun latestSeriesStats(): SeriesMemoryStats {
+        synchronized(lock) {
+            val newestInMem = bySeries.values.maxByOrNull { it.updatedAtMs }
+            if (newestInMem != null) {
+                return SeriesMemoryStats(
+                    pageCount = newestInMem.recentSummaries.size,
+                    glossaryCount = newestInMem.glossary.size,
+                    lastLineCount = newestInMem.lastPageLines.size,
+                )
+            }
+            val dir = storageDir ?: return SeriesMemoryStats(0, 0, 0)
+            val newestFile = runCatching {
+                dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                    ?.maxByOrNull { it.lastModified() }
+            }.getOrNull() ?: return SeriesMemoryStats(0, 0, 0)
+            return runCatching {
+                val obj = JSONObject(newestFile.readText(Charsets.UTF_8))
+                SeriesMemoryStats(
+                    pageCount = obj.optJSONArray("recentSummaries")?.length() ?: 0,
+                    glossaryCount = obj.optJSONObject("glossary")?.length() ?: 0,
+                    lastLineCount = obj.optJSONArray("lastPageLines")?.length() ?: 0,
+                )
+            }.getOrDefault(SeriesMemoryStats(0, 0, 0))
         }
     }
 
