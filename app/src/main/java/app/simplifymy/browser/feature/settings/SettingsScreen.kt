@@ -425,6 +425,18 @@ fun SettingsContent(
                         { update { setMangaTranslateNoBubble(it) } },
                         hint = stringResource(R.string.setting_manga_no_bubble_hint),
                     )
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_vision_context),
+                        settings.mangaVisionContext,
+                        { update { setMangaVisionContext(it) } },
+                        hint = stringResource(R.string.setting_manga_vision_context_hint),
+                    )
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_cross_page_context),
+                        settings.mangaCrossPageContext,
+                        { update { setMangaCrossPageContext(it) } },
+                        hint = stringResource(R.string.setting_manga_cross_page_context_hint),
+                    )
                     val clearedLabel = stringResource(R.string.manga_cache_cleared)
                     LinkSetting(
                         label = stringResource(R.string.setting_manga_clear_cache),

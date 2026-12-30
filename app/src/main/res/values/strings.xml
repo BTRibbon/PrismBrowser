@@ -343,6 +343,10 @@
     <string name="setting_manga_pretranslate_hint">Loads upcoming pages in background for instant page turns</string>
     <string name="setting_manga_no_bubble">Translate text without bubbles</string>
     <string name="setting_manga_no_bubble_hint">Inpaints Japanese strokes on artwork &amp; adds crisp outlined comic text</string>
+    <string name="setting_manga_vision_context">Send page image to Vision AI</string>
+    <string name="setting_manga_vision_context_hint">Reads character expressions, ignores furigana &amp; recovers missed bubbles</string>
+    <string name="setting_manga_cross_page_context">Cross-page story memory</string>
+    <string name="setting_manga_cross_page_context_hint">Keeps consistent pronouns &amp; character names across consecutive pages</string>
     <string name="setting_manga_clear_cache">Clear translation cache</string>
     <string name="setting_manga_clear_cache_hint">Frees cached translated manga pages in memory</string>
     <string name="manga_cache_cleared">Translation cache cleared</string>

@@ -83,4 +83,19 @@ class MangaTextClustererTest {
         assertEquals(1, artCluster.size)
         assertEquals(BackgroundStyle.ON_ARTWORK, artCluster[0].backgroundStyle)
     }
+
+    @Test
+    fun detachesVerticalFuriganaFromTextButKeepsEraseBox() {
+        val w = 300
+        val h = 300
+        val pixels = IntArray(w * h) { 0xFFFFFFFF.toInt() }
+        val sampler = ArraySampler(w, h, pixels)
+
+        val main = OcrLine("真人間", BoxRect(100, 60, 140, 200), vertical = true)
+        val furi = OcrLine("まにんげん", BoxRect(144, 65, 160, 195), vertical = true)
+        val clusters = MangaTextClusterer().cluster(listOf(main, furi), sampler)
+        assertEquals(1, clusters.size)
+        assertEquals("真人間", clusters[0].text)
+        assertEquals(2, clusters[0].eraseBoxes.size)
+    }
 }

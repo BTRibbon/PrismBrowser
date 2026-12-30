@@ -1,5 +1,12 @@
 package app.simplifymy.browser.core.manga
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.util.Base64
 import android.util.Log
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaGeminiModel
@@ -19,10 +26,13 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MangaTextTranslator {
 
@@ -38,26 +48,38 @@ class MangaTextTranslator {
         geminiModel: MangaGeminiModel,
         customEndpoint: String = "",
         customModel: String = "",
+        pageBitmap: Bitmap? = null,
+        storyContextPrompt: String = "",
+        useVisionContext: Boolean = true,
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
-        if (clusters.isEmpty()) return TranslationBatchResult(emptyMap(), "None")
+        val annotatedBase64 = if (useVisionContext && pageBitmap != null && engineMode != MangaEngineMode.Offline) {
+            runCatching { buildAnnotatedVisionJpegBase64(pageBitmap, clusters) }.getOrNull()
+        } else {
+            null
+        }
 
+        // Priority 1: Local OpenAI-compatible Vision AI server (LM Studio / Ollama: Qwen3.5, Gemma 4, SakuraLLM)
         val cleanEndpoint = customEndpoint.trim()
         if (cleanEndpoint.isNotEmpty() && engineMode != MangaEngineMode.Offline) {
             val localResult = runCatching {
-                translateWithOpenAiCompatible(clusters, targetLang, cleanEndpoint, customModel.trim(), geminiApiKey.trim())
+                translateWithOpenAiCompatible(
+                    clusters = clusters,
+                    targetLang = targetLang,
+                    rawEndpoint = cleanEndpoint,
+                    modelName = customModel.trim(),
+                    apiKey = geminiApiKey.trim(),
+                    imageBase64Jpeg = annotatedBase64,
+                    storyContextPrompt = storyContextPrompt,
+                )
             }
             if (localResult.isSuccess) {
-                val map = localResult.getOrThrow()
-                if (map.isNotEmpty()) {
-                    val missing = clusters.filter { it.id !in map }
-                    if (missing.isEmpty()) {
-                        return TranslationBatchResult(map, "Local AI")
-                    }
-                    val fallback = runCatching {
-                        translateWithMlKit(missing, targetLang, onStatus)
-                    }.getOrDefault(emptyMap())
-                    return TranslationBatchResult(fallback + map, "Local AI")
+                val parsed = localResult.getOrThrow()
+                if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
+                    // When VLM succeeds in Local/Gemini mode, return its translations directly without
+                    // blocking 20s on ML Kit offline model download if a single tiny noise cluster was skipped!
+                    val tag = if (annotatedBase64 != null) "Local VLM" else "Local AI"
+                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
                 }
             } else {
                 Log.w(TAG, "Local AI failed (${localResult.exceptionOrNull()?.message}), falling back if Auto")
@@ -67,22 +89,23 @@ class MangaTextTranslator {
             }
         }
 
+        // Priority 2: Gemini Interactions v1 Multimodal Vision (gemini-3.5-flash-lite / gemini-helium)
         val canUseGemini = geminiApiKey.isNotBlank() && engineMode != MangaEngineMode.Offline
         if (canUseGemini) {
             val aiResult = runCatching {
-                translateWithGemini(clusters, targetLang, geminiApiKey, geminiModel)
+                translateWithGemini(
+                    clusters = clusters,
+                    targetLang = targetLang,
+                    apiKey = geminiApiKey,
+                    model = geminiModel,
+                    imageBase64Jpeg = annotatedBase64,
+                    storyContextPrompt = storyContextPrompt,
+                )
             }
             if (aiResult.isSuccess) {
-                val map = aiResult.getOrThrow()
-                if (map.isNotEmpty()) {
-                    val missing = clusters.filter { it.id !in map }
-                    if (missing.isEmpty()) {
-                        return TranslationBatchResult(map, geminiModel.apiModel)
-                    }
-                    val fallback = runCatching {
-                        translateWithMlKit(missing, targetLang, onStatus)
-                    }.getOrDefault(emptyMap())
-                    return TranslationBatchResult(fallback + map, geminiModel.apiModel)
+                val parsed = aiResult.getOrThrow()
+                if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
+                    return TranslationBatchResult(parsed.translations, geminiModel.apiModel, parsed.extraBubbles, parsed.contextUpdate)
                 }
             } else {
                 Log.w(TAG, "Gemini failed (${aiResult.exceptionOrNull()?.message}), falling back if Auto")
@@ -92,35 +115,59 @@ class MangaTextTranslator {
             }
         }
 
+        // Priority 3: On-device ML Kit Offline
+        if (clusters.isEmpty()) return TranslationBatchResult(emptyMap(), "None")
         val offlineMap = translateWithMlKit(clusters, targetLang, onStatus)
         return TranslationBatchResult(offlineMap, "ML Kit Offline")
     }
 
-    private fun buildSystemPrompt(targetLang: MangaTargetLang): String = buildString {
+    internal data class ParsedVlmPayload(
+        val translations: Map<Int, String>,
+        val extraBubbles: List<ExtraDetectedBubble> = emptyList(),
+        val contextUpdate: StoryContextUpdate? = null,
+    )
+
+    private fun buildSystemPrompt(targetLang: MangaTargetLang, hasImage: Boolean): String = buildString {
         val langName = if (targetLang == MangaTargetLang.Vietnamese) "Vietnamese" else "English"
-        append("You are an elite manga scanlation translator translating Japanese to natural, idiomatic $langName. ")
-        append("Keep dialogue concise so it fits inside comic speech bubbles. ")
-        if (targetLang == MangaTargetLang.Vietnamese) {
-            append("Use natural Vietnamese manga pronouns (tôi/cậu/anh/em/mình/ngươi/ta) matching tone and emotion. ")
-            append("Translate Japanese SFX expressively (e.g., ドキッ -> Thình thịch!, ドン -> RẦM!, バン -> ĐÙNG!, ハァ -> Hộc...). ")
-        } else {
-            append("Translate Japanese SFX expressively (e.g., ドキッ -> BA-DUMP!, ドン -> BOOM!, バン -> BANG!). ")
+        append("You are an elite professional manga scanlation translator translating Japanese to natural, idiomatic $langName.\n")
+        if (hasImage) {
+            append("You are given the manga page image with numbered magenta boxes [0], [1], ... drawn around detected Japanese text.\n")
+            append("CRITICAL INSTRUCTIONS:\n")
+            append("1. LOOK closely at the image: who is speaking (gender, age, expression, relationship), scene mood, and previous-page context.\n")
+            append("2. READ THE ACTUAL JAPANESE KANJI/KANA DIRECTLY FROM THE IMAGE inside each numbered magenta box [id]. ML Kit OCR drafts frequently misread vertical or white-on-black kanji (e.g. 霊→軽, 教→秋, 心霊→心, 間違→量類, 逃げ→？, 断っ→新っ, すと→すーと). ALWAYS trust what you SEE in the image pixels over the OCR draft.\n")
+            append("3. NEVER return \"\" for real dialogue, narration, white-on-black panels, or dark-background vertical text! ONLY return \"\" if a numbered box contains strictly duplicate furigana ruby beside an already-numbered main kanji line or pure blank artwork/dots.\n")
+            append("4. Keep \"extra\" empty (\"extra\": []) UNLESS there is unmistakably legible, real Japanese speech/narration text NOT inside ANY numbered magenta box. NEVER invent or guess text on empty corners.\n")
         }
-        append("Do not add translator notes, explanations, or quotes. Return ONLY valid JSON: {\"translations\":[{\"id\":0,\"text\":\"...\"}]}.")
+        append("5. Keep every translation concise, punchy, and natural so it fits cleanly inside manga speech bubbles.\n")
+        if (targetLang == MangaTargetLang.Vietnamese) {
+            append("6. Use natural Vietnamese manga pronouns matching the exact relationship shown (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu, nhóc, em/anh, ngươi/ta). Never translate awkwardly word-for-word.\n")
+            append("7. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Dừng!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!).\n")
+        } else {
+            append("6. Match character tone & honorific nuance naturally.\n")
+            append("7. Translate SFX expressively (ドキッ -> BA-DUMP!, ドン -> BOOM!).\n")
+        }
+        append("8. Return an entry in \"translations\" for EVERY numbered box id provided (do not skip any!).\n")
+        append("9. Also return \"summary\" (1 short sentence of what happened on this page) and \"glossary\" containing ONLY short proper character names/terms (max 6 Japanese chars per key -> VI name/pronoun). NEVER put full sentences into glossary.\n")
+        append("Output ONLY a single compact JSON object starting with { and ending with }. No plan, no explanation, no markdown:\n")
+        append("{\"translations\":[{\"id\":0,\"text\":\"...\"}],\"extra\":[],\"summary\":\"...\",\"glossary\":{\"JP\":\"VI\"}}")
     }
 
-    private fun buildItemsJson(clusters: List<TextCluster>): String {
-        val itemsArray = JSONArray().apply {
-            for (c in clusters) {
-                put(
-                    JSONObject()
-                        .put("id", c.id)
-                        .put("text", c.text)
-                        .put("type", if (c.backgroundStyle == BackgroundStyle.ON_ARTWORK) "sfx_or_floating" else "bubble"),
-                )
-            }
+    private fun buildUserTextPrompt(clusters: List<TextCluster>, storyContextPrompt: String): String = buildString {
+        if (storyContextPrompt.isNotBlank()) {
+            append(storyContextPrompt).append("\n\n")
         }
-        return JSONObject().put("items", itemsArray).toString()
+        append("OCR draft boxes (verify & fix against the image, ignore furigana):\n")
+        val arr = JSONArray()
+        for (c in clusters) {
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("ocr", c.text)
+                    .put("type", if (c.backgroundStyle == BackgroundStyle.ON_ARTWORK) "floating_or_sfx" else "bubble"),
+            )
+        }
+        append(arr.toString())
+        append("\nRemember: include ANY missed Japanese bubbles/narration bars in \"extra\" with [ymin,xmin,ymax,xmax] in 0..1000. Output JSON only.")
     }
 
     private suspend fun translateWithOpenAiCompatible(
@@ -129,24 +176,142 @@ class MangaTextTranslator {
         rawEndpoint: String,
         modelName: String,
         apiKey: String,
-    ): Map<Int, String> = withContext(Dispatchers.IO) {
+        imageBase64Jpeg: String?,
+        storyContextPrompt: String,
+    ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
-        val messages = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang)))
-            .put(JSONObject().put("role", "user").put("content", buildItemsJson(clusters)))
-        val body = JSONObject()
-            .put("model", modelName.ifBlank { "local-model" })
-            .put("temperature", 0.2)
-            .put("messages", messages)
-
         val headers = LinkedHashMap<String, String>()
         if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
 
-        val (code, respBody) = postJson(resolvedUrl, body.toString(), headers, connectTimeoutMs = 10_000, readTimeoutMs = 25_000)
-        if (code !in 200..299) {
-            throw IllegalStateException("Local AI HTTP $code: ${respBody.take(240)}")
+        val userText = buildUserTextPrompt(clusters, storyContextPrompt)
+        val effectiveModel = modelName.ifBlank { "local-model" }
+
+        val openAiResponseFormat = JSONObject()
+            .put("type", "json_schema")
+            .put(
+                "json_schema",
+                JSONObject()
+                    .put("name", "manga_translation")
+                    .put("strict", true)
+                    .put(
+                        "schema",
+                        JSONObject()
+                            .put("type", "object")
+                            .put("additionalProperties", false)
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put(
+                                        "translations",
+                                        JSONObject()
+                                            .put("type", "array")
+                                            .put(
+                                                "items",
+                                                JSONObject()
+                                                    .put("type", "object")
+                                                    .put("additionalProperties", false)
+                                                    .put(
+                                                        "properties",
+                                                        JSONObject()
+                                                            .put("id", JSONObject().put("type", "integer"))
+                                                            .put("text", JSONObject().put("type", "string")),
+                                                    )
+                                                    .put("required", JSONArray().put("id").put("text")),
+                                            ),
+                                    )
+                                    .put(
+                                        "extra",
+                                        JSONObject()
+                                            .put("type", "array")
+                                            .put(
+                                                "items",
+                                                JSONObject()
+                                                    .put("type", "object")
+                                                    .put("additionalProperties", false)
+                                                    .put(
+                                                        "properties",
+                                                        JSONObject()
+                                                            .put("box", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")))
+                                                            .put("text", JSONObject().put("type", "string")),
+                                                    )
+                                                    .put("required", JSONArray().put("box").put("text")),
+                                            ),
+                                    )
+                                    .put("summary", JSONObject().put("type", "string"))
+                                    .put(
+                                        "glossary",
+                                        JSONObject()
+                                            .put("type", "object")
+                                            .put("additionalProperties", JSONObject().put("type", "string")),
+                                    ),
+                            )
+                            .put("required", JSONArray().put("translations").put("extra").put("summary").put("glossary")),
+                    ),
+            )
+
+        fun makeBody(withImage: Boolean, withSchema: Boolean): String {
+            val userContent: Any = if (withImage && !imageBase64Jpeg.isNullOrEmpty()) {
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64Jpeg")),
+                    )
+                    .put(JSONObject().put("type", "text").put("text", userText))
+            } else {
+                userText
+            }
+            val messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", buildSystemPrompt(targetLang, withImage && !imageBase64Jpeg.isNullOrEmpty())))
+                .put(JSONObject().put("role", "user").put("content", userContent))
+            return JSONObject()
+                .put("model", effectiveModel)
+                .put("temperature", 0.2)
+                .put("max_tokens", 2500)
+                // Disable slow thinking chains on Gemma 4 / Qwen3.5 servers for snappy manga translation
+                .put("reasoning_effort", "none")
+                .put("reasoning", JSONObject().put("effort", "none"))
+                .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                .apply {
+                    if (withSchema) put("response_format", openAiResponseFormat)
+                }
+                .put("messages", messages)
+                .toString()
         }
-        parseOpenAiCompatibleResponseJson(respBody)
+
+        val hasImage = !imageBase64Jpeg.isNullOrEmpty()
+        var resp = postJson(
+            resolvedUrl,
+            makeBody(withImage = hasImage, withSchema = true),
+            headers,
+            connectTimeoutMs = 10_000,
+            readTimeoutMs = 95_000,
+        )
+        if (resp.first == 400) {
+            Log.w(TAG, "Local server returned 400 with json_schema (${resp.second.take(160)}), retrying without response_format")
+            resp = postJson(
+                resolvedUrl,
+                makeBody(withImage = hasImage, withSchema = false),
+                headers,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 95_000,
+            )
+        }
+        if (resp.first == 400 && hasImage) {
+            // Gracefully fall back to text-only if the user loaded a non-vision LLM
+            Log.w(TAG, "Local server rejected multimodal image (400), retrying text-only")
+            resp = postJson(
+                resolvedUrl,
+                makeBody(withImage = false, withSchema = false),
+                headers,
+                connectTimeoutMs = 10_000,
+                readTimeoutMs = 60_000,
+            )
+        }
+        if (resp.first !in 200..299) {
+            throw IllegalStateException("Local AI HTTP ${resp.first}: ${resp.second.take(240)}")
+        }
+        parseOpenAiCompatibleFullPayload(resp.second)
     }
 
     private suspend fun translateWithGemini(
@@ -154,31 +319,66 @@ class MangaTextTranslator {
         targetLang: MangaTargetLang,
         apiKey: String,
         model: MangaGeminiModel,
-    ): Map<Int, String> = withContext(Dispatchers.IO) {
-        val sysPrompt = buildSystemPrompt(targetLang)
-        val itemsPayload = buildItemsJson(clusters)
+        imageBase64Jpeg: String?,
+        storyContextPrompt: String,
+    ): ParsedVlmPayload = withContext(Dispatchers.IO) {
+        val sysPrompt = buildSystemPrompt(targetLang, !imageBase64Jpeg.isNullOrEmpty())
+        val userText = buildUserTextPrompt(clusters, storyContextPrompt)
+
+        val inputNode: Any = if (!imageBase64Jpeg.isNullOrEmpty()) {
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put("data", imageBase64Jpeg)
+                        .put("mime_type", "image/jpeg"),
+                )
+                .put(JSONObject().put("type", "text").put("text", userText))
+        } else {
+            userText
+        }
 
         val schema = JSONObject()
             .put("type", "object")
             .put(
                 "properties",
-                JSONObject().put(
-                    "translations",
-                    JSONObject()
-                        .put("type", "array")
-                        .put(
-                            "items",
-                            JSONObject()
-                                .put("type", "object")
-                                .put(
-                                    "properties",
-                                    JSONObject()
-                                        .put("id", JSONObject().put("type", "integer"))
-                                        .put("text", JSONObject().put("type", "string")),
-                                )
-                                .put("required", JSONArray().put("id").put("text")),
-                        ),
-                ),
+                JSONObject()
+                    .put(
+                        "translations",
+                        JSONObject()
+                            .put("type", "array")
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("id", JSONObject().put("type", "integer"))
+                                            .put("text", JSONObject().put("type", "string")),
+                                    )
+                                    .put("required", JSONArray().put("id").put("text")),
+                            ),
+                    )
+                    .put(
+                        "extra",
+                        JSONObject()
+                            .put("type", "array")
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "object")
+                                    .put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("box", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")))
+                                            .put("text", JSONObject().put("type", "string")),
+                                    )
+                                    .put("required", JSONArray().put("box").put("text")),
+                            ),
+                    )
+                    .put("summary", JSONObject().put("type", "string"))
+                    .put("glossary", JSONObject().put("type", "object")),
             )
             .put("required", JSONArray().put("translations"))
 
@@ -186,7 +386,7 @@ class MangaTextTranslator {
             .put("model", model.apiModel)
             .put("store", false)
             .put("system_instruction", sysPrompt)
-            .put("input", itemsPayload)
+            .put("input", inputNode)
             .put(
                 "response_format",
                 JSONObject()
@@ -203,13 +403,13 @@ class MangaTextTranslator {
         )
 
         val headers = mapOf("x-goog-api-key" to apiKey)
-        val firstResp = postJson(GEMINI_INTERACTIONS_URL, withThinking.toString(), headers, connectTimeoutMs = 10_000, readTimeoutMs = 18_000)
+        val firstResp = postJson(GEMINI_INTERACTIONS_URL, withThinking.toString(), headers, connectTimeoutMs = 10_000, readTimeoutMs = 30_000)
         val responseBody = if (firstResp.first == 400 && firstResp.second.contains("thinking_level", ignoreCase = true)) {
             val withoutThinking = JSONObject(baseBody.toString()).put(
                 "generation_config",
                 JSONObject().put("max_output_tokens", 2048),
             )
-            val retry = postJson(GEMINI_INTERACTIONS_URL, withoutThinking.toString(), headers, connectTimeoutMs = 10_000, readTimeoutMs = 18_000)
+            val retry = postJson(GEMINI_INTERACTIONS_URL, withoutThinking.toString(), headers, connectTimeoutMs = 10_000, readTimeoutMs = 30_000)
             if (retry.first !in 200..299) {
                 throw IllegalStateException("Gemini HTTP ${retry.first}: ${retry.second.take(240)}")
             }
@@ -221,7 +421,56 @@ class MangaTextTranslator {
             firstResp.second
         }
 
-        parseGeminiResponseJson(responseBody)
+        parseGeminiFullPayload(responseBody)
+    }
+
+    private fun buildAnnotatedVisionJpegBase64(source: Bitmap, clusters: List<TextCluster>): String {
+        val maxDim = 1440
+        val longest = max(source.width, source.height)
+        val scale = if (longest > maxDim) maxDim.toFloat() / longest.toFloat() else 1f
+        val tw = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val th = (source.height * scale).roundToInt().coerceAtLeast(1)
+
+        val annotated = Bitmap.createScaledBitmap(source, tw, th, true)
+            .copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(annotated)
+
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(230, 236, 36, 130) // Vivid magenta box outline
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+        }
+        val tagBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(240, 236, 36, 130)
+            style = Paint.Style.FILL
+        }
+        val tagText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.LEFT
+        }
+
+        for (c in clusters) {
+            val l = c.box.left * scale
+            val t = c.box.top * scale
+            val r = c.box.right * scale
+            val b = c.box.bottom * scale
+            canvas.drawRect(l, t, r, b, boxPaint)
+
+            val label = c.id.toString()
+            val lw = tagText.measureText(label) + 12f
+            val lh = 24f
+            val tx = l.coerceIn(0f, (tw - lw).coerceAtLeast(0f))
+            val ty = if (t - lh >= 0f) t - lh else t.coerceIn(0f, (th - lh).coerceAtLeast(0f))
+            canvas.drawRoundRect(RectF(tx, ty, tx + lw, ty + lh), 4f, 4f, tagBg)
+            canvas.drawText(label, tx + 6f, ty + lh - 5f, tagText)
+        }
+
+        val out = ByteArrayOutputStream(tw * th / 5)
+        annotated.compress(Bitmap.CompressFormat.JPEG, 86, out)
+        annotated.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun postJson(
@@ -319,35 +568,52 @@ class MangaTextTranslator {
             }
         }
 
-        internal fun parseOpenAiCompatibleResponseJson(rawJson: String): Map<Int, String> {
-            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyMap()
-            val choices = root.optJSONArray("choices") ?: return emptyMap()
-            if (choices.length() == 0) return emptyMap()
-            val first = choices.optJSONObject(0) ?: return emptyMap()
+        internal fun parseOpenAiCompatibleResponseJson(rawJson: String): Map<Int, String> =
+            parseOpenAiCompatibleFullPayload(rawJson).translations
+
+        internal fun parseOpenAiCompatibleFullPayload(rawJson: String): ParsedVlmPayload {
+            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return ParsedVlmPayload(emptyMap())
+            val choices = root.optJSONArray("choices") ?: return ParsedVlmPayload(emptyMap())
+            if (choices.length() == 0) return ParsedVlmPayload(emptyMap())
+            val first = choices.optJSONObject(0) ?: return ParsedVlmPayload(emptyMap())
             val content = first.optJSONObject("message")?.optString("content", "").orEmpty()
-            if (content.isBlank()) return emptyMap()
-            return parseTranslationsJsonPayload(content)
+            if (content.isBlank()) return ParsedVlmPayload(emptyMap())
+            return parseFullVlmJsonPayload(content)
         }
 
-        internal fun parseGeminiResponseJson(rawInteractionJson: String): Map<Int, String> {
-            val root = runCatching { JSONObject(rawInteractionJson) }.getOrNull() ?: return emptyMap()
-            val textPayload = extractOutputText(root) ?: return emptyMap()
-            return parseTranslationsJsonPayload(textPayload)
+        internal fun parseGeminiResponseJson(rawInteractionJson: String): Map<Int, String> =
+            parseGeminiFullPayload(rawInteractionJson).translations
+
+        internal fun parseGeminiFullPayload(rawInteractionJson: String): ParsedVlmPayload {
+            val root = runCatching { JSONObject(rawInteractionJson) }.getOrNull() ?: return ParsedVlmPayload(emptyMap())
+            val textPayload = extractOutputText(root) ?: return ParsedVlmPayload(emptyMap())
+            return parseFullVlmJsonPayload(textPayload)
         }
 
-        internal fun parseTranslationsJsonPayload(textPayload: String): Map<Int, String> {
-            val cleaned = stripMarkdownFences(textPayload).trim()
-            if (cleaned.isEmpty()) return emptyMap()
+        internal fun parseTranslationsJsonPayload(textPayload: String): Map<Int, String> =
+            parseFullVlmJsonPayload(textPayload).translations
 
-            val result = LinkedHashMap<Int, String>()
-            runCatching {
+        internal fun parseFullVlmJsonPayload(textPayload: String): ParsedVlmPayload {
+            val stripped = stripThinkingAndFences(textPayload)
+            val cleaned = extractJsonString(stripped)
+            if (cleaned.isEmpty()) {
+                logWarnSafe("VLM parse empty: ${textPayload.take(240)}")
+                return ParsedVlmPayload(emptyMap())
+            }
+
+            val translations = LinkedHashMap<Int, String>()
+            val extras = mutableListOf<ExtraDetectedBubble>()
+            var summary = ""
+            val glossary = LinkedHashMap<String, String>()
+
+            val primaryResult = runCatching {
                 if (cleaned.startsWith("[")) {
                     val arr = JSONArray(cleaned)
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val id = obj.optInt("id", -1)
                         val text = obj.optString("text", "").trim()
-                        if (id >= 0 && text.isNotEmpty()) result[id] = text
+                        if (id >= 0 && text.isNotEmpty()) translations[id] = text
                     }
                 } else {
                     val obj = JSONObject(cleaned)
@@ -356,11 +622,112 @@ class MangaTextTranslator {
                         val item = arr.optJSONObject(i) ?: continue
                         val id = item.optInt("id", -1)
                         val text = item.optString("text", "").trim()
-                        if (id >= 0 && text.isNotEmpty()) result[id] = text
+                        if (id >= 0 && text.isNotEmpty()) translations[id] = text
+                    }
+                    val extraArr = obj.optJSONArray("extra") ?: JSONArray()
+                    for (i in 0 until extraArr.length()) {
+                        val item = extraArr.optJSONObject(i) ?: continue
+                        val text = item.optString("text", "").trim()
+                        val boxArr = item.optJSONArray("box") ?: continue
+                        if (text.isEmpty() || boxArr.length() != 4) continue
+                        val ymin = boxArr.optInt(0, -1).coerceIn(0, 1000)
+                        val xmin = boxArr.optInt(1, -1).coerceIn(0, 1000)
+                        val ymax = boxArr.optInt(2, -1).coerceIn(0, 1000)
+                        val xmax = boxArr.optInt(3, -1).coerceIn(0, 1000)
+                        if (ymax - ymin >= 12 && xmax - xmin >= 12) {
+                            extras += ExtraDetectedBubble(intArrayOf(ymin, xmin, ymax, xmax), text)
+                        }
+                    }
+                    summary = obj.optString("summary", "").trim()
+                    val glossObj = obj.optJSONObject("glossary")
+                    if (glossObj != null) {
+                        val keys = glossObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = glossObj.optString(k, "").trim()
+                            if (k.isNotBlank() && v.isNotBlank()) glossary[k] = v
+                        }
                     }
                 }
             }
-            return result
+
+            if (primaryResult.isFailure || translations.isEmpty()) {
+                val salvaged = salvageTranslationsByRegex(cleaned)
+                if (salvaged.isNotEmpty()) {
+                    logWarnSafe("VLM parse fallback salvaged ${salvaged.size} items (err=${primaryResult.exceptionOrNull()?.message}): ${textPayload.take(240)}")
+                    for ((id, text) in salvaged) {
+                        if (id !in translations && text.isNotEmpty()) translations[id] = text
+                    }
+                } else if (primaryResult.isFailure) {
+                    logWarnSafe("VLM parse failed (${primaryResult.exceptionOrNull()?.message}): ${textPayload.take(240)}")
+                } else {
+                    logWarnSafe("VLM parse empty translations: ${textPayload.take(240)}")
+                }
+            }
+
+            val ctxUpdate = if (summary.isNotEmpty() || glossary.isNotEmpty()) {
+                StoryContextUpdate(summary, glossary)
+            } else {
+                null
+            }
+            return ParsedVlmPayload(translations, extras, ctxUpdate)
+        }
+
+        private fun logWarnSafe(msg: String) {
+            runCatching { Log.w(TAG, msg) }
+        }
+
+        private fun salvageTranslationsByRegex(src: String): Map<Int, String> {
+            val out = LinkedHashMap<Int, String>()
+            val pattern = Regex(""""id"\s*:\s*"?(\d+)"?\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"""")
+            for (m in pattern.findAll(src)) {
+                val id = m.groupValues[1].toIntOrNull() ?: continue
+                val text = unescapeJsonString(m.groupValues[2]).trim()
+                if (id >= 0 && text.isNotEmpty()) {
+                    out[id] = text
+                }
+            }
+            return out
+        }
+
+        private fun unescapeJsonString(s: String): String {
+            if ('\\' !in s) return s
+            val sb = StringBuilder(s.length)
+            var i = 0
+            while (i < s.length) {
+                val ch = s[i]
+                if (ch == '\\' && i + 1 < s.length) {
+                    when (val next = s[i + 1]) {
+                        '"' -> { sb.append('"'); i += 2 }
+                        '\\' -> { sb.append('\\'); i += 2 }
+                        '/' -> { sb.append('/'); i += 2 }
+                        'n' -> { sb.append('\n'); i += 2 }
+                        'r' -> { sb.append('\r'); i += 2 }
+                        't' -> { sb.append('\t'); i += 2 }
+                        'b' -> { sb.append('\b'); i += 2 }
+                        'f' -> { sb.append('\u000C'); i += 2 }
+                        'u' -> {
+                            if (i + 5 < s.length) {
+                                val hex = s.substring(i + 2, i + 6)
+                                val code = hex.toIntOrNull(16)
+                                if (code != null) {
+                                    sb.append(code.toChar())
+                                    i += 6
+                                } else {
+                                    sb.append(ch); i++
+                                }
+                            } else {
+                                sb.append(ch); i++
+                            }
+                        }
+                        else -> { sb.append(next); i += 2 }
+                    }
+                } else {
+                    sb.append(ch)
+                    i++
+                }
+            }
+            return sb.toString()
         }
 
         private fun extractOutputText(root: JSONObject): String? {
@@ -388,14 +755,36 @@ class MangaTextTranslator {
             return parts.joinToString("").takeIf { it.isNotBlank() }
         }
 
-        private fun stripMarkdownFences(text: String): String {
-            var s = text.trim()
-            if (s.startsWith("```")) {
-                val firstNl = s.indexOf('\n')
-                if (firstNl != -1) s = s.substring(firstNl + 1)
-                if (s.endsWith("```")) s = s.substring(0, s.length - 3)
+        private fun stripThinkingAndFences(raw: String): String {
+            val s = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim()
+            val fenceRegex = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+            val lastFence = fenceRegex.findAll(s).lastOrNull()
+            if (lastFence != null) {
+                return lastFence.groupValues[1].trim()
             }
-            return s.trim()
+            val openFenceIdx = s.lastIndexOf("```")
+            if (openFenceIdx != -1) {
+                val nl = s.indexOf('\n', openFenceIdx)
+                if (nl != -1 && nl > openFenceIdx) {
+                    return s.substring(nl + 1).trim()
+                }
+            }
+            return s
+        }
+
+        private fun extractJsonString(s: String): String {
+            val keyMatch = Regex("""\{\s*"(?:translations|items)"""").find(s)
+            val start = when {
+                keyMatch != null -> keyMatch.range.first
+                else -> {
+                    val objStart = s.indexOf('{')
+                    if (objStart != -1) objStart else s.indexOf('[')
+                }
+            }
+            if (start == -1) return ""
+            val endChar = if (s[start] == '{') '}' else ']'
+            val end = s.lastIndexOf(endChar)
+            return if (end > start) s.substring(start, end + 1) else s.substring(start)
         }
 
         internal fun polishTranslatedLine(raw: String): String {

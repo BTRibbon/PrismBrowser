@@ -343,6 +343,10 @@
     <string name="setting_manga_pretranslate_hint">Tải &amp; dịch ngầm 1–2 trang sau để lật trang tức thì (~0ms)</string>
     <string name="setting_manga_no_bubble">Dịch chữ không có bóng thoại</string>
     <string name="setting_manga_no_bubble_hint">Xoá nét chữ trên tranh vẽ &amp; vẽ chữ có viền sắc nét (không đóng khung trắng)</string>
+    <string name="setting_manga_vision_context">Gửi ảnh trang cho Vision AI</string>
+    <string name="setting_manga_vision_context_hint">Hiểu biểu cảm nhân vật, bỏ furigana &amp; tự bắt lại bóng thoại bị sót</string>
+    <string name="setting_manga_cross_page_context">Nhớ ngữ cảnh xuyên trang</string>
+    <string name="setting_manga_cross_page_context_hint">Giữ nhất quán xưng hô, tên nhân vật và mạch truyện giữa các trang</string>
     <string name="setting_manga_clear_cache">Xoá bộ nhớ đệm dịch</string>
     <string name="setting_manga_clear_cache_hint">Giải phóng các trang manga đã dịch trong bộ nhớ</string>
     <string name="manga_cache_cleared">Đã xoá bộ nhớ đệm dịch Manga</string>

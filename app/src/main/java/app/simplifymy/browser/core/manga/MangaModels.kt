@@ -41,6 +41,17 @@ data class BoxRect(
         right = max(right, other.right),
         bottom = max(bottom, other.bottom),
     )
+
+    fun iou(other: BoxRect): Float {
+        val ix1 = max(left, other.left)
+        val iy1 = max(top, other.top)
+        val ix2 = min(right, other.right)
+        val iy2 = min(bottom, other.bottom)
+        if (ix2 <= ix1 || iy2 <= iy1) return 0f
+        val inter = ((ix2 - ix1) * (iy2 - iy1)).toFloat()
+        val denom = (area + other.area - inter).coerceAtLeast(1f)
+        return inter / denom
+    }
 }
 
 data class OcrLine(
@@ -48,6 +59,7 @@ data class OcrLine(
     val box: BoxRect,
     val vertical: Boolean,
     val elementBoxes: List<BoxRect> = listOf(box),
+    val extraEraseBoxes: List<BoxRect> = emptyList(),
 )
 
 enum class BackgroundStyle {
@@ -66,6 +78,7 @@ data class TextCluster(
     val backgroundStyle: BackgroundStyle,
     val bgColorArgb: Int,
     val bgStdDev: Float,
+    val eraseBoxes: List<BoxRect> = lineBoxes,
 )
 
 data class TranslatedCluster(
@@ -73,9 +86,22 @@ data class TranslatedCluster(
     val translatedText: String,
 )
 
+data class ExtraDetectedBubble(
+    /** Normalized [ymin, xmin, ymax, xmax] in 0..1000 */
+    val boxNorm: IntArray,
+    val text: String,
+)
+
+data class StoryContextUpdate(
+    val summary: String,
+    val glossary: Map<String, String>,
+)
+
 data class TranslationBatchResult(
     val translations: Map<Int, String>,
     val usedEngine: String,
+    val extraBubbles: List<ExtraDetectedBubble> = emptyList(),
+    val contextUpdate: StoryContextUpdate? = null,
 )
 
 sealed interface MangaTranslatorStatus {
@@ -119,4 +145,20 @@ internal fun containsJapaneseScript(text: String): Boolean {
         }
     }
     return false
+}
+
+internal fun isAllKanaOrPunct(text: String): Boolean {
+    if (text.isEmpty()) return false
+    var hasKana = false
+    for (ch in text) {
+        val code = ch.code
+        val isKana = code in 0x3040..0x309F || code in 0x30A0..0x30FF || code in 0xFF66..0xFF9F
+        val isPunct = ch in "・ー―～〜。.、…っッャュョぁぃぅぇぉ"
+        if (isKana) {
+            hasKana = true
+        } else if (!isPunct && !ch.isWhitespace()) {
+            return false
+        }
+    }
+    return hasKana
 }

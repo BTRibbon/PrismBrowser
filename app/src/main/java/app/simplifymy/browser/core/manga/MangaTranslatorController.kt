@@ -16,8 +16,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -42,6 +40,7 @@ class MangaTranslatorController(
     private val ocrEngine by lazy { MangaOcrEngine() }
     private val clusterer by lazy { MangaTextClusterer() }
     private val translator by lazy { MangaTextTranslator() }
+    private val storyContext by lazy { MangaStoryContext() }
     private val cleanerAndTypesetter by lazy { MangaCleanerAndTypesetter(context) }
 
     private val _status = MutableStateFlow<MangaTranslatorStatus>(MangaTranslatorStatus.Idle)
@@ -58,7 +57,7 @@ class MangaTranslatorController(
     private val prefetchGate = Semaphore(1)
     private val inFlight = ConcurrentHashMap<String, Deferred<TranslatedPayload?>>()
 
-    // ~36 MB byte-sized LRU cache (up to ~30–40 WebP manga pages!)
+    // ~36 MB byte-sized LRU cache (up to ~30–40 WebP manga pages)
     private val pageCache = object : LruCache<String, ByteArray>(36 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ByteArray): Int = value.size
     }
@@ -75,7 +74,9 @@ class MangaTranslatorController(
                     prev.mangaGeminiModel != next.mangaGeminiModel ||
                     prev.mangaCustomEndpoint != next.mangaCustomEndpoint ||
                     prev.mangaCustomModel != next.mangaCustomModel ||
-                    prev.mangaTranslateNoBubble != next.mangaTranslateNoBubble
+                    prev.mangaTranslateNoBubble != next.mangaTranslateNoBubble ||
+                    prev.mangaVisionContext != next.mangaVisionContext ||
+                    prev.mangaCrossPageContext != next.mangaCrossPageContext
                 if (configChanged) {
                     pushConfigToPort()
                     if (!next.mangaTranslateEnabled) {
@@ -121,6 +122,7 @@ class MangaTranslatorController(
     fun clearCache(): Int {
         val count = pageCache.size()
         pageCache.evictAll()
+        storyContext.clear()
         return count
     }
 
@@ -202,6 +204,8 @@ class MangaTranslatorController(
             append('|').append(s.mangaCustomEndpoint)
             append('|').append(s.mangaCustomModel)
             append('|').append(s.mangaTranslateNoBubble)
+            append('|').append(s.mangaVisionContext)
+            append('|').append(s.mangaCrossPageContext)
         }
 
         if (forceRefresh) {
@@ -293,10 +297,6 @@ class MangaTranslatorController(
             val tOcrStart = System.currentTimeMillis()
             val ocrLines = ocrEngine.recognize(bitmap)
             val tOcrEnd = System.currentTimeMillis()
-            if (ocrLines.isEmpty()) {
-                Log.i(TAG, "No JP text in $imageKey (ocr=${tOcrEnd - tOcrStart}ms)")
-                return TranslatedPayload(null, 0, tOcrEnd - t0, "None")
-            }
 
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -307,9 +307,25 @@ class MangaTranslatorController(
             }
 
             val clusters = clusterer.cluster(ocrLines, sampler, includeNoBubble = s.mangaTranslateNoBubble)
-            if (clusters.isEmpty()) {
-                return TranslatedPayload(null, 0, System.currentTimeMillis() - t0, "None")
+            val canUseVisionRecovery = s.mangaVisionContext &&
+                s.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Offline &&
+                (s.mangaCustomEndpoint.isNotBlank() || s.mangaGeminiApiKey.isNotBlank())
+            if (clusters.isEmpty() && !canUseVisionRecovery) {
+                Log.i(TAG, "No JP text in $imageKey (ocr=${tOcrEnd - tOcrStart}ms)")
+                return TranslatedPayload(null, 0, tOcrEnd - t0, "None")
             }
+
+            val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
+            // When prefetching the next page, briefly wait for any active foreground page to finish
+            // so the GPU isn't contested and the prefetched page inherits fresh cross-page context!
+            if (isPrefetch && activeHighCount.get() > 0) {
+                var waited = 0
+                while (activeHighCount.get() > 0 && waited < 45) {
+                    kotlinx.coroutines.delay(500)
+                    waited++
+                }
+            }
+            val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
 
             val tTrStart = System.currentTimeMillis()
             val batch = translator.translateBatch(
@@ -320,14 +336,49 @@ class MangaTranslatorController(
                 geminiModel = s.mangaGeminiModel,
                 customEndpoint = s.mangaCustomEndpoint,
                 customModel = s.mangaCustomModel,
+                pageBitmap = bitmap,
+                storyContextPrompt = ctxPrompt,
+                useVisionContext = s.mangaVisionContext,
                 onStatus = { st -> if (!isPrefetch) _status.value = st },
             )
             val tTrEnd = System.currentTimeMillis()
 
-            val translatedItems = clusters.mapNotNull { c ->
-                val tr = batch.translations[c.id]?.trim()
-                if (tr.isNullOrEmpty()) null else TranslatedCluster(c, tr)
+            if (s.mangaCrossPageContext && batch.contextUpdate != null) {
+                storyContext.recordUpdate(seriesKey, batch.contextUpdate)
+                Log.i(TAG, "CONTEXT [$seriesKey] summary='${batch.contextUpdate.summary}' glossary=${batch.contextUpdate.glossary.size}")
             }
+
+            val translatedItems = mutableListOf<TranslatedCluster>()
+            for (c in clusters) {
+                val tr = batch.translations[c.id]?.trim()
+                if (!tr.isNullOrEmpty()) translatedItems += TranslatedCluster(c, tr)
+            }
+
+            // Convert VLM-recovered missed bubbles (normalized 0..1000) into full classified clusters
+            var nextId = (clusters.maxOfOrNull { it.id } ?: -1) + 1
+            var recoveredCount = 0
+            val imgW = bitmap.width
+            val imgH = bitmap.height
+            for (extra in batch.extraBubbles) {
+                val b = extra.boxNorm
+                val rect = BoxRect(
+                    left = (b[1] * imgW / 1000f).toInt().coerceIn(0, imgW),
+                    top = (b[0] * imgH / 1000f).toInt().coerceIn(0, imgH),
+                    right = (b[3] * imgW / 1000f).toInt().coerceIn(0, imgW),
+                    bottom = (b[2] * imgH / 1000f).toInt().coerceIn(0, imgH),
+                )
+                if (rect.width < 18 || rect.height < 18) continue
+                if (rect.area > imgW * imgH * 0.45f) continue
+                val overlapsExisting = translatedItems.any { it.cluster.box.iou(rect) > 0.20f }
+                if (overlapsExisting) continue
+                // Reject hallucinated extra boxes over flat/blank areas (require real text contrast inside rect)
+                if (!hasTextContrastInside(pixels, imgW, imgH, rect)) continue
+                val extraCluster = clusterer.classifySingleBox(nextId++, rect, extra.text, sampler)
+                if (!s.mangaTranslateNoBubble && extraCluster.backgroundStyle == BackgroundStyle.ON_ARTWORK) continue
+                translatedItems += TranslatedCluster(extraCluster, extra.text)
+                recoveredCount++
+            }
+
             if (translatedItems.isEmpty()) {
                 return TranslatedPayload(null, 0, System.currentTimeMillis() - t0, batch.usedEngine)
             }
@@ -342,7 +393,8 @@ class MangaTranslatorController(
             val totalMs = tRenEnd - t0
             Log.i(
                 TAG,
-                "DONE $imageKey clusters=${translatedItems.size} prefetch=$isPrefetch engine=${batch.usedEngine} " +
+                "DONE $imageKey clusters=${translatedItems.size} (extra=$recoveredCount) prefetch=$isPrefetch " +
+                    "engine=${batch.usedEngine} ctx=${ctxPrompt.isNotEmpty()} " +
                     "ocr=${tOcrEnd - tOcrStart}ms tr=${tTrEnd - tTrStart}ms ren=${tRenEnd - tRenStart}ms " +
                     "total=${totalMs}ms size=${webpBytes.size / 1024}KB",
             )
@@ -350,6 +402,22 @@ class MangaTranslatorController(
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun hasTextContrastInside(pixels: IntArray, w: Int, h: Int, rect: BoxRect): Boolean {
+        val step = maxOf(2, (rect.width + rect.height) / 50)
+        var minL = 255f
+        var maxL = 0f
+        for (y in rect.top until rect.bottom step step) {
+            val row = y * w
+            for (x in rect.left until rect.right step step) {
+                val l = argbLuma(pixels[row + x])
+                if (l < minL) minL = l
+                if (l > maxL) maxL = l
+                if (maxL - minL > 90f) return true
+            }
+        }
+        return (maxL - minL) > 90f
     }
 
     private suspend fun decodeSourceBitmap(

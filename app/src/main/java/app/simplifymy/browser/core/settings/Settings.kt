@@ -96,6 +96,8 @@ data class BrowserSettings(
     val mangaCustomModel: String = "",
     val mangaPretranslateNext: Boolean = true,
     val mangaTranslateNoBubble: Boolean = true,
+    val mangaVisionContext: Boolean = true,
+    val mangaCrossPageContext: Boolean = true,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -139,6 +141,8 @@ private object Keys {
     val mangaCustomModel = stringPreferencesKey("manga_custom_model")
     val mangaPretranslateNext = booleanPreferencesKey("manga_pretranslate_next")
     val mangaTranslateNoBubble = booleanPreferencesKey("manga_translate_no_bubble")
+    val mangaVisionContext = booleanPreferencesKey("manga_vision_context")
+    val mangaCrossPageContext = booleanPreferencesKey("manga_cross_page_context")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
 }
@@ -197,6 +201,8 @@ class SettingsRepository(private val context: Context) {
             mangaCustomModel = p[Keys.mangaCustomModel] ?: defaults.mangaCustomModel,
             mangaPretranslateNext = p[Keys.mangaPretranslateNext] ?: defaults.mangaPretranslateNext,
             mangaTranslateNoBubble = p[Keys.mangaTranslateNoBubble] ?: defaults.mangaTranslateNoBubble,
+            mangaVisionContext = p[Keys.mangaVisionContext] ?: defaults.mangaVisionContext,
+            mangaCrossPageContext = p[Keys.mangaCrossPageContext] ?: defaults.mangaCrossPageContext,
         )
     }
 
@@ -259,6 +265,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMangaCustomModel(value: String) = put(Keys.mangaCustomModel, value.trim())
     suspend fun setMangaPretranslateNext(value: Boolean) = put(Keys.mangaPretranslateNext, value)
     suspend fun setMangaTranslateNoBubble(value: Boolean) = put(Keys.mangaTranslateNoBubble, value)
+    suspend fun setMangaVisionContext(value: Boolean) = put(Keys.mangaVisionContext, value)
+    suspend fun setMangaCrossPageContext(value: Boolean) = put(Keys.mangaCrossPageContext, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

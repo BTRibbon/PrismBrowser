@@ -8,13 +8,17 @@ import kotlin.math.sqrt
 class MangaTextClusterer {
 
     fun cluster(
-        lines: List<OcrLine>,
+        rawLines: List<OcrLine>,
         sampler: PixelSampler,
         includeNoBubble: Boolean = true,
     ): List<TextCluster> {
+        if (rawLines.isEmpty()) return emptyList()
+
+        // Step 1: Detach furigana from OCR text while keeping its boxes in extraEraseBoxes for spotless cleaning
+        val lines = filterAndAttachFurigana(rawLines)
         if (lines.isEmpty()) return emptyList()
 
-        // Disjoint-set union to group lines belonging to the same speech bubble / text block
+        // Step 2: Disjoint-set union to group lines belonging to the same speech bubble / text block
         val n = lines.size
         val parent = IntArray(n) { it }
 
@@ -65,6 +69,7 @@ class MangaTextClusterer {
                 .trim()
             val unionBox = ordered.map { it.box }.reduce { acc, r -> acc.union(r) }
             val lineBoxes = ordered.map { it.box }
+            val eraseBoxes = lineBoxes + ordered.flatMap { it.extraEraseBoxes }
             val elementBoxes = ordered.flatMap { it.elementBoxes }
             val bg = classifyBackground(lineBoxes, elementBoxes, sampler)
 
@@ -78,8 +83,9 @@ class MangaTextClusterer {
                 backgroundStyle = bg.style,
                 bgColorArgb = bg.medianArgb,
                 bgStdDev = bg.stdDev,
+                eraseBoxes = eraseBoxes,
             )
-        }
+        }.filter { it.text.isNotEmpty() }
 
         val filtered = if (includeNoBubble) {
             rawClusters
@@ -98,6 +104,94 @@ class MangaTextClusterer {
         return sorted.mapIndexed { index, cluster -> cluster.copy(id = index) }
     }
 
+    /**
+     * Classifies a single bounding box (e.g., a VLM-recovered missed bubble) using the exact same
+     * 3-tier background detector.
+     */
+    fun classifySingleBox(id: Int, box: BoxRect, text: String, sampler: PixelSampler): TextCluster {
+        val bg = classifyBackground(listOf(box), listOf(box), sampler)
+        val isVert = box.height > box.width * 1.15f
+        return TextCluster(
+            id = id,
+            text = text,
+            box = box,
+            lineBoxes = listOf(box),
+            elementBoxes = listOf(box),
+            vertical = isVert,
+            backgroundStyle = bg.style,
+            bgColorArgb = bg.medianArgb,
+            bgStdDev = bg.stdDev,
+            eraseBoxes = listOf(box),
+        )
+    }
+
+    /**
+     * Detects tiny Japanese furigana lines hugging the right side of vertical kanji lines
+     * (or directly above horizontal kanji lines), strips them from OCR text so they don't
+     * pollute translation, and attaches their boxes to the host line's [OcrLine.extraEraseBoxes].
+     */
+    internal fun filterAndAttachFurigana(lines: List<OcrLine>): List<OcrLine> {
+        if (lines.size <= 1) return lines
+        val hostOf = IntArray(lines.size) { -1 }
+
+        for (i in lines.indices) {
+            val cand = lines[i]
+            if (!isAllKanaOrPunct(cand.text)) continue
+
+            var bestHost = -1
+            var bestDist = Int.MAX_VALUE
+            for (j in lines.indices) {
+                if (i == j) continue
+                val host = lines[j]
+                if (hostOf[j] != -1) continue
+
+                if (host.vertical) {
+                    // Furigana sits right of vertical kanji line and is much narrower
+                    if (cand.box.width >= host.box.width * 0.60f) continue
+                    val gapX = cand.box.left - host.box.right
+                    if (gapX < -host.box.width * 0.15f || gapX > host.box.width * 0.62f) continue
+                    val overlapY = min(cand.box.bottom, host.box.bottom) - max(cand.box.top, host.box.top)
+                    if (overlapY < cand.box.height * 0.45f) continue
+                    val d = abs(gapX)
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestHost = j
+                    }
+                } else {
+                    // Horizontal furigana sits immediately above horizontal kanji line
+                    if (cand.box.height >= host.box.height * 0.58f) continue
+                    val gapY = host.box.top - cand.box.bottom
+                    if (gapY < -host.box.height * 0.15f || gapY > host.box.height * 0.65f) continue
+                    val overlapX = min(cand.box.right, host.box.right) - max(cand.box.left, host.box.left)
+                    if (overlapX < cand.box.width * 0.45f) continue
+                    val d = abs(gapY)
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestHost = j
+                    }
+                }
+            }
+            if (bestHost != -1) {
+                hostOf[i] = bestHost
+            }
+        }
+
+        val attached = Array(lines.size) { mutableListOf<BoxRect>() }
+        for (i in lines.indices) {
+            val h = hostOf[i]
+            if (h != -1) {
+                attached[h] += lines[i].box
+            }
+        }
+
+        return lines.indices
+            .filter { hostOf[it] == -1 }
+            .map { idx ->
+                val l = lines[idx]
+                if (attached[idx].isEmpty()) l else l.copy(extraEraseBoxes = l.extraEraseBoxes + attached[idx])
+            }
+    }
+
     private fun shouldMerge(a: OcrLine, b: OcrLine, sampler: PixelSampler): Boolean {
         val singleA = a.text.length <= 1
         val singleB = b.text.length <= 1
@@ -109,26 +203,24 @@ class MangaTextClusterer {
         val avgChar = (charSizeA + charSizeB) * 0.5f
 
         val sizeRatio = max(charSizeA, charSizeB).toFloat() / min(charSizeA, charSizeB).toFloat()
-        if (sizeRatio > 2.4f) return false
+        if (sizeRatio > 2.2f) return false
 
         val perpGap: Int
         val mainGap: Int
         if (vertical) {
-            // Vertical manga lines sit side-by-side horizontally (X is perpendicular, Y is main)
             perpGap = intervalGap(a.box.left, a.box.right, b.box.left, b.box.right)
             mainGap = intervalGap(a.box.top, a.box.bottom, b.box.top, b.box.bottom)
         } else {
-            // Horizontal lines stack vertically (Y is perpendicular, X is main)
             perpGap = intervalGap(a.box.top, a.box.bottom, b.box.top, b.box.bottom)
             mainGap = intervalGap(a.box.left, a.box.right, b.box.left, b.box.right)
         }
 
-        val maxPerpGap = max(14f, avgChar * 1.45f)
-        val maxMainGap = max(10f, avgChar * 0.70f)
+        val maxPerpGap = max(12f, avgChar * 1.25f)
+        val maxMainGap = max(10f, avgChar * 0.65f)
         if (perpGap > maxPerpGap || mainGap > maxMainGap) return false
 
-        // If separated by a visible dark border / panel wall, NEVER merge adjacent bubbles!
-        if (perpGap >= 4 && hasBorderBarrierBetween(a.box, b.box, vertical, sampler)) {
+        // Separate bubbles/boxes divided by a black border or sharp background jump MUST stay separate
+        if (perpGap >= 2 && hasBorderBarrierBetween(a.box, b.box, vertical, sampler)) {
             return false
         }
         return true
@@ -158,7 +250,7 @@ class MangaTextClusterer {
 
         val start = if (vertical) first.right else first.bottom
         val end = if (vertical) second.left else second.top
-        if (end - start < 3) return false
+        if (end - start < 2) return false
 
         val overlapStart = if (vertical) max(first.top, second.top) else max(first.left, second.left)
         val overlapEnd = if (vertical) min(first.bottom, second.bottom) else min(first.right, second.right)
@@ -183,9 +275,9 @@ class MangaTextClusterer {
                     }
                     sawBrightBefore = true
                     darkRun = 0
-                } else if (luma < 60f) {
+                } else if (luma < 65f) {
                     darkRun++
-                    if (darkRun >= 4 && sawBrightBefore) {
+                    if (darkRun >= 3 && sawBrightBefore) {
                         crossedWall = true
                         break
                     }
@@ -224,7 +316,7 @@ class MangaTextClusterer {
 
         val union = lineBoxes.reduce { acc, r -> acc.union(r) }
         val innerPad = 1
-        val outerPad = 5
+        val outerPad = 6
         val outer = union.expanded(outerPad, w, h)
         val inner = union.expanded(innerPad, w, h)
 
@@ -242,7 +334,6 @@ class MangaTextClusterer {
             lumas += argbLuma(c)
         }
 
-        // Outer ring bands (top, bottom, left, right)
         for (x in outer.left until outer.right step step) {
             for (y in outer.top until inner.top) addSample(x, y)
             for (y in inner.bottom until outer.bottom) addSample(x, y)
@@ -252,7 +343,6 @@ class MangaTextClusterer {
             for (x in inner.right until outer.right) addSample(x, y)
         }
 
-        // Also include safe gaps between lines inside the union box
         if (lumas.size < 24) {
             for (y in inner.top until inner.bottom step max(2, step * 2)) {
                 for (x in inner.left until inner.right step max(2, step * 2)) {
@@ -291,8 +381,8 @@ class MangaTextClusterer {
         val uniformFraction = uniformCount.toFloat() / lumas.size.toFloat()
 
         val style = when {
-            medLuma >= 185f && stdDev < 26f && uniformFraction >= 0.72f -> BackgroundStyle.BUBBLE_LIGHT
-            medLuma <= 70f && stdDev < 26f && uniformFraction >= 0.72f -> BackgroundStyle.BUBBLE_DARK
+            medLuma >= 185f && ((stdDev < 28f && uniformFraction >= 0.70f) || uniformFraction >= 0.62f) -> BackgroundStyle.BUBBLE_LIGHT
+            medLuma <= 72f && ((stdDev < 28f && uniformFraction >= 0.70f) || uniformFraction >= 0.62f) -> BackgroundStyle.BUBBLE_DARK
             else -> BackgroundStyle.ON_ARTWORK
         }
 
