@@ -31,6 +31,10 @@ sealed class PcAiConnectionState {
         val supportsVision: Boolean,
         val latencyMs: Long,
         val source: String, // "udp", "usb", "emulator", "lan"
+        val activeProfile: String = "",
+        val availableProfiles: Map<String, String> = emptyMap(),
+        val switching: Boolean = false,
+        val targetProfile: String = "",
     ) : PcAiConnectionState()
 }
 
@@ -77,6 +81,80 @@ class PcAiDiscoveryManager(
     }
 
     fun activeReady(): PcAiConnectionState.Ready? = _state.value as? PcAiConnectionState.Ready
+
+    private fun baseUrlFromEndpoint(endpointUrl: String): String =
+        endpointUrl.substringBefore("/v1/").trimEnd('/')
+
+    private fun parseProfilesMap(obj: JSONObject): Map<String, String> {
+        val profObj = obj.optJSONObject("availableProfiles") ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = profObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = profObj.optString(k, "").trim()
+            if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+        }
+        return out
+    }
+
+    /**
+     * Dynamically asks PrismMangaPC to hot-swap its loaded uncensored VLM to match the current
+     * translation task (VI -> Gemma 4 E4B Heretic, EN -> Qwen3.5 4B Uncensored Q6_K).
+     */
+    suspend fun syncProfileForTask(
+        targetLang: app.simplifymy.browser.core.settings.MangaTargetLang,
+        wantVision: Boolean,
+    ): PcAiConnectionState.Ready? = withContext(Dispatchers.IO) {
+        if (targetLang == app.simplifymy.browser.core.settings.MangaTargetLang.Romaji) {
+            return@withContext activeReady()
+        }
+        val current = activeReady() ?: return@withContext null
+        val baseUrl = baseUrlFromEndpoint(current.endpointUrl)
+        val langCode = if (targetLang == app.simplifymy.browser.core.settings.MangaTargetLang.English) "en" else "vi"
+        // Fast path: already on matching profile & not switching
+        if (!current.switching && current.activeProfile == langCode && current.modelName.isNotBlank() && (!wantVision || current.supportsVision)) {
+            return@withContext current
+        }
+        val expectedModel = current.availableProfiles[langCode]
+        if (!expectedModel.isNullOrBlank() && current.activeProfile == langCode && current.modelName.equals(expectedModel, ignoreCase = true)) {
+            return@withContext current
+        }
+
+        // Optimistically mark UI as switching while PC hot-swaps models
+        _state.value = current.copy(switching = true, targetProfile = langCode)
+        val payload = JSONObject()
+            .put("lang", langCode)
+            .put("vision", wantVision)
+            .toString()
+        val res = httpPostJson("$baseUrl/select-profile", payload, connectTimeoutMs = 3_000, readTimeoutMs = 35_000)
+        if (res != null && res.first in 200..299) {
+            val obj = runCatching { JSONObject(res.second) }.getOrNull()
+            if (obj != null && obj.optString("service") == "prism-manga-pc") {
+                val updated = PcAiConnectionState.Ready(
+                    endpointUrl = "$baseUrl/v1/chat/completions",
+                    modelName = obj.optString("model", current.modelName).ifBlank { current.modelName },
+                    gpuName = obj.optString("gpu", current.gpuName),
+                    supportsVision = obj.optBoolean("vision", current.supportsVision),
+                    latencyMs = res.third,
+                    source = current.source,
+                    activeProfile = obj.optString("activeProfile", langCode),
+                    availableProfiles = parseProfilesMap(obj).ifEmpty { current.availableProfiles },
+                    switching = obj.optBoolean("switching", false),
+                    targetProfile = obj.optString("targetProfile", ""),
+                )
+                Log.i(TAG, "PC AI synced profile=$langCode model=${updated.modelName} vision=${updated.supportsVision} switched=${obj.optBoolean("switched", false)} (${obj.optLong("switchMs", 0L)}ms)")
+                _state.value = updated
+                return@withContext updated
+            }
+        } else if (res != null && res.first == 404) {
+            // Older PrismMangaPC or direct LM Studio endpoint without /select-profile
+            _state.value = current.copy(switching = false, targetProfile = "")
+            return@withContext current
+        }
+        Log.w(TAG, "PC AI syncProfileForTask($langCode) failed: http=${res?.first}")
+        _state.value = current.copy(switching = false, targetProfile = "")
+        current
+    }
 
     suspend fun probeNow(silent: Boolean = false): PcAiConnectionState = withContext(Dispatchers.IO) {
         if (!silent && _state.value !is PcAiConnectionState.Ready) {
@@ -128,7 +206,9 @@ class PcAiDiscoveryManager(
         if (statusRes != null && statusRes.second.isNotBlank()) {
             val obj = runCatching { JSONObject(statusRes.second) }.getOrNull()
             if (obj != null && obj.optString("service") == "prism-manga-pc") {
-                if (statusRes.first in 200..299 && obj.optBoolean("ready", false)) {
+                val isReady = statusRes.first in 200..299 && obj.optBoolean("ready", false)
+                val isSwitching = obj.optBoolean("switching", false)
+                if (isReady || isSwitching) {
                     val model = obj.optString("model", "local-model").ifBlank { "local-model" }
                     val gpu = obj.optString("gpu", "PC GPU")
                     val vision = obj.optBoolean("vision", false)
@@ -141,6 +221,10 @@ class PcAiDiscoveryManager(
                         supportsVision = vision,
                         latencyMs = statusRes.third,
                         source = source,
+                        activeProfile = obj.optString("activeProfile", ""),
+                        availableProfiles = parseProfilesMap(obj),
+                        switching = isSwitching,
+                        targetProfile = obj.optString("targetProfile", ""),
                     )
                 }
                 return null
@@ -228,6 +312,27 @@ class PcAiDiscoveryManager(
             runCatching { socket?.close() }
         }
     }
+
+    private fun httpPostJson(url: String, jsonBody: String, connectTimeoutMs: Int, readTimeoutMs: Int): Triple<Int, String, Long>? = runCatching {
+        val t0 = System.currentTimeMillis()
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        }
+        try {
+            conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use(BufferedReader::readText) }
+                .orEmpty()
+            Triple(code, body, (System.currentTimeMillis() - t0).coerceAtLeast(1L))
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
 
     private fun httpGet(url: String, timeoutMs: Int): Triple<Int, String, Long>? = runCatching {
         val t0 = System.currentTimeMillis()

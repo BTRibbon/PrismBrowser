@@ -51,8 +51,25 @@ class MangaTranslatorController(
     private val mlkitOcrEngine by lazy { MangaOcrEngine() }
     private val clusterer by lazy { MangaTextClusterer() }
     private val translator by lazy { MangaTextTranslator(modelManager, localLlama, pcAiDiscovery) }
-    private val storyContext by lazy { MangaStoryContext() }
+    private val storyContext by lazy {
+        MangaStoryContext(storageDir = java.io.File(context.filesDir, "manga_story_context"))
+    }
     private val cleanerAndTypesetter by lazy { MangaCleanerAndTypesetter(context) }
+
+    private val _activeSeriesKey = MutableStateFlow("")
+    val activeSeriesKey: StateFlow<String> = _activeSeriesKey.asStateFlow()
+
+    private val _storyMemoryVersion = MutableStateFlow(0)
+    val storyMemoryVersion: StateFlow<Int> = _storyMemoryVersion.asStateFlow()
+
+    fun activeStoryStats(): MangaStoryContext.SeriesMemoryStats =
+        storyContext.statsForSeries(_activeSeriesKey.value)
+
+    fun clearStoryMemory(seriesKey: String? = null) {
+        val key = seriesKey ?: _activeSeriesKey.value
+        if (key.isNotBlank()) storyContext.clearSeries(key) else storyContext.clear()
+        _storyMemoryVersion.value++
+    }
 
     private val _status = MutableStateFlow<MangaTranslatorStatus>(MangaTranslatorStatus.Idle)
     val status: StateFlow<MangaTranslatorStatus> = _status.asStateFlow()
@@ -135,6 +152,20 @@ class MangaTranslatorController(
                     }
                 }
                 if (translationChanged && next.mangaTranslateEnabled) {
+                    val pcRoutingChanged = prev.mangaTargetLang != next.mangaTargetLang ||
+                        prev.mangaVisionContext != next.mangaVisionContext ||
+                        prev.mangaPreferPcWhenOnline != next.mangaPreferPcWhenOnline ||
+                        prev.mangaEngineMode != next.mangaEngineMode
+                    if (pcRoutingChanged && next.mangaPreferPcWhenOnline &&
+                        next.mangaTargetLang != app.simplifymy.browser.core.settings.MangaTargetLang.Romaji &&
+                        next.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Offline &&
+                        next.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Gemini &&
+                        next.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.OnDevice
+                    ) {
+                        scope.launch {
+                            pcAiDiscovery.syncProfileForTask(next.mangaTargetLang, next.mangaVisionContext)
+                        }
+                    }
                     retranslateActive()
                 }
             }
@@ -181,6 +212,7 @@ class MangaTranslatorController(
         val count = pageCache.size()
         pageCache.evictAll()
         storyContext.clear()
+        _storyMemoryVersion.value++
         return count
     }
 
@@ -324,6 +356,7 @@ class MangaTranslatorController(
         }
 
         val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
+        _activeSeriesKey.value = seriesKey
         val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
         val batch = translator.translateBatch(
             clusters = clusters,
@@ -342,13 +375,14 @@ class MangaTranslatorController(
             wantContextUpdate = s.mangaCrossPageContext,
             preferPcWhenOnline = s.mangaPreferPcWhenOnline,
         )
-        if (s.mangaCrossPageContext && batch.contextUpdate != null) {
-            storyContext.recordUpdate(seriesKey, batch.contextUpdate)
-        }
         val translatedItems = clusters.mapNotNull { c ->
             val rawTr = batch.translations[c.id]?.trim()
             if (rawTr.isNullOrEmpty()) null
             else TranslatedCluster(c, MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang))
+        }
+        if (s.mangaCrossPageContext && (batch.contextUpdate != null || translatedItems.isNotEmpty())) {
+            storyContext.recordUpdate(seriesKey, batch.contextUpdate, translatedItems.map { it.translatedText })
+            _storyMemoryVersion.value++
         }
         if (translatedItems.isEmpty()) {
             return@withContext DirectTranslationResult(origWebp, null, width, height, 0, System.currentTimeMillis() - t0)
@@ -815,6 +849,7 @@ class MangaTranslatorController(
             }
 
             val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
+            _activeSeriesKey.value = seriesKey
             val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
 
             val tTrStart = System.currentTimeMillis()
@@ -840,11 +875,6 @@ class MangaTranslatorController(
             }
             val tTrEnd = System.currentTimeMillis()
 
-            if (s.mangaCrossPageContext && batch.contextUpdate != null) {
-                storyContext.recordUpdate(seriesKey, batch.contextUpdate)
-                Log.i(TAG, "CONTEXT [$seriesKey] summary='${batch.contextUpdate.summary}' glossary=${batch.contextUpdate.glossary.size}")
-            }
-
             val translatedItems = mutableListOf<TranslatedCluster>()
             for (c in clusters) {
                 val rawTr = batch.translations[c.id]?.trim()
@@ -855,6 +885,12 @@ class MangaTranslatorController(
                     Log.i(TAG, "BOX [${c.id}] ${c.backgroundStyle}: ${c.text.take(40)} => ${tr.take(48)}")
                     translatedItems += TranslatedCluster(c, tr)
                 }
+            }
+
+            if (s.mangaCrossPageContext && (batch.contextUpdate != null || translatedItems.isNotEmpty())) {
+                storyContext.recordUpdate(seriesKey, batch.contextUpdate, translatedItems.map { it.translatedText })
+                _storyMemoryVersion.value++
+                Log.i(TAG, "CONTEXT [$seriesKey] summary='${batch.contextUpdate?.summary.orEmpty()}' glossary=${batch.contextUpdate?.glossary?.size ?: 0} lines=${translatedItems.size.coerceAtMost(5)}")
             }
 
             // Convert VLM-recovered missed bubbles (normalized 0..1000) into full classified clusters

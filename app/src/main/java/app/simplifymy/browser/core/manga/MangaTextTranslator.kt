@@ -73,14 +73,25 @@ class MangaTextTranslator(
             return TranslationBatchResult(romajiMap, "Romaji (Kuromoji)")
         }
 
-        // Priority -1: Dynamic PC GPU AI Server (RTX 5060 via Start-PrismMangaPC.bat!)
+        // Priority -1: Dynamic Task-Aware Uncensored VLM Router (PC RTX 5060 via Start-PrismMangaPC.bat)
         var pcFallbackNote: String? = null
         val tryPc = engineMode == MangaEngineMode.PcLocal ||
             (engineMode == MangaEngineMode.Auto && preferPcWhenOnline)
         if (tryPc) {
-            val pcReady = pcAiDiscovery?.activeReady()
+            val wantPcVision = useVisionContext && pageBitmap != null
+            val pcReady = pcAiDiscovery?.syncProfileForTask(targetLang, wantPcVision)
+                ?: pcAiDiscovery?.activeReady()
             if (pcReady != null) {
-                // Default to ultra-fast Fast Pipe text mode on PC (~2–3.5s/page on RTX 5060, zero vision VRAM spill)
+                val canSendVision = wantPcVision && pcReady.supportsVision
+                val pcVisionB64 = if (canSendVision) {
+                    runCatching { buildAnnotatedVisionJpegBase64(pageBitmap!!, clusters, maxDim = 960, quality = 80) }.getOrNull()
+                } else {
+                    null
+                }
+                val pcHeaders = mapOf(
+                    "X-Prism-Target-Lang" to targetLang.code,
+                    "X-Prism-Vision" to if (pcVisionB64 != null) "true" else "false",
+                )
                 val pcResult = runCatching {
                     translateWithOpenAiCompatible(
                         clusters = clusters,
@@ -88,20 +99,25 @@ class MangaTextTranslator(
                         rawEndpoint = pcReady.endpointUrl,
                         modelName = pcReady.modelName,
                         apiKey = "",
-                        imageBase64Jpeg = null,
+                        imageBase64Jpeg = pcVisionB64,
                         storyContextPrompt = storyContextPrompt,
                         pageWidth = pageBitmap?.width ?: 1000,
                         pageHeight = pageBitmap?.height ?: 1000,
                         pronounStyle = pronounStyle,
                         wantContextUpdate = wantContextUpdate,
                         fastPipeReadTimeoutMs = if (engineMode == MangaEngineMode.Auto) 28_000 else 60_000,
+                        visionReadTimeoutMs = if (engineMode == MangaEngineMode.Auto) 45_000 else 60_000,
+                        useFastPipeWithVision = pcVisionB64 != null,
+                        extraHeaders = pcHeaders,
                     )
                 }
                 if (pcResult.isSuccess) {
                     val parsed = pcResult.getOrThrow()
                     if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
-                        val shortModel = pcReady.modelName.substringAfterLast('/').take(22)
-                        return TranslationBatchResult(parsed.translations, "PC · $shortModel", parsed.extraBubbles, parsed.contextUpdate)
+                        val activeModelNow = pcAiDiscovery?.activeReady()?.modelName ?: pcReady.modelName
+                        val shortModel = activeModelNow.substringAfterLast('/').take(22)
+                        val visionBadge = if (parsed.usedVision) " 👁" else ""
+                        return TranslationBatchResult(parsed.translations, "PC · $shortModel$visionBadge", parsed.extraBubbles, parsed.contextUpdate)
                     }
                     pcFallbackNote = "PC trả về rỗng → fallback"
                 } else {
@@ -247,6 +263,7 @@ class MangaTextTranslator(
         val translations: Map<Int, String>,
         val extraBubbles: List<ExtraDetectedBubble> = emptyList(),
         val contextUpdate: StoryContextUpdate? = null,
+        val usedVision: Boolean = false,
     )
 
     private fun buildSystemPrompt(
@@ -336,23 +353,21 @@ class MangaTextTranslator(
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
         wantContextUpdate: Boolean = true,
         fastPipeReadTimeoutMs: Int = 60_000,
+        visionReadTimeoutMs: Int = 45_000,
+        useFastPipeWithVision: Boolean = false,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
         val headers = LinkedHashMap<String, String>()
         if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
+        headers.putAll(extraHeaders)
 
         val hasImage = !imageBase64Jpeg.isNullOrEmpty()
         val effectiveModel = modelName.ifBlank { "local-model" }
 
-        // ULTRA-FAST PIPE MODE for text-only on-device / local servers (no json_schema GBNF overhead -> 2.5x–3x faster!)
-        if (!hasImage) {
-            val sysPrompt = buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+        // ULTRA-FAST PIPE MODE (text-only OR PC Vision Fast Pipe — no slow strict json_schema GBNF overhead!)
+        if (!hasImage || useFastPipeWithVision) {
             val isOnDevice = resolvedUrl.contains("127.0.0.1:18765") || resolvedUrl.contains("localhost:18765")
-            val effectiveSysPrompt = if (!isOnDevice && effectiveModel.contains("qwen3", ignoreCase = true) && !sysPrompt.startsWith("/no_think")) {
-                "/no_think\n$sysPrompt"
-            } else {
-                sysPrompt
-            }
             val userPipe = buildString {
                 if (storyContextPrompt.isNotBlank()) {
                     append(storyContextPrompt.trim()).append('\n')
@@ -365,39 +380,79 @@ class MangaTextTranslator(
             val fastMaxTokens = if (isOnDevice) {
                 (clusters.size * 34 + (if (wantContextUpdate) 85 else 30)).coerceIn(180, 950)
             } else {
-                (clusters.size * 60 + (if (wantContextUpdate) 180 else 60)).coerceIn(280, 1400)
+                (clusters.size * 68 + (if (wantContextUpdate) 200 else 80)).coerceIn(320, 1500)
             }
-            val body = JSONObject()
-                .put("model", effectiveModel)
-                .put("temperature", 0.15)
-                .put("top_k", 20)
-                .put("max_tokens", fastMaxTokens)
-                .put("cache_prompt", true)
-                .put("reasoning_effort", "none")
-                .put("reasoning", JSONObject().put("effort", "none"))
-                .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
-                .put(
-                    "messages",
+            fun buildFastPipeBody(withImg: Boolean): String {
+                val baseSys = if (withImg) {
+                    buildVisionFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+                } else {
+                    buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+                }
+                val effectiveSys = if (!isOnDevice && Regex("qwen3(?!\\.5)", RegexOption.IGNORE_CASE).containsMatchIn(effectiveModel) && !baseSys.startsWith("/no_think")) {
+                    "/no_think\n$baseSys"
+                } else {
+                    baseSys
+                }
+                val userContent: Any = if (withImg && !imageBase64Jpeg.isNullOrEmpty()) {
                     JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", effectiveSysPrompt))
-                        .put(JSONObject().put("role", "user").put("content", userPipe)),
-                )
-                .toString()
+                        .put(
+                            JSONObject()
+                                .put("type", "image_url")
+                                .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64Jpeg")),
+                        )
+                        .put(JSONObject().put("type", "text").put("text", userPipe))
+                } else {
+                    userPipe
+                }
+                return JSONObject()
+                    .put("model", effectiveModel)
+                    .put("temperature", 0.15)
+                    .put("top_k", 20)
+                    .put("max_tokens", fastMaxTokens)
+                    .put("cache_prompt", true)
+                    .put("reasoning_effort", "none")
+                    .put("reasoning", JSONObject().put("effort", "none"))
+                    .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
+                    .put(
+                        "messages",
+                        JSONArray()
+                            .put(JSONObject().put("role", "system").put("content", effectiveSys))
+                            .put(JSONObject().put("role", "user").put("content", userContent)),
+                    )
+                    .toString()
+            }
 
-            val resp = postJson(
+            var sentVision = hasImage && useFastPipeWithVision
+            var resp = postJson(
                 resolvedUrl,
-                body,
+                buildFastPipeBody(sentVision),
                 headers,
                 connectTimeoutMs = 10_000,
-                readTimeoutMs = if (isOnDevice) 75_000 else fastPipeReadTimeoutMs,
+                readTimeoutMs = when {
+                    isOnDevice -> 75_000
+                    sentVision -> visionReadTimeoutMs
+                    else -> fastPipeReadTimeoutMs
+                },
             )
+            if (resp.first == 400 && sentVision) {
+                Log.w(TAG, "PC server rejected vision fast-pipe (HTTP 400), retrying text-only")
+                sentVision = false
+                val textHeaders = LinkedHashMap(headers).apply { put("X-Prism-Vision", "false") }
+                resp = postJson(
+                    resolvedUrl,
+                    buildFastPipeBody(false),
+                    textHeaders,
+                    connectTimeoutMs = 10_000,
+                    readTimeoutMs = fastPipeReadTimeoutMs,
+                )
+            }
             if (resp.first !in 200..299) {
                 throw IllegalStateException("Local AI HTTP ${resp.first}: ${resp.second.take(240)}")
             }
             val root = runCatching { JSONObject(resp.second) }.getOrNull() ?: return@withContext ParsedVlmPayload(emptyMap())
             val content = root.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content", "").orEmpty()
             if (content.isBlank()) return@withContext ParsedVlmPayload(emptyMap())
-            return@withContext parsePipeOrJsonPayload(content)
+            return@withContext parsePipeOrJsonPayload(content).copy(usedVision = sentVision)
         }
 
         val userText = buildUserTextPrompt(clusters, storyContextPrompt, pageWidth, pageHeight)
@@ -644,8 +699,12 @@ class MangaTextTranslator(
         parseGeminiFullPayload(responseBody)
     }
 
-    private fun buildAnnotatedVisionJpegBase64(source: Bitmap, clusters: List<TextCluster>): String {
-        val maxDim = 1440
+    private fun buildAnnotatedVisionJpegBase64(
+        source: Bitmap,
+        clusters: List<TextCluster>,
+        maxDim: Int = 1440,
+        quality: Int = 86,
+    ): String {
         val longest = max(source.width, source.height)
         val scale = if (longest > maxDim) maxDim.toFloat() / longest.toFloat() else 1f
         val tw = (source.width * scale).roundToInt().coerceAtLeast(1)
@@ -688,7 +747,7 @@ class MangaTextTranslator(
         }
 
         val out = ByteArrayOutputStream(tw * th / 5)
-        annotated.compress(Bitmap.CompressFormat.JPEG, 86, out)
+        annotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
         annotated.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
@@ -1018,6 +1077,30 @@ class MangaTextTranslator(
                 "Với 私/あなた: ưu tiên xưng hô tớ/cậu (bạn bè) tự nhiên, nhất quán."
             MangaPronounStyle.ToiCau ->
                 "Với 私/あなた: ưu tiên xưng hô tôi/cậu trung tính, tự nhiên, nhất quán."
+        }
+
+        internal fun buildVisionFastPipeSystemPrompt(
+            targetLang: MangaTargetLang,
+            pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
+            wantContextUpdate: Boolean = true,
+        ): String = buildString {
+            append(buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate))
+            append('\n')
+            if (targetLang == MangaTargetLang.Vietnamese) {
+                append("NHÌN KỸ ẢNH TRANG TRUYỆN: Ảnh có khung hồng đánh số [0], [1]... khớp từng dòng id|bản_OCR. ")
+                append("HÃY đọc trực tiếp chữ Kanji/Kana thật trong khung hồng để sửa lỗi OCR nếu có, đồng thời quan sát giới tính, biểu cảm, trang phục, hành động và bối cảnh 18+ để chọn xưng hô & sắc thái chuẩn nhất. ")
+                append("TUYỆT ĐỐI không sót chữ Hán/Trung/Nhật và PHẢI giữ số thứ tự đầu mỗi dòng (0|..., 1|..., 2|...).")
+                if (wantContextUpdate) {
+                    append("\nVí dụ định dạng chuẩn (chỉ xuất kết quả tương tự, KHÔNG lặp lại câu hướng dẫn):\n0|Chào Sensei!\n1|Cho em mượn phòng tắm nhé?\nS|Saki trò chuyện với Sensei sau buổi tập.\nG|サキ=Saki;先生=Sensei")
+                }
+            } else {
+                append("LOOK CLOSELY AT THE PAGE IMAGE: Magenta numbered boxes [0], [1]... match each id|OCR_draft line. ")
+                append("Read the ACTUAL Japanese Kanji/Kana directly from the pixels inside each box to fix OCR typos, and judge speaker gender, facial expression, relationship, and NSFW scene mood so the dialogue hits naturally. ")
+                append("Zero CJK/Japanese characters left in English output. Keep 'Sensei' untouched and ALWAYS prefix every line with its exact numeric id (0|..., 1|..., 2|...).")
+                if (wantContextUpdate) {
+                    append("\nExample output format:\n0|Hey, Sensei!\n1|Can I borrow the shower?\nS|Saki chats with Sensei after training.\nG|サキ=Saki;先生=Sensei")
+                }
+            }
         }
 
         internal fun buildFastPipeSystemPrompt(
