@@ -93,11 +93,13 @@ object SiteDnsWarpManager {
     fun applyRuntimeDns(runtime: GeckoRuntime, activeUrl: String, globalDns1111: Boolean, rulesJson: String): SiteNetworkMode {
         val rules = parseRules(rulesJson)
         val siteMode = modeForUrl(activeUrl, rules)
-        val want1111 = globalDns1111 || siteMode == SiteNetworkMode.Dns1111 || siteMode == SiteNetworkMode.Warp1111
-        val targetMode = if (want1111) {
-            GeckoRuntimeSettings.TRR_MODE_FIRST
-        } else {
-            GeckoRuntimeSettings.TRR_MODE_OFF
+        val targetMode = when {
+            siteMode == SiteNetworkMode.Dns1111 || siteMode == SiteNetworkMode.Warp1111 ->
+                GeckoRuntimeSettings.TRR_MODE_ONLY
+            globalDns1111 ->
+                GeckoRuntimeSettings.TRR_MODE_FIRST
+            else ->
+                GeckoRuntimeSettings.TRR_MODE_OFF
         }
         if (lastAppliedTrrMode != targetMode) {
             lastAppliedTrrMode = targetMode
@@ -118,6 +120,10 @@ object SiteDnsWarpManager {
         val active = cm.activeNetwork ?: return@runCatching false
         val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
         caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    }.getOrDefault(false)
+
+    fun isWarpAppInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getLaunchIntentForPackage(WARP_PACKAGE) != null
     }.getOrDefault(false)
 
     fun launchCloudflareWarp(context: Context): Boolean {

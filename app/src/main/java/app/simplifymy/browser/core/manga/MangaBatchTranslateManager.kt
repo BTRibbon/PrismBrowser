@@ -107,7 +107,11 @@ class MangaBatchTranslateManager(
         val total = (toP - fromP + 1).coerceAtLeast(1)
         val chapterId = "ch_${UUID.randomUUID().toString().take(12)}"
         val cleanTitle = request.title.trim().ifBlank { "Manga Chapter" }.take(64)
-        val langTag = if (effectiveSettings.mangaTargetLang == MangaTargetLang.English) "EN" else "Dịch"
+        val langTag = when (effectiveSettings.mangaTargetLang) {
+            MangaTargetLang.English -> "EN"
+            MangaTargetLang.Romaji -> "Romaji"
+            else -> "Dịch"
+        }
         val tabTitle = "[$langTag $fromP–$toP] $cleanTitle"
 
         _progress.value = BatchTranslateProgress(
@@ -135,7 +139,7 @@ class MangaBatchTranslateManager(
                     toPage = toP,
                     totalTarget = total,
                     totalSourcePages = request.chapterInfo.totalPages.coerceAtLeast(toP),
-                    sourceImageUrls = if (request.chapterInfo.mode == "multi_img") request.chapterInfo.images else emptyList(),
+                    sourceImageUrls = request.chapterInfo.images.filter { it.isNotBlank() },
                 )
 
                 val chapterUrl = TranslatedChapterStore.chapterUrl(chapterId)

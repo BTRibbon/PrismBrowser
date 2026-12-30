@@ -1275,8 +1275,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         val nextJson = SiteDnsWarpManager.withRule(settings.siteNetworkRulesJson, hostLabel, mode)
                                         scope.launch { context.components.settings.setSiteNetworkRulesJson(nextJson) }
                                         showSiteDnsPicker = false
-                                        if (mode == SiteNetworkMode.Warp1111 && !SiteDnsWarpManager.isSystemVpnActive(context)) {
-                                            SiteDnsWarpManager.launchCloudflareWarp(context)
+                                        if (mode == SiteNetworkMode.Warp1111) {
+                                            dismissedWarpPillHost = null
+                                            if (SiteDnsWarpManager.isWarpAppInstalled(context) &&
+                                                !SiteDnsWarpManager.isSystemVpnActive(context)
+                                            ) {
+                                                SiteDnsWarpManager.launchCloudflareWarp(context)
+                                            }
                                         }
                                         notice = Notice("$hostLabel → ${context.getString(mode.labelRes)}")
                                     }

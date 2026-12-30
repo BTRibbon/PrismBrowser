@@ -172,11 +172,23 @@ fun SafariImageContextOverlay(
             else -> (srcW / srcH)
         }.coerceIn(0.32f, 3.0f)
 
+        val isLandscapeLayout = screenW > screenH * 1.15f
         val hPad = with(density) { 20.dp.toPx() }
-        val topSafe = with(density) { 64.dp.toPx() }
+        val gapPx = with(density) { 16.dp.toPx() }
+        val topSafe = with(density) { 56.dp.toPx() }
+        val platterWidthDp = 264.dp
+        val platterWidthPx = with(density) { platterWidthDp.toPx() }
         val menuHeightPx = with(density) { (actions.size * 47 + 16).dp.toPx() }
-        val maxCardW = (screenW - hPad * 2f).coerceAtLeast(120f)
-        val maxCardH = (screenH - topSafe - menuHeightPx - with(density) { 60.dp.toPx() }).coerceIn(screenH * 0.28f, screenH * 0.54f)
+
+        val maxCardW: Float
+        val maxCardH: Float
+        if (isLandscapeLayout) {
+            maxCardW = (screenW - platterWidthPx - hPad * 2f - gapPx).coerceAtLeast(180f)
+            maxCardH = (screenH - topSafe * 1.5f).coerceAtLeast(180f)
+        } else {
+            maxCardW = (screenW - hPad * 2f).coerceAtLeast(120f)
+            maxCardH = (screenH - topSafe - menuHeightPx - with(density) { 60.dp.toPx() }).coerceIn(screenH * 0.28f, screenH * 0.54f)
+        }
 
         var tgtW = maxCardW
         var tgtH = tgtW / natAspect
@@ -184,10 +196,24 @@ fun SafariImageContextOverlay(
             tgtH = maxCardH
             tgtW = tgtH * natAspect
         }
-        // Subtle Apple 1.05x lift feel when image was originally a small thumbnail
-        val tgtLeft = (screenW - tgtW) * 0.5f
-        val totalGroupH = tgtH + with(density) { 12.dp.toPx() } + menuHeightPx
-        val tgtTop = ((screenH - totalGroupH) * 0.46f).coerceAtLeast(topSafe)
+        val tgtLeft: Float
+        val tgtTop: Float
+        val platterLeft: Float
+        val platterTopBase: Float
+        if (isLandscapeLayout) {
+            val totalRowW = tgtW + gapPx + platterWidthPx
+            tgtLeft = ((screenW - totalRowW) * 0.5f).coerceAtLeast(hPad)
+            tgtTop = ((screenH - tgtH) * 0.5f).coerceAtLeast(topSafe * 0.6f)
+            platterLeft = (tgtLeft + tgtW + gapPx).coerceAtMost((screenW - platterWidthPx - hPad).coerceAtLeast(hPad))
+            platterTopBase = ((screenH - menuHeightPx) * 0.5f).coerceAtLeast(topSafe * 0.6f)
+        } else {
+            tgtLeft = (screenW - tgtW) * 0.5f
+            val totalGroupH = tgtH + with(density) { 12.dp.toPx() } + menuHeightPx
+            tgtTop = ((screenH - totalGroupH) * 0.46f).coerceAtLeast(topSafe)
+            platterLeft = ((tgtLeft + tgtW * 0.5f) - platterWidthPx * 0.5f)
+                .coerceIn(with(density) { 16.dp.toPx() }, (screenW - platterWidthPx - with(density) { 16.dp.toPx() }).coerceAtLeast(16f))
+            platterTopBase = tgtTop + tgtH + with(density) { 12.dp.toPx() }
+        }
 
         val curLeft = lerp(srcLeft, tgtLeft, p)
         val curTop = lerp(srcTop, tgtTop, p) + dragOffsetY
@@ -253,13 +279,9 @@ fun SafariImageContextOverlay(
             }
         }
 
-        // 2. iOS Liquid Glass Action Menu Platter (Download pinned at #1 top!)
-        val platterWidthDp = 264.dp
-        val platterWidthPx = with(density) { platterWidthDp.toPx() }
-        val platterLeft = ((tgtLeft + tgtW * 0.5f) - platterWidthPx * 0.5f)
-            .coerceIn(with(density) { 16.dp.toPx() }, (screenW - platterWidthPx - with(density) { 16.dp.toPx() }).coerceAtLeast(16f))
-        val platterTop = (tgtTop + tgtH + with(density) { 12.dp.toPx() } + dragOffsetY * 0.65f)
-            .coerceAtMost((screenH - menuHeightPx - with(density) { 24.dp.toPx() }).coerceAtLeast(topSafe))
+        // 2. iOS / iPadOS Liquid Glass Action Menu Platter (Download pinned at #1 top!)
+        val platterTop = (platterTopBase + dragOffsetY * 0.65f)
+            .coerceAtMost((screenH - menuHeightPx - with(density) { 24.dp.toPx() }).coerceAtLeast(topSafe * 0.6f))
 
         val platterBg = if (colors.isLight) Color(0xF0F7F7FA) else Color(0xEB1E1F26)
         val platterText = if (colors.isLight) Color(0xFF111216) else Color(0xFFF5F6FA)

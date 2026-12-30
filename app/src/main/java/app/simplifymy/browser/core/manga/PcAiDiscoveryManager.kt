@@ -123,41 +123,71 @@ class PcAiDiscoveryManager(
     }
 
     private fun probeBase(baseUrl: String, source: String): PcAiConnectionState.Ready? {
-        // 1. Prefer PrismMangaPC `/status` endpoint
+        // 1. Prefer PrismMangaPC `/status` endpoint; never fall through to `/v1/models` if it reports not-ready
         val statusRes = httpGet("$baseUrl/status", 1_200)
-        if (statusRes != null && statusRes.first in 200..299) {
+        if (statusRes != null && statusRes.second.isNotBlank()) {
             val obj = runCatching { JSONObject(statusRes.second) }.getOrNull()
-            if (obj != null && obj.optBoolean("ready", false)) {
-                val model = obj.optString("model", "local-model").ifBlank { "local-model" }
-                val gpu = obj.optString("gpu", "PC GPU")
-                val vision = obj.optBoolean("vision", false)
-                // Always use the reachable probe host (e.g. 127.0.0.1 for USB adb reverse, 10.0.2.2 for emulator, LAN IP for Wi-Fi)
-                val ep = "$baseUrl/v1/chat/completions"
-                return PcAiConnectionState.Ready(
-                    endpointUrl = ep,
-                    modelName = model,
-                    gpuName = gpu,
-                    supportsVision = vision,
-                    latencyMs = statusRes.third,
-                    source = source,
-                )
+            if (obj != null && obj.optString("service") == "prism-manga-pc") {
+                if (statusRes.first in 200..299 && obj.optBoolean("ready", false)) {
+                    val model = obj.optString("model", "local-model").ifBlank { "local-model" }
+                    val gpu = obj.optString("gpu", "PC GPU")
+                    val vision = obj.optBoolean("vision", false)
+                    // Always use the reachable probe host (e.g. 127.0.0.1 for USB adb reverse, 10.0.2.2 for emulator, LAN IP for Wi-Fi)
+                    val ep = "$baseUrl/v1/chat/completions"
+                    return PcAiConnectionState.Ready(
+                        endpointUrl = ep,
+                        modelName = model,
+                        gpuName = gpu,
+                        supportsVision = vision,
+                        latencyMs = statusRes.third,
+                        source = source,
+                    )
+                }
+                return null
             }
         }
-        // 2. Fallback: direct LM Studio `/v1/models`
-        val modelsRes = httpGet("$baseUrl/v1/models", 1_000)
-        if (modelsRes != null && modelsRes.first in 200..299) {
-            val obj = runCatching { JSONObject(modelsRes.second) }.getOrNull()
+        // 2. Fallback: direct LM Studio `/api/v0/models` (only reports models with state=="loaded")
+        val v0Res = httpGet("$baseUrl/api/v0/models", 1_000)
+        if (v0Res != null && v0Res.first in 200..299) {
+            val obj = runCatching { JSONObject(v0Res.second) }.getOrNull()
             val arr = obj?.optJSONArray("data")
-            if (arr != null && arr.length() > 0) {
-                val firstId = arr.optJSONObject(0)?.optString("id", "").orEmpty().ifBlank { "local-model" }
-                return PcAiConnectionState.Ready(
-                    endpointUrl = "$baseUrl/v1/chat/completions",
-                    modelName = firstId,
-                    gpuName = "LM Studio",
-                    supportsVision = firstId.contains("vl", true) || firstId.contains("qwen3.5", true) || firstId.contains("gemma-4", true),
-                    latencyMs = modelsRes.third,
-                    source = source,
-                )
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val state = m.optString("state")
+                    val type = m.optString("type")
+                    if (state == "loaded" && (type == "llm" || type == "vlm")) {
+                        val id = m.optString("id", "").ifBlank { "local-model" }
+                        return PcAiConnectionState.Ready(
+                            endpointUrl = "$baseUrl/v1/chat/completions",
+                            modelName = id,
+                            gpuName = "LM Studio",
+                            supportsVision = type == "vlm" || id.contains("vl", true) || id.contains("qwen3.5", true) || id.contains("gemma-4", true),
+                            latencyMs = v0Res.third,
+                            source = source,
+                        )
+                    }
+                }
+                return null
+            }
+        }
+        // 3. Final fallback for non-LM-Studio OpenAI servers (only if /api/v0/models is 404)
+        if (v0Res != null && v0Res.first == 404) {
+            val modelsRes = httpGet("$baseUrl/v1/models", 1_000)
+            if (modelsRes != null && modelsRes.first in 200..299) {
+                val obj = runCatching { JSONObject(modelsRes.second) }.getOrNull()
+                val arr = obj?.optJSONArray("data")
+                if (arr != null && arr.length() > 0) {
+                    val firstId = arr.optJSONObject(0)?.optString("id", "").orEmpty().ifBlank { "local-model" }
+                    return PcAiConnectionState.Ready(
+                        endpointUrl = "$baseUrl/v1/chat/completions",
+                        modelName = firstId,
+                        gpuName = "OpenAI Server",
+                        supportsVision = firstId.contains("vl", true) || firstId.contains("qwen3.5", true) || firstId.contains("gemma-4", true),
+                        latencyMs = modelsRes.third,
+                        source = source,
+                    )
+                }
             }
         }
         return null

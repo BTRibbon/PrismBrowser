@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -164,8 +165,9 @@ fun TranslatedMangaReaderScreen(
 
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val isWideScreen = configuration.screenWidthDp >= 720
     val maxDecodeWidthPx = remember(configuration.screenWidthDp, density.density) {
-        with(density) { configuration.screenWidthDp.dp.roundToPx() }.coerceIn(720, 1440)
+        with(density) { configuration.screenWidthDp.dp.roundToPx() }.coerceIn(720, 1600)
     }
 
     // Bounded in-memory LRU cache (~64 MB) for silky 120fps vertical scrolling
@@ -230,6 +232,7 @@ fun TranslatedMangaReaderScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = PaddingValues(0.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
@@ -241,6 +244,8 @@ fun TranslatedMangaReaderScreen(
                     ReaderPageItem(
                         page = page,
                         file = file,
+                        storeVersion = storeVersion,
+                        isWideScreen = isWideScreen,
                         showTranslated = showTranslated,
                         isPeeking = holdingPage == page.pageNumber,
                         bmpCache = bmpCache,
@@ -521,7 +526,15 @@ fun TranslatedMangaReaderScreen(
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.manga_reader_hold_hint),
+                            text = if (isBatchingThis) {
+                                stringResource(
+                                    R.string.manga_reader_translating_more,
+                                    batchProgress.completed,
+                                    batchProgress.total,
+                                )
+                            } else {
+                                stringResource(R.string.manga_reader_hold_hint)
+                            },
                             style = BrowserTheme.type.meta,
                             color = Color.White.copy(alpha = 0.85f),
                             maxLines = 1,
@@ -641,6 +654,8 @@ private fun ReaderModePill(
 private fun ReaderPageItem(
     page: TranslatedChapterPage,
     file: File,
+    storeVersion: Int,
+    isWideScreen: Boolean,
     showTranslated: Boolean,
     isPeeking: Boolean,
     bmpCache: LruCache<String, Bitmap>,
@@ -650,7 +665,7 @@ private fun ReaderPageItem(
     onHoldStart: () -> Unit,
     onHoldEnd: () -> Unit,
 ) {
-    val cacheKey = "${file.absolutePath}@$maxDecodeWidthPx@${file.lastModified()}"
+    val cacheKey = "${file.absolutePath}@$maxDecodeWidthPx@$storeVersion@${file.lastModified()}"
     val cached = bmpCache.get(cacheKey)
     val bmp by produceState<Bitmap?>(initialValue = cached, cacheKey) {
         value = cached ?: withContext(Dispatchers.IO) {
@@ -668,6 +683,7 @@ private fun ReaderPageItem(
     val ratio = (page.width.toFloat() / page.height.toFloat()).coerceIn(0.25f, 3.5f)
     Box(
         modifier = Modifier
+            .then(if (isWideScreen) Modifier.widthIn(max = 860.dp) else Modifier)
             .fillMaxWidth()
             .aspectRatio(ratio)
             .background(Color(0xFF14151A))

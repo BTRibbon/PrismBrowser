@@ -341,6 +341,12 @@ class MangaTextTranslator(
         // ULTRA-FAST PIPE MODE for text-only on-device / local servers (no json_schema GBNF overhead -> 2.5x–3x faster!)
         if (!hasImage) {
             val sysPrompt = buildFastPipeSystemPrompt(targetLang, pronounStyle, wantContextUpdate)
+            val isOnDevice = resolvedUrl.contains("127.0.0.1:18765") || resolvedUrl.contains("localhost:18765")
+            val effectiveSysPrompt = if (!isOnDevice && effectiveModel.contains("qwen3", ignoreCase = true) && !sysPrompt.startsWith("/no_think")) {
+                "/no_think\n$sysPrompt"
+            } else {
+                sysPrompt
+            }
             val userPipe = buildString {
                 if (storyContextPrompt.isNotBlank()) {
                     append(storyContextPrompt.trim()).append('\n')
@@ -350,7 +356,6 @@ class MangaTextTranslator(
                     append(c.id).append('|').append(c.text.replace('\n', ' '))
                 }
             }
-            val isOnDevice = resolvedUrl.contains("127.0.0.1:18765") || resolvedUrl.contains("localhost:18765")
             val fastMaxTokens = if (isOnDevice) {
                 (clusters.size * 34 + (if (wantContextUpdate) 85 else 30)).coerceIn(180, 950)
             } else {
@@ -368,7 +373,7 @@ class MangaTextTranslator(
                 .put(
                     "messages",
                     JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", sysPrompt))
+                        .put(JSONObject().put("role", "system").put("content", effectiveSysPrompt))
                         .put(JSONObject().put("role", "user").put("content", userPipe)),
                 )
                 .toString()
@@ -1156,6 +1161,17 @@ class MangaTextTranslator(
                 .trim()
             if (cleaned.isEmpty()) cleaned = "…"
             return cleaned
+        }
+
+        internal fun enforceSenseiRule(
+            originalJp: String,
+            translated: String,
+            targetLang: MangaTargetLang,
+        ): String {
+            if (targetLang != MangaTargetLang.Vietnamese || !originalJp.contains("先生")) return translated
+            return translated
+                .replace(Regex("(?iu)\\bthầy\\s+giáo\\b"), "Sensei")
+                .replace(Regex("(?iu)\\bthầy\\b"), "Sensei")
         }
 
         internal fun polishTranslatedLine(raw: String): String {

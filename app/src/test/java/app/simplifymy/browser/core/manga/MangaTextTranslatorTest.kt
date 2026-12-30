@@ -223,6 +223,22 @@ class MangaTextTranslatorTest {
             app.simplifymy.browser.core.settings.MangaTargetLang.English,
         )
         assertEquals("Thanks Sensei, you are great", cleaned)
+        assertEquals(
+            "Sensei Đa",
+            MangaTextTranslator.enforceSenseiRule(
+                "塗多朗先生",
+                "Thầy Đa",
+                app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+            ),
+        )
+        assertEquals(
+            "Thầy thuốc đã đến",
+            MangaTextTranslator.enforceSenseiRule(
+                "医者が来た",
+                "Thầy thuốc đã đến",
+                app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese,
+            ),
+        )
 
         val enPipe = """
             0|Good morning, Sensei!

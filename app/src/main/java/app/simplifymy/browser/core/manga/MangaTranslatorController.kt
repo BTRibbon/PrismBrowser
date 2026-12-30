@@ -812,8 +812,9 @@ class MangaTranslatorController(
             for (c in clusters) {
                 val rawTr = batch.translations[c.id]?.trim()
                 if (!rawTr.isNullOrEmpty()) {
-                    val tr = MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang)
-                    if (tr != rawTr) Log.w(TAG, "CJK_LEAK cleaned [${c.id}]: '$rawTr' -> '$tr'")
+                    val rawClean = MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang)
+                    val tr = MangaTextTranslator.enforceSenseiRule(c.text, rawClean, s.mangaTargetLang)
+                    if (tr != rawTr) Log.w(TAG, "POST_CLEAN [${c.id}]: '$rawTr' -> '$tr'")
                     Log.i(TAG, "BOX [${c.id}] ${c.backgroundStyle}: ${c.text.take(40)} => ${tr.take(48)}")
                     translatedItems += TranslatedCluster(c, tr)
                 }

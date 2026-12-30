@@ -90,7 +90,14 @@ class TranslatedChapterStore(private val rootDir: File) {
         if (!dir.exists()) return@synchronized
         val current = readMetaLocked(chapterId) ?: return@synchronized
         val page = current.pages.firstOrNull { it.pageNumber == pageNumber } ?: return@synchronized
-        File(dir, page.transFile).writeBytes(transWebp)
+        val target = File(dir, page.transFile)
+        val tmp = File(dir, "${page.transFile}.tmp")
+        tmp.writeBytes(transWebp)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(transWebp)
+            tmp.delete()
+        }
+        target.setLastModified(System.currentTimeMillis())
         _version.value++
     }
 
