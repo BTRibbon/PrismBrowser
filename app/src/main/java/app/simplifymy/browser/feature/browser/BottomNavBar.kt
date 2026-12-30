@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.tabgroups.ActiveGroupContext
@@ -41,15 +43,14 @@ import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.States
 
 /**
- * Apple iOS 26 Liquid Glass floating bottom navigation capsule island:
+ * Apple iOS 26 / iPadOS 26 floating Liquid Glass capsule navigation island:
+ * Centered within `520.dp` on tablets (Tab S9) so buttons feel ergonomic & cohesive.
  * [ Back | Forward | + New Tab | [N] Group/Tab Switcher | ≡ Menu ]
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BottomNavBar(
     canGoBack: Boolean,
@@ -68,14 +69,22 @@ fun BottomNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp),
+            .padding(horizontal = 14.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
+                .widthIn(max = 520.dp)
                 .fillMaxWidth()
-                .height(44.dp)
-                .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
-                .padding(horizontal = Space.base),
+                .height(48.dp)
+                .liquidGlass(
+                    shape = CircleShape,
+                    elevated = true,
+                    surfaceAlpha = 0.90f,
+                    useBackdropBlur = false,
+                    luminousSheen = true,
+                )
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -131,7 +140,7 @@ private fun NavIconButton(
     val context = LocalContext.current
     Box(
         modifier = Modifier
-            .size(Space.hitTarget)
+            .size(42.dp)
             .alpha(if (enabled) 1f else States.DISABLED)
             .clip(CircleShape)
             .tactilePress(enabled = enabled, scaleDown = 0.86f, hapticOnClick = !clickHaptic) {
@@ -165,7 +174,7 @@ private fun BottomTabCounter(
     )
     Box(
         modifier = Modifier
-            .size(Space.hitTarget)
+            .size(42.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -191,7 +200,7 @@ private fun BottomTabCounter(
         ) {
             Text(
                 if (count > 999) "999+" else count.toString(),
-                style = BrowserTheme.type.meta,
+                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
                 color = if (activeGroup != null) accent else colors.text,
                 maxLines = 1,
                 softWrap = false,
@@ -201,7 +210,7 @@ private fun BottomTabCounter(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 7.dp, end = 6.dp)
+                    .padding(top = 6.dp, end = 5.dp)
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(accent),

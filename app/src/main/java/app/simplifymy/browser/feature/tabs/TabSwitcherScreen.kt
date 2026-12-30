@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -91,6 +92,7 @@ import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.FeedbackCue
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
@@ -179,84 +181,76 @@ fun TabSwitcherScreen(
 
     val switcherBar: @Composable () -> Unit = {
         val modes = remember { listOf(TabSwitcherMode.Groups, TabSwitcherMode.Tabs, TabSwitcherMode.Private) }
-        // UM VIP / iOS 26 floating island bar: blurred glass × circle, 56dp refractive lens pill, glowing accent + circle
-        Row(
+        // Apple iOS 26 / iPadOS 26 / UM VIP floating island bar (centered on Tab S9 within 540.dp!)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.58f, useBackdropBlur = true)
-                    .tactilePress(scaleDown = 0.88f, onClick = onDismiss),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    BrowserIcons.Close,
-                    contentDescription = stringResource(R.string.action_close),
-                    tint = colors.text,
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-            LiquidGlassSegmentedBar(
-                items = modes,
-                selectedIndex = modes.indexOf(mode).coerceAtLeast(0),
-                onSelect = { _, picked -> mode = picked },
-                modifier = Modifier.weight(1f),
-                height = 56.dp,
-                elevated = true,
-                pillShape = CircleShape,
-                useBackdropBlur = true,
-            ) { tabMode, selected ->
-                val (icon, label, count) = when (tabMode) {
-                    TabSwitcherMode.Groups -> Triple(BrowserIcons.Folder, stringResource(R.string.tab_groups_tab), groups.size)
-                    TabSwitcherMode.Tabs -> Triple(BrowserIcons.Layers, stringResource(R.string.action_tabs), normalTabs.size)
-                    TabSwitcherMode.Private -> Triple(BrowserIcons.Private, stringResource(R.string.private_label), privateTabs.size)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.56f, useBackdropBlur = true, luminousSheen = true)
+                        .tactilePress(scaleDown = 0.88f, onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        BrowserIcons.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = colors.text,
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
-                ModePillLabel(icon = icon, label = label, count = count, selected = selected)
-            }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        ambientColor = colors.accent.copy(alpha = 0.38f),
-                        spotColor = colors.accent.copy(alpha = 0.48f),
+                LiquidGlassSegmentedBar(
+                    items = modes,
+                    selectedIndex = modes.indexOf(mode).coerceAtLeast(0),
+                    onSelect = { _, picked -> mode = picked },
+                    modifier = Modifier.weight(1f),
+                    height = 56.dp,
+                    elevated = true,
+                    pillShape = CircleShape,
+                    useBackdropBlur = true,
+                ) { tabMode, selected ->
+                    val (icon, label, count) = when (tabMode) {
+                        TabSwitcherMode.Groups -> Triple(BrowserIcons.Folder, stringResource(R.string.tab_groups_tab), groups.size)
+                        TabSwitcherMode.Tabs -> Triple(BrowserIcons.Layers, stringResource(R.string.action_tabs), normalTabs.size)
+                        TabSwitcherMode.Private -> Triple(BrowserIcons.Private, stringResource(R.string.private_label), privateTabs.size)
+                    }
+                    ModePillLabel(icon = icon, label = label, count = count, selected = selected)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            elevated = true,
+                            accentTint = colors.accent,
+                            variant = GlassVariant.Prominent,
+                            useBackdropBlur = false,
+                        )
+                        .tactilePress(scaleDown = 0.88f) {
+                            val openGroup = activeGroup
+                            if (mode == TabSwitcherMode.Groups && openGroup != null) {
+                                onNewTabInGroup(openGroup)
+                            } else {
+                                onNewTab(mode == TabSwitcherMode.Private)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        BrowserIcons.Plus,
+                        contentDescription = stringResource(R.string.action_new_tab),
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(22.dp),
                     )
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                colors.accent,
-                                colors.accent.copy(alpha = 0.88f),
-                            ),
-                        ),
-                    )
-                    .border(
-                        0.85.dp,
-                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent)),
-                        CircleShape,
-                    )
-                    .tactilePress(scaleDown = 0.88f) {
-                        val openGroup = activeGroup
-                        if (mode == TabSwitcherMode.Groups && openGroup != null) {
-                            onNewTabInGroup(openGroup)
-                        } else {
-                            onNewTab(mode == TabSwitcherMode.Private)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    BrowserIcons.Plus,
-                    contentDescription = stringResource(R.string.action_new_tab),
-                    tint = colors.onAccent,
-                    modifier = Modifier.size(22.dp),
-                )
+                }
             }
         }
     }
@@ -301,6 +295,8 @@ fun TabSwitcherScreen(
                 TabSwitcherMode.Tabs, TabSwitcherMode.Private -> {
                     val tabs = if (activeMode == TabSwitcherMode.Private) privateTabs else normalTabs
                     val cols = currentColumns
+                    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+                    val effectiveGridCols = if (cols == 1) 1 else if (screenW >= 840) maxOf(cols, 4) else if (screenW >= 600) maxOf(cols, 3) else cols
                     val scrollStore = context.components.scrollPositionStore
                     val scrollKey = if (activeMode == TabSwitcherMode.Private) "private_tabs" else "general_tabs"
                     val initialPos = remember(scrollKey) { scrollStore.get(scrollKey) }
@@ -353,8 +349,8 @@ fun TabSwitcherScreen(
                                     val zoom = event.calculateZoom()
                                     if (zoom != 1f) {
                                         zoomAcc *= zoom
-                                        val (nextCol, nextAcc) = PinchGridMath.stepColumns(currentColumns, zoomAcc)
-                                        if (nextCol != currentColumns) {
+                                        val (nextCol, nextAcc) = PinchGridMath.stepColumns(effectiveGridCols, zoomAcc)
+                                        if (nextCol != effectiveGridCols) {
                                             Haptics.scrubDetent(context)
                                             onGeneralColumnsChange(nextCol)
                                             event.changes.forEach { it.consume() }
@@ -489,7 +485,7 @@ fun TabSwitcherScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                                        Text("${cols}×", style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold), color = colors.text, maxLines = 1, softWrap = false)
+                                        Text("${effectiveGridCols}×", style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold), color = colors.text, maxLines = 1, softWrap = false)
                                     }
                                     LiquidGlassDropdownMenu(
                                         expanded = showColMenu,
@@ -503,7 +499,7 @@ fun TabSwitcherScreen(
                                                     Haptics.tick(context)
                                                     onGeneralColumnsChange(col)
                                                 },
-                                                value = if (col == cols) "✓" else null,
+                                                value = if (col == effectiveGridCols) "✓" else null,
                                             )
                                         }
                                     }
@@ -528,25 +524,28 @@ fun TabSwitcherScreen(
                         Box(Modifier.weight(1f).fillMaxWidth().then(pinchModifier)) {
                             if (tabs.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    EmptyState(stringResource(R.string.tabs_empty))
+                                    EmptyState(
+                                        stringResource(R.string.tabs_empty),
+                                        icon = if (activeMode == TabSwitcherMode.Private) BrowserIcons.Private else BrowserIcons.Layers,
+                                    )
                                 }
                             } else {
                                 val spacing = when {
-                                    cols >= 6 -> 4.dp
-                                    cols >= 4 -> 7.dp
+                                    effectiveGridCols >= 6 -> 4.dp
+                                    effectiveGridCols >= 4 -> 7.dp
                                     else -> 11.dp
                                 }
                                 LazyVerticalGrid(
-                                    columns = GridCells.Fixed(cols),
+                                    columns = GridCells.Fixed(effectiveGridCols),
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .hazeSource(state = hazeState)
                                         .then(dragMultiSelectModifier),
                                     state = grid,
                                     contentPadding = PaddingValues(
-                                        start = if (cols >= 6) 6.dp else Space.toolbarInset,
-                                        end = if (cols >= 6) 6.dp else Space.toolbarInset,
-                                        top = 4.dp,
+                                        start = if (effectiveGridCols >= 6) 6.dp else Space.toolbarInset,
+                                        end = if (effectiveGridCols >= 6) 6.dp else Space.toolbarInset,
+                                        top = if (effectiveGridCols == 1) 10.dp else 4.dp,
                                         bottom = when {
                                             barAtBottom && multiSelect -> 184.dp
                                             barAtBottom -> 118.dp
@@ -561,7 +560,7 @@ fun TabSwitcherScreen(
                                         val isSelected = tab.id in selectedTabIds
                                         TabCard(
                                             tab = tab,
-                                            columns = cols,
+                                            columns = effectiveGridCols,
                                             selected = tab.id == selectedId,
                                             multiSelect = multiSelect,
                                             checked = isSelected,
@@ -591,7 +590,7 @@ fun TabSwitcherScreen(
                                 GridScrollbarAndJumpOverlay(
                                     gridState = grid,
                                     itemCount = tabs.size,
-                                    columns = cols,
+                                    columns = effectiveGridCols,
                                     bottomClearance = when {
                                         barAtBottom && multiSelect -> 158.dp
                                         barAtBottom -> 88.dp
@@ -917,7 +916,7 @@ private fun TabCard(
                 Favicon(tab.url.takeUnless { tab.speedDial }.orEmpty(), bitmap = tab.icon, private = tab.private)
                 Text(
                     tabTitle(tab),
-                    style = if (columns == 1) BrowserTheme.type.title else BrowserTheme.type.label,
+                    style = if (columns == 1) BrowserTheme.type.body.copy(fontWeight = FontWeight.Medium) else BrowserTheme.type.label,
                     color = colors.text,
                     maxLines = if (columns == 1) 2 else 1,
                     overflow = TextOverflow.Ellipsis,

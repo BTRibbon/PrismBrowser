@@ -47,8 +47,10 @@ import app.simplifymy.browser.core.settings.MangaPronounStyle
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.Toggle
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import kotlinx.coroutines.launch
@@ -804,10 +806,16 @@ private fun QuickChip(
     val colors = BrowserTheme.colors
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) colors.accent else colors.surface)
+            .liquidGlass(
+                shape = CircleShape,
+                elevated = false,
+                accentTint = if (selected) colors.accent else null,
+                variant = if (selected) GlassVariant.Prominent else GlassVariant.Regular,
+                surfaceAlpha = if (colors.isLight) 0.86f else 0.72f,
+                useBackdropBlur = false,
+            )
             .tactilePress(scaleDown = 0.94f, hapticOnClick = false, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

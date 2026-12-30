@@ -182,6 +182,7 @@
     <string name="tab_groups_previews">Tải ảnh</string>
     <string name="tab_groups_empty_title">Sắp xếp bằng Nhóm thẻ</string>
     <string name="tab_groups_empty_body">Mọi thẻ đều lưu vĩnh viễn ảnh xem trước — không bao giờ mất kể cả offline hay để nhiều tuần.</string>
+    <string name="tab_groups_sidebar_empty">Chưa có nhóm thẻ nào.\nBấm + hoặc Nhập từ Chrome/Edge.</string>
     <string name="tab_groups_create_btn">Tạo nhóm</string>
     <string name="tab_groups_pinch_hint">chụm/tách để đổi cột</string>
     <string name="tab_groups_count_one">1 thẻ</string>

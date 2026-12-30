@@ -77,6 +77,7 @@ import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.MenuDivider
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.tactilePress
@@ -323,12 +324,20 @@ fun TranslatedMangaReaderScreen(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF14151C).copy(alpha = 0.90f))
+                        .liquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            elevated = true,
+                            surfaceAlpha = 0.88f,
+                            useBackdropBlur = false,
+                            luminousSheen = true,
+                        )
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -336,8 +345,7 @@ fun TranslatedMangaReaderScreen(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.22f, useBackdropBlur = false)
                             .tactilePress(scaleDown = 0.88f, onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -401,9 +409,8 @@ fun TranslatedMangaReaderScreen(
                     Box {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .size(36.dp)
+                                .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.22f, useBackdropBlur = false)
                                 .tactilePress(scaleDown = 0.88f) { showReaderMenu = true },
                             contentAlignment = Alignment.Center,
                         ) {

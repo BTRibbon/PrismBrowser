@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -31,41 +31,54 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.theme.AppIcon
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
 
+/**
+ * Apple iOS 26 / iPadOS 26 inset grouped settings card (`24.dp` concentric Liquid Glass),
+ * automatically centered inside `widthIn(max = 720.dp)` for tailored Galaxy Tab S9 landscape!
+ */
 @Composable
 fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     val colors = BrowserTheme.colors
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
-        Text(
-            title.uppercase(),
-            style = BrowserTheme.type.section,
-            color = colors.textMuted,
-            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
-        )
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             modifier = Modifier
+                .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .liquidGlass(
-                    shape = RoundedCornerShape(20.dp),
-                    elevated = false,
-                    surfaceAlpha = if (colors.isLight) 1f else 0.88f,
-                    useBackdropBlur = false,
-                )
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
-            content = content,
-        )
+                .padding(horizontal = 16.dp),
+        ) {
+            Text(
+                title.uppercase(),
+                style = BrowserTheme.type.section,
+                color = colors.textMuted,
+                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        shape = RoundedCornerShape(24.dp),
+                        elevated = false,
+                        surfaceAlpha = if (colors.isLight) 0.96f else 0.88f,
+                        useBackdropBlur = false,
+                    )
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+                content = content,
+            )
+        }
     }
 }
 
@@ -76,12 +89,11 @@ private fun SettingRow(
     onClick: (() -> Unit)? = null,
     control: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = Space.hitTarget + 4.dp)
+                .heightIn(min = Space.hitTarget + 6.dp)
                 .then(
                     if (onClick != null) {
                         Modifier.tactilePress(scaleDown = 0.985f, onClick = onClick)
@@ -89,7 +101,7 @@ private fun SettingRow(
                         Modifier
                     },
                 )
-                .padding(horizontal = Space.screen, vertical = 9.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),
         ) {
@@ -102,9 +114,9 @@ private fun SettingRow(
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Space.screen)
+                .padding(horizontal = 18.dp)
                 .height(0.5.dp)
-                .background(BrowserTheme.colors.hairline.copy(alpha = 0.45f)),
+                .background(BrowserTheme.colors.hairline.copy(alpha = 0.40f)),
         )
     }
 }
@@ -115,8 +127,8 @@ fun PickerSetting(label: String, control: @Composable () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Space.screen, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 18.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Text(
                 label,
@@ -130,9 +142,9 @@ fun PickerSetting(label: String, control: @Composable () -> Unit) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Space.screen)
+                .padding(horizontal = 18.dp)
                 .height(0.5.dp)
-                .background(BrowserTheme.colors.hairline.copy(alpha = 0.45f)),
+                .background(BrowserTheme.colors.hairline.copy(alpha = 0.40f)),
         )
     }
 }
@@ -156,7 +168,7 @@ fun ValueSetting(label: String, value: String, hint: String? = null, onClick: ((
 fun StepperSetting(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) = SettingRow(label) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.base)) {
         StepButton("−", value > range.first) { onChange(value - 1) }
-        Text(value.toString(), style = BrowserTheme.type.value, color = BrowserTheme.colors.text)
+        Text(value.toString(), style = BrowserTheme.type.value.copy(fontWeight = FontWeight.SemiBold), color = BrowserTheme.colors.text)
         StepButton("+", value < range.last) { onChange(value + 1) }
     }
 }
@@ -165,9 +177,9 @@ fun StepperSetting(label: String, value: Int, range: IntRange, onChange: (Int) -
 private fun StepButton(glyph: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(30.dp)
-            .liquidGlass(shape = Radius.control, elevated = false)
-            .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
+            .size(32.dp)
+            .liquidGlass(shape = CircleShape, elevated = false, useBackdropBlur = false)
+            .tactilePress(enabled = enabled, scaleDown = 0.86f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(glyph, style = BrowserTheme.type.label, color = if (enabled) BrowserTheme.colors.text else BrowserTheme.colors.textFaint)
@@ -192,7 +204,7 @@ fun <T> DropdownSetting(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Space.screen, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(label, style = BrowserTheme.type.body, color = colors.text)
@@ -203,10 +215,9 @@ fun <T> DropdownSetting(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(Radius.control)
-                            .background(colors.surface)
+                            .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = if (colors.isLight) 0.90f else 0.72f, useBackdropBlur = false)
                             .tactilePress(scaleDown = 0.96f) { open = true }
-                            .padding(horizontal = Space.toolbarInset, vertical = Space.base),
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -239,9 +250,9 @@ fun <T> DropdownSetting(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Space.screen)
+                    .padding(horizontal = 18.dp)
                     .height(0.5.dp)
-                    .background(colors.hairline.copy(alpha = 0.45f)),
+                    .background(colors.hairline.copy(alpha = 0.40f)),
             )
         }
     } else {
@@ -249,11 +260,10 @@ fun <T> DropdownSetting(
             Box {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 175.dp)
-                        .clip(Radius.control)
-                        .background(colors.surface)
+                        .widthIn(max = 178.dp)
+                        .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = if (colors.isLight) 0.90f else 0.72f, useBackdropBlur = false)
                         .tactilePress(scaleDown = 0.92f) { open = true }
-                        .padding(start = Space.toolbarInset, end = Space.base, top = Space.base, bottom = Space.base),
+                        .padding(start = 13.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -266,7 +276,7 @@ fun <T> DropdownSetting(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Icon(BrowserIcons.Forward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp).rotate(90f))
+                    Icon(BrowserIcons.Forward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(13.dp).rotate(90f))
                 }
                 LiquidGlassDropdownMenu(
                     expanded = open,
@@ -283,17 +293,16 @@ fun <T> DropdownSetting(
 
 @Composable
 fun SwatchSetting(label: String, swatches: List<Color>, selected: Int, onSelect: (Int) -> Unit) = SettingRow(label) {
-    val context = LocalContext.current
     Row(horizontalArrangement = Arrangement.spacedBy(Space.base), verticalAlignment = Alignment.CenterVertically) {
         swatches.forEachIndexed { index, color ->
             val chosen = index == selected
-            val swatchSize by animateDpAsState(if (chosen) 26.dp else 22.dp, label = "set_swatch")
+            val swatchSize by animateDpAsState(if (chosen) 28.dp else 23.dp, label = "set_swatch")
             Box(
                 Modifier
                     .size(swatchSize)
-                    .clip(Radius.pill)
+                    .clip(CircleShape)
                     .background(color)
-                    .border(2.dp, if (chosen) BrowserTheme.colors.text else Color.Transparent, Radius.pill)
+                    .border(2.dp, if (chosen) BrowserTheme.colors.text else Color.Transparent, CircleShape)
                     .tactilePress(scaleDown = 0.84f) {
                         onSelect(index)
                     },
@@ -305,9 +314,9 @@ fun SwatchSetting(label: String, swatches: List<Color>, selected: Int, onSelect:
 @Composable
 fun AppIconSetting(selected: AppIcon, hint: String, onSelect: (AppIcon) -> Unit) {
     val colors = BrowserTheme.colors
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 8.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -318,19 +327,19 @@ fun AppIconSetting(selected: AppIcon, hint: String, onSelect: (AppIcon) -> Unit)
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppIcon.entries.forEach { icon ->
                 val chosen = icon == selected
-                val iconSize by animateDpAsState(if (chosen) 26.dp else 22.dp, label = "app_icon_swatch")
+                val iconSize by animateDpAsState(if (chosen) 28.dp else 23.dp, label = "app_icon_swatch")
                 Box(
                     Modifier
                         .size(iconSize)
-                        .clip(Radius.pill)
+                        .clip(CircleShape)
                         .background(icon.background)
-                        .border(2.dp, if (chosen) colors.text else Color.Transparent, Radius.pill)
+                        .border(2.dp, if (chosen) colors.text else Color.Transparent, CircleShape)
                         .tactilePress(scaleDown = 0.84f) { onSelect(icon) },
                 )
             }
@@ -342,7 +351,7 @@ fun AppIconSetting(selected: AppIcon, hint: String, onSelect: (AppIcon) -> Unit)
 private fun AppIconPreview(icon: AppIcon) {
     Box(
         modifier = Modifier
-            .size(52.dp)
+            .size(54.dp)
             .clip(APP_ICON_SHAPE)
             .background(icon.background)
             .border(1.dp, BrowserTheme.colors.hairline, APP_ICON_SHAPE),
@@ -352,12 +361,12 @@ private fun AppIconPreview(icon: AppIcon) {
             painter = painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = null,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.requiredSize(78.dp),
+            modifier = Modifier.requiredSize(80.dp),
         )
     }
 }
 
-private val APP_ICON_SHAPE = RoundedCornerShape(15.dp)
+private val APP_ICON_SHAPE = RoundedCornerShape(16.dp)
 
 @Preview
 @Composable
@@ -370,7 +379,7 @@ private fun SettingsRowsPreview() {
                 AppIconSetting(AppIcon.Blue, "Applied when you leave the app", {})
                 ToggleSetting("Cookies", true, {}, hint = "Clears on exit")
                 LinkSetting("Licenses", {})
-                ValueSetting("Version", "0.1.0")
+                ValueSetting("Version", "3.0.0")
             }
         }
     }

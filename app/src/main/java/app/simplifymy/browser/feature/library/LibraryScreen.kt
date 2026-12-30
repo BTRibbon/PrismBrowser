@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -119,12 +120,20 @@ fun LibraryContent(
     }
     val oneHanded = BrowserTheme.oneHanded
     val picker = @Composable { modifier: Modifier ->
-        SegmentedPicker(
-            options = LibrarySection.entries,
-            selected = section,
-            onSelect = { section = it },
-            modifier = modifier.padding(horizontal = Space.screen, vertical = Space.base),
-        ) { stringResource(it.labelRes) }
+        androidx.compose.foundation.layout.Box(
+            modifier = modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            SegmentedPicker(
+                options = LibrarySection.entries,
+                selected = section,
+                onSelect = { section = it },
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.screen, vertical = Space.base),
+            ) { stringResource(it.labelRes) }
+        }
     }
     HeaderScreen(
         title = stringResource(section.labelRes),
@@ -141,20 +150,25 @@ fun LibraryContent(
     ) {
         if (!oneHanded) picker(Modifier)
         LazyColumn(
-            modifier = Modifier.weight(1f).then(if (oneHanded) Modifier else Modifier.navigationBarsPadding()),
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .weight(1f)
+                .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding()),
             verticalArrangement = if (oneHanded) Arrangement.Bottom else Arrangement.Top,
         ) {
             when (section) {
                 LibrarySection.Bookmarks -> {
-                    if (bookmarks.isEmpty()) item { EmptyState(stringResource(R.string.library_empty)) }
+                    if (bookmarks.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Bookmark) }
                     items(bookmarks, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteBookmark, relative = false) }
                 }
                 LibrarySection.History -> {
-                    if (history.isEmpty()) item { EmptyState(stringResource(R.string.library_empty)) }
+                    if (history.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.History) }
                     items(history, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteHistory, relative = true) }
                 }
                 LibrarySection.Downloads -> {
-                    if (downloads.isEmpty()) item { EmptyState(stringResource(R.string.library_empty)) }
+                    if (downloads.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Download) }
                     items(downloads, key = { it.state.id }) { download -> DownloadRow(download, onOpenDownload, onStopDownload) { removing = it } }
                 }
             }

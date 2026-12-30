@@ -106,8 +106,8 @@ fun TabStrip(
         }
         Box(
             modifier = Modifier
-                .size(28.dp)
-                .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.68f)
+                .size(30.dp)
+                .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
                 .tactilePress(scaleDown = 0.88f, onClick = onNewTab),
             contentAlignment = Alignment.Center,
         ) {
@@ -131,17 +131,18 @@ fun tabTitle(tab: TabItem): String = when {
 @Composable
 private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(14.dp)
+    val shape = CircleShape
     Row(
         modifier = Modifier
-            .width(156.dp)
-            .height(28.dp)
+            .width(158.dp)
+            .height(30.dp)
             .liquidGlass(
                 shape = shape,
                 elevated = selected,
-                surfaceAlpha = if (selected) 0.90f else 0.50f,
+                surfaceAlpha = if (selected) 0.90f else 0.56f,
+                useBackdropBlur = false,
             )
-            .then(if (selected) Modifier.border(1.dp, colors.accent.copy(alpha = 0.55f), shape) else Modifier)
+            .then(if (selected) Modifier.border(1.1.dp, colors.accent.copy(alpha = 0.58f), shape) else Modifier)
             .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

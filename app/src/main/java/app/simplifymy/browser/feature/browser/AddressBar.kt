@@ -2,9 +2,9 @@ package app.simplifymy.browser.feature.browser
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -93,62 +94,79 @@ fun AddressBar(
     leadingAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = BrowserTheme.colors
-    val context = LocalContext.current
-    Row(
-        modifier = modifier
-            .height(36.dp)
-            .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
-            .tactilePress(enabled = !editing, scaleDown = 0.985f) {
-                onEditingChange(true)
-            }
-            .padding(start = Space.gutter, end = Space.base),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.gutter),
+    val focusBorder by animateColorAsState(
+        targetValue = if (editing) colors.accent.copy(alpha = 0.72f) else Color.Transparent,
+        label = "addr_focus_rim",
+    )
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        if (!editing && leadingAction != null) {
-            leadingAction()
-        }
-        if (editing || url.isEmpty()) {
-            SearchEnginePicker(searchIcon, searchEngines, searchEngineId, onSelectEngine)
-        } else {
-            SecurityBadge(security, issuer, url.tryGetHostFromUrl())
-        }
-        if (editing) {
-            UrlField(url, completion, onQueryChange, onSubmit, onClose = { onEditingChange(false) }, Modifier.weight(1f))
-        } else {
-            if (private) {
-                Text(stringResource(R.string.private_label).uppercase(), style = BrowserTheme.type.section, color = colors.textMuted)
-            }
-            UrlLabel(url, Modifier.weight(1f))
-            if (loading) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(Radius.pill)
-                        .tactilePress(scaleDown = 0.88f, onClick = onStop),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        BrowserIcons.Close,
-                        contentDescription = stringResource(R.string.action_stop),
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
+        Row(
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .height(40.dp)
+                .liquidGlass(
+                    shape = CircleShape,
+                    elevated = true,
+                    surfaceAlpha = 0.90f,
+                    useBackdropBlur = false,
+                    luminousSheen = true,
+                )
+                .then(if (editing) Modifier.border(1.4.dp, focusBorder, CircleShape) else Modifier)
+                .tactilePress(enabled = !editing, scaleDown = 0.985f) {
+                    onEditingChange(true)
                 }
-            } else if (url.isNotEmpty() && onReload != null) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(Radius.pill)
-                        .tactilePress(scaleDown = 0.88f, onClick = onReload),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        BrowserIcons.Reload,
-                        contentDescription = stringResource(R.string.action_reload),
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(17.dp),
-                    )
+                .padding(start = 6.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!editing && leadingAction != null) {
+                leadingAction()
+            }
+            if (editing || url.isEmpty()) {
+                SearchEnginePicker(searchIcon, searchEngines, searchEngineId, onSelectEngine)
+            } else {
+                SecurityBadge(security, issuer, url.tryGetHostFromUrl())
+            }
+            if (editing) {
+                UrlField(url, completion, onQueryChange, onSubmit, onClose = { onEditingChange(false) }, Modifier.weight(1f))
+            } else {
+                if (private) {
+                    Text(stringResource(R.string.private_label).uppercase(), style = BrowserTheme.type.section, color = colors.textMuted)
+                }
+                UrlLabel(url, Modifier.weight(1f))
+                if (loading) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .tactilePress(scaleDown = 0.88f, onClick = onStop),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            BrowserIcons.Close,
+                            contentDescription = stringResource(R.string.action_stop),
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                } else if (url.isNotEmpty() && onReload != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .tactilePress(scaleDown = 0.88f, onClick = onReload),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            BrowserIcons.Reload,
+                            contentDescription = stringResource(R.string.action_reload),
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
         }
@@ -264,31 +282,60 @@ private fun UrlField(
     }
     BackHandler(onBack = onClose)
 
-    BasicTextField(
-        value = input,
-        onValueChange = { value ->
-            if (value.text != input.text) {
-                autocomplete = value.text.length > input.text.length
-                onQueryChange(value.text)
-            }
-            input = value
-        },
-        singleLine = true,
-        textStyle = BrowserTheme.type.value.copy(color = colors.text),
-        cursorBrush = SolidColor(colors.accent),
-        visualTransformation = transformation,
-        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = {
-            onSubmit(input.text + suffix.orEmpty())
-            onClose()
-        }),
-        modifier = modifier
-            .focusRequester(focusRequester)
-            .onFocusChanged {
-                if (focused && !it.isFocused) onClose()
-                focused = it.isFocused
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = input,
+            onValueChange = { value ->
+                if (value.text != input.text) {
+                    autocomplete = value.text.length > input.text.length
+                    onQueryChange(value.text)
+                }
+                input = value
             },
-    )
+            singleLine = true,
+            textStyle = BrowserTheme.type.value.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.accent),
+            visualTransformation = transformation,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = {
+                onSubmit(input.text + suffix.orEmpty())
+                onClose()
+            }),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .onFocusChanged {
+                    if (focused && !it.isFocused) onClose()
+                    focused = it.isFocused
+                },
+        )
+        if (input.text.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .tactilePress(scaleDown = 0.85f) {
+                        input = TextFieldValue("")
+                        autocomplete = false
+                        onQueryChange("")
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(colors.textFaint.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(BrowserIcons.Close, contentDescription = null, tint = colors.text, modifier = Modifier.size(11.dp))
+                }
+            }
+        }
+    }
 }
 
 private fun completionSuffix(input: TextFieldValue, completion: Completion?): String? {

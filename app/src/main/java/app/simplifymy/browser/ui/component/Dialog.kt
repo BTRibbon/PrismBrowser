@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -41,13 +42,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -59,6 +60,7 @@ fun BrowserDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     dismissLabel: String? = null,
+    destructiveConfirm: Boolean = false,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -79,7 +81,7 @@ fun BrowserDialog(
                     alpha = v.coerceIn(0f, 1f)
                 },
         ) {
-            DialogCard(title, onDismiss, confirmLabel, onConfirm, dismissLabel, content)
+            DialogCard(title, onDismiss, confirmLabel, onConfirm, dismissLabel, destructiveConfirm, content)
         }
     }
 }
@@ -91,31 +93,39 @@ private fun DialogCard(
     confirmLabel: String,
     onConfirm: () -> Unit,
     dismissLabel: String?,
+    destructiveConfirm: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlass(shape = Radius.card, elevated = true, surfaceAlpha = 0.94f, useBackdropBlur = false)
-            .padding(Space.screen),
-        verticalArrangement = Arrangement.spacedBy(Space.toolbarInset),
+            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, surfaceAlpha = 0.95f, useBackdropBlur = false)
+            .padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(title, style = BrowserTheme.type.title, color = BrowserTheme.colors.text)
+        Text(
+            title,
+            style = BrowserTheme.type.title.copy(fontWeight = FontWeight.SemiBold),
+            color = BrowserTheme.colors.text,
+        )
         content()
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.base, Alignment.End)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.base, Alignment.End),
+        ) {
             if (dismissLabel != null) TextButton(dismissLabel, onDismiss)
-            TextButton(confirmLabel, onConfirm, primary = true)
+            TextButton(confirmLabel, onConfirm, primary = !destructiveConfirm, destructive = destructiveConfirm)
         }
     }
 }
 
 /**
- * Reusable Apple iOS 26 Liquid Glass modal bottom sheet with:
- * - Spring slide-up entrance & smooth animated exit (no abrupt disappear!)
- * - Clean dark backdrop with ZERO ripple flash on outside tap
- * - Interactive drag-down-to-dismiss with rubber-band damping & detent haptic
- * - Sibling Layer 0 touch barrier so taps never bleed through to GeckoView
- * - Centered tablet max-width (`540.dp`), built-in drag handle, `navigationBarsPadding()`, `imePadding()`
+ * Adaptive Apple iOS 26 / iPadOS 26 Liquid Glass modal bottom sheet:
+ * - Full-screen edge-to-edge Dialog (zero z-order bugs over floating island bars!)
+ * - Phone (`< 600dp`): anchored `28.dp` top corners + `navigationBarsPadding()`
+ * - Tablet (`Tab S9`, `>= 600dp`): **floating concentric `28.dp` all-around Liquid Glass card**
+ *   hovering cleanly above the bottom edge (exact iPadOS 26 aesthetic!)
+ * - Interactive drag-down handle with rubber-band damping & detent haptic
  */
 @Composable
 fun LiquidGlassBottomSheet(
@@ -166,15 +176,18 @@ fun LiquidGlassBottomSheet(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             )
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            // Layer 0: Backdrop dim + touch-through barrier + ripple-free tap-to-dismiss
+            val isTablet = maxWidth >= 600.dp
+            val shape = if (isTablet) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+            // Layer 0: Backdrop dim + ripple-free tap-to-dismiss
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = (0.56f * enter.value).coerceIn(0f, 0.62f)))
+                    .background(Color.Black.copy(alpha = (0.54f * enter.value).coerceIn(0f, 0.60f)))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -185,23 +198,28 @@ fun LiquidGlassBottomSheet(
                     ),
             )
 
-            val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
             Column(
                 modifier = Modifier
-                    .widthIn(max = 540.dp)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .then(if (isTablet) Modifier.padding(horizontal = 24.dp, vertical = 20.dp) else Modifier)
+                    .widthIn(max = if (isTablet) 520.dp else 540.dp)
                     .fillMaxWidth()
                     .graphicsLayer {
                         val slide = (1f - enter.value) * maxSlidePx
                         translationY = (slide + dragY).coerceAtLeast(0f)
+                        if (isTablet) {
+                            val s = 0.96f + 0.04f * enter.value.coerceIn(0f, 1f)
+                            scaleX = s
+                            scaleY = s
+                        }
                     }
                     .liquidGlass(shape = shape, elevated = true, surfaceAlpha = 0.96f, useBackdropBlur = false)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
-                    )
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    ),
             ) {
                 if (showHandle) {
                     Box(
@@ -243,9 +261,9 @@ fun LiquidGlassBottomSheet(
                     ) {
                         Box(
                             Modifier
-                                .size(width = 36.dp, height = 4.dp)
-                                .clip(Radius.pill)
-                                .background(colors.hairline.copy(alpha = 0.75f)),
+                                .size(width = 38.dp, height = 4.5.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(colors.hairline.copy(alpha = 0.85f)),
                         )
                     }
                 }
@@ -259,7 +277,7 @@ fun LiquidGlassBottomSheet(
 @Composable
 private fun DialogPreview() {
     BrowserTheme {
-        DialogCard("Add uBlock Origin?", {}, "Add", {}, "Cancel") {
+        DialogCard("Add uBlock Origin?", {}, "Add", {}, "Cancel", false) {
             Text("Access your data for all websites", style = BrowserTheme.type.body, color = BrowserTheme.colors.textMuted)
         }
     }

@@ -327,18 +327,20 @@ class Components(private val context: Context) {
     fun closeTab(id: String) {
         val closedBinding = groupSessionTracker.get(id)
         val closedPrivate = store.state.tabs.firstOrNull { it.id == id }?.content?.private == true
+        val wasSelected = store.state.selectedTabId == id || store.state.selectedTabId == null
+        val remaining = store.state.tabs.filterNot { it.id == id }
         groupSessionTracker.unbind(id)
         tabsUseCases.removeTab(id)
-        if (store.state.selectedTabId != null) return
+        if (!wasSelected && remaining.isNotEmpty()) return
         val aliveBindings = groupSessionTracker.bindings.value
         val next = when {
-            closedPrivate -> store.state.tabs.lastOrNull { it.content.private }
-                ?: store.state.tabs.lastOrNull { !it.content.private }
-            closedBinding != null -> store.state.tabs.lastOrNull {
+            closedPrivate -> remaining.lastOrNull { it.content.private }
+                ?: remaining.lastOrNull { !it.content.private }
+            closedBinding != null -> remaining.lastOrNull {
                 !it.content.private && aliveBindings[it.id]?.groupId == closedBinding.groupId
-            } ?: store.state.tabs.lastOrNull { !it.content.private && it.id !in aliveBindings }
-            else -> store.state.tabs.lastOrNull { !it.content.private && it.id !in aliveBindings }
-                ?: store.state.tabs.lastOrNull { !it.content.private }
+            } ?: remaining.lastOrNull { !it.content.private && it.id !in aliveBindings }
+            else -> remaining.lastOrNull { !it.content.private && it.id !in aliveBindings }
+                ?: remaining.lastOrNull { !it.content.private }
         }
         if (next != null) {
             tabsUseCases.selectTab(next.id)

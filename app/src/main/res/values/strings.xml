@@ -182,6 +182,7 @@
     <string name="tab_groups_previews">Previews</string>
     <string name="tab_groups_empty_title">Organize with Tab Groups</string>
     <string name="tab_groups_empty_body">Every tab keeps its preview permanently — even offline or after weeks without reopening.</string>
+    <string name="tab_groups_sidebar_empty">No tab groups yet.\nTap + or Import from Chrome/Edge.</string>
     <string name="tab_groups_create_btn">Create Group</string>
     <string name="tab_groups_pinch_hint">pinch to zoom</string>
     <string name="tab_groups_count_one">1 tab</string>

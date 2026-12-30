@@ -2,21 +2,27 @@ package app.simplifymy.browser.ui.component
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,9 +53,9 @@ fun Snackbar(text: String, onDone: () -> Unit, modifier: Modifier = Modifier, on
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.92f, useBackdropBlur = false)
+                .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.94f, useBackdropBlur = false)
                 .then(
                     if (onClick != null) {
                         Modifier.tactilePress(scaleDown = 0.95f) {
@@ -60,11 +66,19 @@ fun Snackbar(text: String, onDone: () -> Unit, modifier: Modifier = Modifier, on
                         Modifier
                     },
                 )
-                .padding(horizontal = 18.dp, vertical = 11.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(BrowserTheme.colors.accent),
+            )
             Text(
                 text,
-                style = BrowserTheme.type.label,
+                style = BrowserTheme.type.label.copy(fontWeight = FontWeight.Medium),
                 color = BrowserTheme.colors.text,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

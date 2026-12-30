@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -185,17 +186,17 @@ fun TabGroupsHub(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "TAB GROUPS",
+                            stringResource(R.string.tab_groups_title).uppercase(),
                             style = BrowserTheme.type.section,
                             color = BrowserTheme.colors.textMuted,
                             modifier = Modifier.weight(1f),
                         )
-                        IconAction(BrowserIcons.Import, "Import", onOpenImport, tint = BrowserTheme.colors.textMuted)
+                        IconAction(BrowserIcons.Import, stringResource(R.string.tab_groups_import), onOpenImport, tint = BrowserTheme.colors.textMuted)
                         IconAction(BrowserIcons.Settings, stringResource(R.string.action_settings), onOpenSettings, tint = BrowserTheme.colors.textMuted)
-                        IconAction(BrowserIcons.Plus, "New Group", { showCreateDialog = true }, tint = BrowserTheme.colors.accent)
+                        IconAction(BrowserIcons.Plus, stringResource(R.string.tab_groups_new), { showCreateDialog = true }, tint = BrowserTheme.colors.accent)
                     }
                     if (groups.isEmpty()) {
-                        EmptyState("No tab groups yet.\nTap + or Import from Chrome/Edge.")
+                        EmptyState(stringResource(R.string.tab_groups_sidebar_empty), icon = BrowserIcons.Folder)
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
@@ -595,30 +596,36 @@ private fun GroupFolderCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        accent.copy(alpha = if (colors.isLight) 0.08f else 0.13f),
+                        accent.copy(alpha = if (colors.isLight) 0.10f else 0.15f),
                         colors.surface,
                     ),
                 ),
             )
             .border(
-                0.85.dp,
-                if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
-                RoundedCornerShape(20.dp),
+                0.95.dp,
+                Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.White.copy(alpha = if (colors.isLight) 0.90f else 0.34f),
+                        0.45f to (if (colors.isLight) Color.Black else Color.White).copy(alpha = 0.08f),
+                        1.0f to Color.White.copy(alpha = if (colors.isLight) 0.50f else 0.16f),
+                    ),
+                ),
+                RoundedCornerShape(24.dp),
             )
             .tactileCombinedPress(scaleDown = 0.965f, onLongClick = onLongClick, onClick = onClick)
             .padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 2x2 collage of permanent saved previews
+        // 2x2 collage of permanent saved previews (concentric 24dp - 9dp = 15dp!)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.05f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(15.dp))
                 .background(colors.background.copy(alpha = if (colors.isLight) 0.55f else 0.85f)),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -634,14 +641,14 @@ private fun GroupFolderCard(
                             SavedTabPreview(
                                 previewKey = key,
                                 targetWidthPx = 240,
-                                modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)),
+                                modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)),
                             )
                         } else {
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(7.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(colors.surfaceAlt)
                                     .background(accent.copy(alpha = 0.06f)),
                             )
@@ -1890,32 +1897,48 @@ private fun GroupsEmptyCallout(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(BrowserIcons.Folder, contentDescription = null, tint = colors.accent, modifier = Modifier.size(40.dp))
-        Text("Organize with Tab Groups", style = BrowserTheme.type.title, color = colors.text)
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .liquidGlass(shape = CircleShape, elevated = false, accentTint = colors.accent, surfaceAlpha = 0.14f, useBackdropBlur = false),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(BrowserIcons.Folder, contentDescription = null, tint = colors.accent, modifier = Modifier.size(30.dp))
+        }
+        Text(stringResource(R.string.tab_groups_empty_title), style = BrowserTheme.type.title, color = colors.text)
         Text(
-            "Every tab keeps its preview permanently — even offline or after weeks without reopening.",
+            stringResource(R.string.tab_groups_empty_body),
             style = BrowserTheme.type.body,
             color = colors.textMuted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.widthIn(max = 420.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
             Box(
                 modifier = Modifier
-                    .clip(Radius.pill)
-                    .background(colors.accent)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        elevated = true,
+                        accentTint = colors.accent,
+                        variant = app.simplifymy.browser.ui.component.GlassVariant.Prominent,
+                        useBackdropBlur = false,
+                    )
                     .tactilePress(scaleDown = 0.94f, cue = FeedbackCue.WARM_CLICK, onClick = onCreateGroup)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
             ) {
-                Text("Create Group", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.tab_groups_create_btn), style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
             }
             Box(
                 modifier = Modifier
-                    .clip(Radius.pill)
-                    .background(colors.surfaceAlt)
-                    .border(1.dp, colors.hairline, Radius.pill)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        elevated = false,
+                        useBackdropBlur = false,
+                    )
                     .tactilePress(scaleDown = 0.94f, onClick = onImport)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
             ) {
-                Text("Import", style = BrowserTheme.type.label, color = colors.text, maxLines = 1, softWrap = false)
+                Text(stringResource(R.string.tab_groups_import), style = BrowserTheme.type.label, color = colors.text, maxLines = 1, softWrap = false)
             }
         }
     }

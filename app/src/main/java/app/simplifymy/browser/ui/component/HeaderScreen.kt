@@ -103,7 +103,7 @@ private fun TitleRow(
         modifier = modifier.fillMaxWidth().padding(Space.gutter),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack)
+        IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack, glass = true)
         CollapsingTitle(title, fraction, Modifier.weight(1f).padding(start = Space.base))
         actions()
     }

@@ -18,31 +18,31 @@ object Space {
 }
 
 enum class CornerStyle(val radius: Dp) {
-    Sharp(4.dp),
-    Default(12.dp),
-    Soft(16.dp),
-    Round(20.dp),
+    Sharp(6.dp),
+    Default(14.dp),
+    Soft(18.dp),
+    Round(24.dp),
     ;
 
     val label: String get() = radius.value.toInt().toString()
 }
 
 enum class MenuDensity(@StringRes val labelRes: Int, val rowHeight: Dp) {
-    Small(R.string.density_small, 38.dp),
+    Small(R.string.density_small, 39.dp),
     Medium(R.string.density_medium, 46.dp),
     Large(R.string.density_large, 54.dp),
 }
 
 object Radius {
-    val control = RoundedCornerShape(12.dp)
-    val card = RoundedCornerShape(16.dp)
-    val sheet = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val control = RoundedCornerShape(14.dp)
+    val card = RoundedCornerShape(24.dp)
+    val sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val pill = RoundedCornerShape(percent = 50)
 }
 
 object Sizes {
     val hairline = 0.75.dp
     val icon = 20.dp
-    val button = 38.dp
-    val dropdown = 42.dp
+    val button = 42.dp
+    val dropdown = 44.dp
 }

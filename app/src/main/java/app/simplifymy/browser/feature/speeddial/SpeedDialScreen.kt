@@ -14,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -57,6 +59,7 @@ import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.TabThumbnail
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
@@ -120,14 +123,21 @@ fun SpeedDialGrid(
     val context = LocalContext.current
     val drag = remember { TileDrag() }
     drag.sync(tiles)
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(columns),
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize().background(BrowserTheme.colors.background),
-        contentPadding = PaddingValues(start = Space.screen, end = Space.screen, top = topChromePadding, bottom = bottomChromePadding),
-        horizontalArrangement = Arrangement.spacedBy(Space.base),
-        verticalArrangement = Arrangement.spacedBy(Space.base, if (BrowserTheme.oneHanded) Alignment.Bottom else Alignment.Top),
+        contentAlignment = Alignment.TopCenter,
     ) {
+        val isWideTablet = maxWidth >= 600.dp
+        val effectiveCols = if (maxWidth >= 900.dp) maxOf(columns, 5) else if (isWideTablet) maxOf(columns, 4) else columns
+        val tileGap = if (isWideTablet) 14.dp else Space.base
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(effectiveCols),
+            modifier = Modifier.widthIn(max = 1080.dp).fillMaxSize(),
+            contentPadding = PaddingValues(start = Space.screen, end = Space.screen, top = topChromePadding, bottom = bottomChromePadding),
+            horizontalArrangement = Arrangement.spacedBy(tileGap),
+            verticalArrangement = Arrangement.spacedBy(tileGap, if (BrowserTheme.oneHanded) Alignment.Bottom else Alignment.Top),
+        ) {
         items(drag.order, key = { it.id }) { tile ->
             val dragging = drag.draggingId == tile.id
             TileCard(
@@ -174,12 +184,13 @@ fun SpeedDialGrid(
             }
         }
     }
+    }
 }
 
 private const val SNAPSHOT_RATIO = 0.8f
 
 @Composable
-private fun tileShape() = RoundedCornerShape(BrowserTheme.corners.radius)
+private fun tileShape() = RoundedCornerShape(BrowserTheme.corners.radius.coerceAtLeast(16.dp))
 
 private const val DRAG_SCALE = 1.06f
 
@@ -276,8 +287,8 @@ private fun TileCard(
             SpeedDialStyle.Snapshot -> SnapshotTile(tile, click)
             SpeedDialStyle.Icon -> TileBox(click) { Favicon(tile.url, size = 40.dp, discover = true) }
             SpeedDialStyle.IconAndTitle -> TileBox(click) {
-                Favicon(tile.url, size = 32.dp, discover = true)
-                TileTitle(tile.title, Modifier.padding(top = Space.base))
+                Favicon(tile.url, size = 40.dp, discover = true)
+                TileTitle(tile.title, Modifier.padding(top = 10.dp))
             }
         }
         LiquidGlassDropdownMenu(
@@ -296,8 +307,7 @@ private fun TileBox(modifier: Modifier, content: @Composable () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(tileShape())
-            .background(BrowserTheme.colors.surface)
+            .liquidGlass(shape = tileShape(), elevated = false, surfaceAlpha = 0.88f, useBackdropBlur = false)
             .then(modifier)
             .padding(Space.base),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -338,8 +348,7 @@ private fun AddTile(style: SpeedDialStyle, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(if (style == SpeedDialStyle.Snapshot) SNAPSHOT_RATIO else 1f)
-            .clip(tileShape())
-            .background(BrowserTheme.colors.surface)
+            .liquidGlass(shape = tileShape(), elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
             .tactilePress(scaleDown = 0.94f, hapticOnClick = false, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

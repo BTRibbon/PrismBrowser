@@ -34,49 +34,48 @@ enum class Contrast(@StringRes val labelRes: Int, val shift: Float) {
     High(R.string.contrast_high, 0.16f),
 }
 
-enum class Accent(val darkFill: Color, val lightFill: Color) {
-    Indigo(Color(0xFF6E8BFF), Color(0xFF4A5FE0)),
-    Amber(Color(0xFFE0A458), Color(0xFF8F5A12)),
-    Jade(Color(0xFF5FBF8F), Color(0xFF12764E)),
-    Rose(Color(0xFFD96A8B), Color(0xFFA62F55)),
-    Violet(Color(0xFFA98BFF), Color(0xFF6541D6)),
+enum class Accent(val darkFill: Color, val lightFill: Color, val darkOnAccent: Color = Color(0xFFFFFFFF)) {
+    Indigo(Color(0xFF5C82FF), Color(0xFF007AFF), Color(0xFFFFFFFF)),
+    Amber(Color(0xFFE5A44C), Color(0xFF8F5A12), Color(0xFF0B0B0C)),
+    Jade(Color(0xFF34C759), Color(0xFF1E8E4A), Color(0xFF07190E)),
+    Rose(Color(0xFFFF4F79), Color(0xFFD62B5A), Color(0xFFFFFFFF)),
+    Violet(Color(0xFF9F7BFF), Color(0xFF6B3EE8), Color(0xFFFFFFFF)),
 }
 
-private val DarkInk = Color(0xFF0B0B0C)
 private val LightInk = Color(0xFFFFFFFF)
 
 private val Dark = BrowserColors(
-    background = Color(0xFF09090B),
-    surface = Color(0xFF15161A),
-    surfaceAlt = Color(0xFF1F2026),
-    hairline = Color(0xFF2C2E36),
-    text = Color(0xFFF3F4F6),
-    textMuted = Color(0xFF9899A2),
-    textFaint = Color(0xFF6E707A),
+    background = Color(0xFF0A0A0D),
+    surface = Color(0xFF16171D),
+    surfaceAlt = Color(0xFF22242D),
+    hairline = Color(0xFF323440),
+    text = Color(0xFFF5F6FA),
+    textMuted = Color(0xFF9A9CA6),
+    textFaint = Color(0xFF70737E),
     accent = Accent.Indigo.darkFill,
-    onAccent = DarkInk,
-    danger = Color(0xFFFF7A7A),
+    onAccent = LightInk,
+    danger = Color(0xFFFF453A),
     isLight = false,
 )
 
 private val Black = Dark.copy(
     background = Color(0xFF000000),
-    surface = Color(0xFF0C0C0D),
-    surfaceAlt = Color(0xFF161618),
-    hairline = Color(0xFF232326),
+    surface = Color(0xFF0E0E11),
+    surfaceAlt = Color(0xFF1A1B20),
+    hairline = Color(0xFF26272E),
 )
 
 private val Light = BrowserColors(
-    background = Color(0xFFF2F3F7),
+    background = Color(0xFFF2F2F7),
     surface = Color(0xFFFFFFFF),
-    surfaceAlt = Color(0xFFE9EBF1),
-    hairline = Color(0xFFDCDFE7),
+    surfaceAlt = Color(0xFFE9EAEF),
+    hairline = Color(0xFFD8D9E0),
     text = Color(0xFF111216),
     textMuted = Color(0xFF5C5E68),
-    textFaint = Color(0xFF787B86),
+    textFaint = Color(0xFF7A7D88),
     accent = Accent.Indigo.lightFill,
     onAccent = LightInk,
-    danger = Color(0xFFC22B2B),
+    danger = Color(0xFFFF3B30),
     isLight = true,
 )
 
@@ -88,7 +87,9 @@ private fun Color.shifted(colors: BrowserColors, amount: Float): Color = when {
 
 fun browserColors(dark: Boolean, black: Boolean, accent: Accent, contrast: Contrast): BrowserColors {
     val base = if (!dark) Light else if (black) Black else Dark
-    val themed = base.copy(accent = if (base.isLight) accent.lightFill else accent.darkFill)
+    val accentColor = if (base.isLight) accent.lightFill else accent.darkFill
+    val onAccentColor = if (base.isLight) LightInk else accent.darkOnAccent
+    val themed = base.copy(accent = accentColor, onAccent = onAccentColor)
     return themed.copy(
         text = themed.text.shifted(themed, contrast.shift),
         textMuted = themed.textMuted.shifted(themed, contrast.shift),

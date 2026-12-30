@@ -5,10 +5,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +16,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,23 +31,36 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.theme.BrowserTheme
@@ -55,6 +70,8 @@ import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.States
 import app.simplifymy.browser.ui.theme.enterTween
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 fun IconAction(
@@ -64,86 +81,243 @@ fun IconAction(
     modifier: Modifier = Modifier,
     tint: Color = BrowserTheme.colors.text,
     enabled: Boolean = true,
+    glass: Boolean = false,
 ) {
+    val sizeDp = if (glass) 40.dp else Space.hitTarget
+    val base = modifier
+        .size(sizeDp)
+        .alpha(if (enabled) 1f else States.DISABLED)
     Box(
-        modifier = modifier
-            .size(Space.hitTarget)
-            .alpha(if (enabled) 1f else States.DISABLED)
-            .clip(Radius.control)
-            .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
+        modifier = (if (glass) {
+            base.liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.72f, useBackdropBlur = true)
+        } else {
+            base.clip(CircleShape)
+        }).tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(Sizes.icon))
     }
 }
 
+/**
+ * Apple iOS 26 Liquid Glass Pill Toggle Switch (modeled directly on WWDC25 `sheet_details.jpg`):
+ * - Track: `54.dp × 30.dp` capsule (`#34C759` or accent tint when ON, smoked glass track when OFF).
+ * - Thumb: Elongated horizontal capsule (`30.dp × 24.dp`) that stretches & transforms into a
+ *   **crystal-clear magnifying Liquid Glass droplet** (`38.dp × 27.dp`, translucent interior +
+ *   bright diagonal white Fresnel rim) while pressed or dragged horizontally!
+ */
 @Composable
 fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val colors = BrowserTheme.colors
-    val track by animateColorAsState(
-        if (checked) colors.accent else if (colors.isLight) Color.Black.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.16f),
-        enterTween(Motion.STATE),
-        label = "track",
+    val isLight = colors.isLight
+    val latestChecked by rememberUpdatedState(checked)
+    val latestOnChange by rememberUpdatedState(onCheckedChange)
+
+    val trackWidthDp = 54.dp
+    val trackHeightDp = 30.dp
+    val thumbRestW = 30.dp
+    val thumbDragW = 38.dp
+    val thumbRestH = 24.dp
+    val thumbDragH = 27.dp
+    val padDp = 3.dp
+
+    var pressing by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+
+    val effectiveChecked = if (dragging) dragFraction >= 0.5f else checked
+    val trackColor by animateColorAsState(
+        targetValue = if (effectiveChecked) {
+            if (isLight) Color(0xFF34C759) else Color(0xFF30D158)
+        } else {
+            if (isLight) Color(0xFFD6D8DE) else Color(0xFF2D303A)
+        },
+        animationSpec = enterTween(Motion.STATE),
+        label = "toggle_track",
     )
-    val knob by animateDpAsState(
-        if (checked) 21.dp else 3.dp,
-        spring(dampingRatio = 0.68f, stiffness = 520f),
-        label = "knob",
+
+    val targetW = if (pressing || dragging) thumbDragW else thumbRestW
+    val targetH = if (pressing || dragging) thumbDragH else thumbRestH
+    val thumbW by animateDpAsState(targetW, spring(dampingRatio = 0.62f, stiffness = 520f), label = "thumb_w")
+    val thumbH by animateDpAsState(targetH, spring(dampingRatio = 0.62f, stiffness = 520f), label = "thumb_h")
+    val glassAlpha by animateFloatAsState(
+        targetValue = if (pressing || dragging) 0.24f else 0.98f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        label = "thumb_glass",
     )
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 560f),
-        label = "toggle_press",
+
+    val maxTravelPx = with(density) { (trackWidthDp - thumbW - padDp * 2).toPx() }.coerceAtLeast(1f)
+    val restFraction by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 500f),
+        label = "toggle_frac",
     )
+    val activeFraction = if (dragging) dragFraction else restFraction
+
+    val trackWidthPx = with(density) { trackWidthDp.toPx() }.coerceAtLeast(1f)
+    val dragSlopPx = with(density) { 4.dp.toPx() }
+
     Box(
         modifier = modifier
-            .size(width = 46.dp, height = 28.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+            .size(width = trackWidthDp, height = trackHeightDp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .drawWithCache {
+                val outline = CircleShape.createOutline(size, layoutDirection, this)
+                val stroke = Stroke(width = 0.7.dp.toPx())
+                val rim = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = if (isLight) 0.08f else 0.30f),
+                        Color.White.copy(alpha = if (isLight) 0.25f else 0.14f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawOutline(outline, rim, style = stroke)
+                }
             }
-            .clip(Radius.pill)
-            .background(track)
-            .clickable(interactionSource = interaction, indication = null) {
-                Haptics.toggle(context, !checked)
-                onCheckedChange(!checked)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    pressing = true
+                    var didDrag = false
+                    var lastMidState = latestChecked
+                    dragFraction = if (latestChecked) 1f else 0f
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null) break
+                        if (!change.pressed) {
+                            if (didDrag) {
+                                val next = dragFraction >= 0.5f
+                                if (next != latestChecked) {
+                                    Haptics.toggle(context, next)
+                                    latestOnChange(next)
+                                }
+                            } else {
+                                val next = !latestChecked
+                                Haptics.toggle(context, next)
+                                latestOnChange(next)
+                            }
+                            break
+                        }
+                        val dx = change.position.x - startX
+                        if (!didDrag && abs(dx) > dragSlopPx) {
+                            didDrag = true
+                            dragging = true
+                        }
+                        if (didDrag) {
+                            change.consume()
+                            val f = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                            dragFraction = f
+                            val nowMid = f >= 0.5f
+                            if (nowMid != lastMidState) {
+                                lastMidState = nowMid
+                                Haptics.scrubDetent(context)
+                            }
+                        }
+                    }
+                    dragging = false
+                    pressing = false
+                }
             },
+        contentAlignment = Alignment.CenterStart,
     ) {
+        val xOffsetPx = with(density) { padDp.toPx() } + activeFraction * maxTravelPx
+        val yOffsetPx = with(density) { ((trackHeightDp - thumbH) / 2).toPx() }
+        val isDroplet = pressing || dragging
+
         Box(
-            Modifier
-                .offset(x = knob, y = 3.dp)
-                .size(22.dp)
-                .shadow(3.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.30f))
+            modifier = Modifier
+                .offset { IntOffset(xOffsetPx.roundToInt(), yOffsetPx.roundToInt()) }
+                .size(width = thumbW, height = thumbH)
+                .shadow(
+                    elevation = if (isDroplet) 8.dp else 3.5.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.36f),
+                )
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = glassAlpha),
+                            Color.White.copy(alpha = (glassAlpha - if (isDroplet) 0.14f else 0.04f).coerceAtLeast(0.08f)),
+                        ),
+                    ),
+                )
+                .drawWithCache {
+                    val outline = CircleShape.createOutline(size, layoutDirection, this)
+                    val stroke = Stroke(width = (if (isDroplet) 1.35.dp else 0.75.dp).toPx())
+                    val fresnel = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White.copy(alpha = if (isDroplet) 0.98f else 0.95f),
+                            0.42f to Color.White.copy(alpha = if (isDroplet) 0.28f else 0.35f),
+                            0.72f to Color.White.copy(alpha = if (isDroplet) 0.22f else 0.20f),
+                            1.0f to Color.White.copy(alpha = if (isDroplet) 0.88f else 0.70f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        drawOutline(outline, fresnel, style = stroke)
+                    }
+                },
         )
     }
 }
 
 @Composable
-fun TextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true) {
+fun TextButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+) {
     val context = LocalContext.current
     val colors = BrowserTheme.colors
+    val useProminent = primary || destructive
+    val tint = when {
+        destructive -> colors.danger
+        primary -> colors.accent
+        else -> null
+    }
+    val textColor = when {
+        destructive -> Color.White
+        primary -> colors.onAccent
+        else -> colors.text
+    }
     Box(
         modifier = modifier
             .sizeIn(minHeight = Sizes.button)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .clip(Radius.pill)
-            .background(if (primary) colors.accent else colors.surfaceAlt)
+            .liquidGlass(
+                shape = CircleShape,
+                elevated = false,
+                accentTint = tint,
+                variant = if (useProminent) GlassVariant.Prominent else GlassVariant.Regular,
+                useBackdropBlur = false,
+            )
             .tactilePress(enabled = enabled, scaleDown = 0.94f, hapticOnClick = false) {
                 Haptics.click(context)
                 onClick()
             }
-            .padding(horizontal = Space.toolbarInset),
+            .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            style = BrowserTheme.type.label,
-            color = if (primary) colors.onAccent else colors.text,
+            style = BrowserTheme.type.label.copy(fontWeight = if (useProminent) FontWeight.SemiBold else FontWeight.Medium),
+            color = textColor,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -161,17 +335,17 @@ fun ScreenHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Space.gutter, vertical = Space.gutter),
+            .padding(horizontal = Space.toolbarInset, vertical = Space.base),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack)
+        IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack, glass = true)
         Text(
             title,
-            style = BrowserTheme.type.title,
+            style = BrowserTheme.type.title.copy(fontWeight = FontWeight.SemiBold),
             color = BrowserTheme.colors.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = Space.base),
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
         )
         actions()
     }
@@ -223,19 +397,44 @@ fun ListRow(
 }
 
 @Composable
-fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    Box(
+fun EmptyState(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    subtitle: String? = null,
+) {
+    val colors = BrowserTheme.colors
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Space.screen, vertical = Space.section),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = Space.screen, vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .liquidGlass(shape = CircleShape, elevated = false, accentTint = colors.accent, surfaceAlpha = 0.14f, useBackdropBlur = false),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(26.dp))
+            }
+        }
         Text(
             text,
-            style = BrowserTheme.type.body,
-            color = BrowserTheme.colors.textFaint,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            style = BrowserTheme.type.body.copy(fontWeight = FontWeight.Medium),
+            color = colors.textMuted,
+            textAlign = TextAlign.Center,
         )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                style = BrowserTheme.type.meta,
+                color = colors.textFaint,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -254,13 +453,13 @@ fun <T> SegmentedPicker(
         selectedIndex = selectedIdx,
         onSelect = { _, option -> onSelect(option) },
         modifier = modifier,
-        height = 38.dp,
-        pillShape = Radius.pill,
+        height = 40.dp,
+        pillShape = CircleShape,
         useBackdropBlur = false,
     ) { option, on ->
         Text(
             label(option),
-            style = BrowserTheme.type.label,
+            style = BrowserTheme.type.label.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
             color = if (on) colors.text else colors.textMuted,
             maxLines = 1,
             softWrap = false,
@@ -317,27 +516,61 @@ fun InputField(
     onSubmit: (() -> Unit)? = null,
 ) {
     val colors = BrowserTheme.colors
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = BrowserTheme.type.body.copy(color = colors.text),
-        cursorBrush = SolidColor(colors.accent),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType,
-            imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Default,
-        ),
-        keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) colors.accent.copy(alpha = 0.72f) else colors.hairline.copy(alpha = 0.55f),
+        animationSpec = enterTween(Motion.STATE),
+        label = "input_border",
+    )
+    Row(
         modifier = modifier
             .heightIn(min = Sizes.dropdown)
-            .clip(Radius.control)
-            .background(colors.surface)
-            .padding(horizontal = Space.toolbarInset, vertical = Space.base),
-        decorationBox = { field ->
-            Box(contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) Text(placeholder, style = BrowserTheme.type.body, color = colors.textFaint, maxLines = 1)
-                field()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (colors.isLight) Color.White.copy(alpha = 0.88f) else colors.surface)
+            .border(if (focused) 1.3.dp else 0.75.dp, borderColor, RoundedCornerShape(16.dp))
+            .padding(start = 14.dp, end = if (value.isNotEmpty()) 6.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = BrowserTheme.type.body.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.accent),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboardType,
+                imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Default,
+            ),
+            keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 10.dp)
+                .onFocusChanged { focused = it.isFocused },
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, style = BrowserTheme.type.body, color = colors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            },
+        )
+        if (value.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .tactilePress(scaleDown = 0.85f) { onValueChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(colors.textFaint.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(BrowserIcons.Close, contentDescription = null, tint = colors.text, modifier = Modifier.size(11.dp))
+                }
             }
-        },
-    )
+        }
+    }
 }

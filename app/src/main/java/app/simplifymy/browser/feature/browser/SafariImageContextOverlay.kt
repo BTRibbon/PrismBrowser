@@ -364,8 +364,13 @@ fun SafariImageContextOverlay(
         val dragScale = (1f - (abs(dragOffsetY) / 900f)).coerceIn(0.92f, 1f)
 
         val cardBg = if (colors.isLight) Color(0xFFF6F7FA) else Color(0xFF181920)
-        val borderCol = if (colors.isLight) Color.Black.copy(alpha = 0.08f * p.coerceIn(0f, 1f))
-        else Color.White.copy(alpha = 0.22f * p.coerceIn(0f, 1f))
+        val borderBrush = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color.White.copy(alpha = (if (colors.isLight) 0.90f else 0.44f) * p.coerceIn(0f, 1f)),
+                0.42f to Color.White.copy(alpha = (if (colors.isLight) 0.14f else 0.08f) * p.coerceIn(0f, 1f)),
+                1.0f to Color.White.copy(alpha = (if (colors.isLight) 0.56f else 0.24f) * p.coerceIn(0f, 1f)),
+            ),
+        )
 
         // 1. Lifted Hero Preview Card
         Box(
@@ -386,7 +391,7 @@ fun SafariImageContextOverlay(
                 )
                 .clip(cardShape)
                 .background(cardBg)
-                .border(0.75.dp, borderCol, cardShape)
+                .border(0.9.dp, borderBrush, cardShape)
                 .pointerInput(request.id) {
                     detectVerticalDragGestures(
                         onDragEnd = {
@@ -494,13 +499,19 @@ fun SafariImageContextOverlay(
                     alpha = (mp * dragFade).coerceIn(0f, 1f)
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 }
-                .shadow(22.dp, RoundedCornerShape(18.dp), clip = false)
-                .clip(RoundedCornerShape(18.dp))
+                .shadow(24.dp, RoundedCornerShape(22.dp), clip = false)
+                .clip(RoundedCornerShape(22.dp))
                 .background(platterBg)
                 .border(
-                    0.75.dp,
-                    if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.16f),
-                    RoundedCornerShape(18.dp),
+                    0.95.dp,
+                    Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White.copy(alpha = if (colors.isLight) 0.92f else 0.44f),
+                            0.45f to Color.White.copy(alpha = if (colors.isLight) 0.18f else 0.06f),
+                            1.0f to Color.White.copy(alpha = if (colors.isLight) 0.55f else 0.22f),
+                        ),
+                    ),
+                    RoundedCornerShape(22.dp),
                 ),
         ) {
             actions.forEachIndexed { idx, item ->

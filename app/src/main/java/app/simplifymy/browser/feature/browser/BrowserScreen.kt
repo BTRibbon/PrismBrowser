@@ -1529,7 +1529,7 @@ private fun BrowserChrome(
     LaunchedEffect(editing) { if (!editing) viewModel.setQuery("") }
 
     // Wire real scroll tracking for Hide Toolbar on Scroll
-    val activeScrollHide = hideOnScroll && !state.speedDial && !editing && !effectiveFullScreen && state.pageError == null
+    val activeScrollHide = hideOnScroll && state.url.isNotEmpty() && !state.speedDial && !editing && !effectiveFullScreen && state.pageError == null
     LaunchedEffect(activeScrollHide, state.url) {
         pageView.scrollHideEnabled = activeScrollHide
         pageView.resetVisible()
@@ -1734,7 +1734,7 @@ private fun BrowserChrome(
                 ) {
                     if (stripTop) strip()
                     if (top) toolbar()
-                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline))
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                 }
             }
             if (hasBottomChrome && visibleFraction > 0.005f) {
@@ -1749,7 +1749,7 @@ private fun BrowserChrome(
                         }
                         .background(bg),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline))
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                     if (!top) toolbar()
                     if (stripBottom) strip()
                     if (bottomNavBar) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
@@ -107,17 +108,24 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
                 modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
             ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
         }
-        LazyColumn(Modifier.weight(1f).then(if (oneHanded) Modifier else Modifier.navigationBarsPadding())) {
+        LazyColumn(
+            Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .align(Alignment.CenterHorizontally)
+                .weight(1f)
+                .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding()),
+        ) {
             if (!searching) {
                 item { SectionHeader(stringResource(R.string.addons_installed)) }
-                if (state.installed.isEmpty()) item { EmptyState(stringResource(R.string.addons_empty)) }
+                if (state.installed.isEmpty()) item { EmptyState(stringResource(R.string.addons_empty), icon = BrowserIcons.Extensions) }
                 items(state.installed, key = { "i" + it.id }) { addon -> InstalledRow(addon, actions) }
             }
             item { SectionHeader(stringResource(if (searching) R.string.addons_results else R.string.addons_recommended)) }
             when {
-                state.failed -> item { EmptyState(stringResource(R.string.addons_error)) }
+                state.failed -> item { EmptyState(stringResource(R.string.addons_error), icon = BrowserIcons.Unreachable) }
                 state.loading && state.results.isEmpty() -> item { EmptyState("…") }
-                state.results.isEmpty() -> item { EmptyState(stringResource(R.string.library_empty)) }
+                state.results.isEmpty() -> item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Search) }
             }
             items(state.results, key = { "r" + it.guid }) { addon ->
                 AmoRow(addon, installed = addon.guid in state.installedIds, busy = addon.guid in state.busy) { actions.install(addon) }
