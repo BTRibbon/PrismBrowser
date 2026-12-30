@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import mozilla.components.concept.engine.webextension.MessageHandler
@@ -54,6 +56,25 @@ class MangaTranslatorController(
 
     private val _status = MutableStateFlow<MangaTranslatorStatus>(MangaTranslatorStatus.Idle)
     val status: StateFlow<MangaTranslatorStatus> = _status.asStateFlow()
+
+    private val _translationLog = MutableStateFlow<List<MangaTranslationLogEntry>>(emptyList())
+    val translationLog: StateFlow<List<MangaTranslationLogEntry>> = _translationLog.asStateFlow()
+
+    fun clearTranslationLog() {
+        _translationLog.value = emptyList()
+    }
+
+    private fun recordLog(entry: MangaTranslationLogEntry) {
+        val current = _translationLog.value
+        _translationLog.value = (listOf(entry) + current).take(20)
+    }
+
+    private fun shortPageLabel(imageKey: String): String {
+        val base = imageKey.substringBefore('?').substringAfterLast('/').ifBlank { imageKey }
+        return if (base.length <= 18) base else "${base.take(8)}…${base.takeLast(6)}"
+    }
+
+    private val llmRequestMutex = Mutex()
 
     val serverState: StateFlow<LocalLlamaServerManager.ServerRunState> = localLlama.runState
 
@@ -541,6 +562,20 @@ class MangaTranslatorController(
                 Log.i(TAG, "CACHE HIT key=$imageKey (${cached.size / 1024}KB) prefetch=$isPrefetch")
                 if (!isPrefetch) {
                     _status.value = MangaTranslatorStatus.Ready(0, 0L, "Cache")
+                    recordLog(
+                        MangaTranslationLogEntry(
+                            timestampMs = System.currentTimeMillis(),
+                            pageLabel = shortPageLabel(imageKey),
+                            engine = "Cache",
+                            ocrEngine = "Cache",
+                            clusterCount = 0,
+                            ocrMs = 0L,
+                            translateMs = 0L,
+                            renderMs = 0L,
+                            totalMs = 0L,
+                            isPrefetch = false,
+                        ),
+                    )
                 }
                 replyTranslated(requestId, tabId, imageKey, cached, 0, 0L, "Cache")
                 return
@@ -783,24 +818,26 @@ class MangaTranslatorController(
             val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
 
             val tTrStart = System.currentTimeMillis()
-            val batch = translator.translateBatch(
-                clusters = clusters,
-                targetLang = s.mangaTargetLang,
-                engineMode = s.mangaEngineMode,
-                geminiApiKey = s.mangaGeminiApiKey,
-                geminiModel = s.mangaGeminiModel,
-                customEndpoint = s.mangaCustomEndpoint,
-                customModel = s.mangaCustomModel,
-                pageBitmap = bitmap,
-                storyContextPrompt = ctxPrompt,
-                useVisionContext = s.mangaVisionContext,
-                onDeviceModel = s.mangaOnDeviceModel,
-                onDeviceUseVision = s.mangaOnDeviceVision,
-                pronounStyle = s.mangaPronounStyle,
-                wantContextUpdate = s.mangaCrossPageContext,
-                preferPcWhenOnline = s.mangaPreferPcWhenOnline,
-                onStatus = { st -> if (!isPrefetch) _status.value = st },
-            )
+            val batch = llmRequestMutex.withLock {
+                translator.translateBatch(
+                    clusters = clusters,
+                    targetLang = s.mangaTargetLang,
+                    engineMode = s.mangaEngineMode,
+                    geminiApiKey = s.mangaGeminiApiKey,
+                    geminiModel = s.mangaGeminiModel,
+                    customEndpoint = s.mangaCustomEndpoint,
+                    customModel = s.mangaCustomModel,
+                    pageBitmap = bitmap,
+                    storyContextPrompt = ctxPrompt,
+                    useVisionContext = s.mangaVisionContext,
+                    onDeviceModel = s.mangaOnDeviceModel,
+                    onDeviceUseVision = s.mangaOnDeviceVision,
+                    pronounStyle = s.mangaPronounStyle,
+                    wantContextUpdate = s.mangaCrossPageContext,
+                    preferPcWhenOnline = s.mangaPreferPcWhenOnline,
+                    onStatus = { st -> if (!isPrefetch) _status.value = st },
+                )
+            }
             val tTrEnd = System.currentTimeMillis()
 
             if (s.mangaCrossPageContext && batch.contextUpdate != null) {
@@ -856,13 +893,31 @@ class MangaTranslatorController(
             val tRenEnd = System.currentTimeMillis()
 
             pageCache.put(cacheKey, webpBytes)
+            val ocrMs = tOcrEnd - tOcrStart
+            val trMs = tTrEnd - tTrStart
+            val renMs = tRenEnd - tRenStart
             val totalMs = tRenEnd - t0
+            recordLog(
+                MangaTranslationLogEntry(
+                    timestampMs = tRenEnd,
+                    pageLabel = shortPageLabel(imageKey),
+                    engine = batch.usedEngine,
+                    ocrEngine = ocrPage.engineName,
+                    clusterCount = translatedItems.size,
+                    ocrMs = ocrMs,
+                    translateMs = trMs,
+                    renderMs = renMs,
+                    totalMs = totalMs,
+                    isPrefetch = isPrefetch,
+                    fallbackNote = batch.fallbackNote,
+                ),
+            )
             Log.i(
                 TAG,
                 "DONE $imageKey clusters=${translatedItems.size} (extra=$recoveredCount) prefetch=$isPrefetch " +
                     "ocrEngine=${ocrPage.engineName} engine=${batch.usedEngine} ctx=${ctxPrompt.isNotEmpty()} " +
-                    "ocr=${tOcrEnd - tOcrStart}ms tr=${tTrEnd - tTrStart}ms ren=${tRenEnd - tRenStart}ms " +
-                    "total=${totalMs}ms size=${webpBytes.size / 1024}KB",
+                    "ocr=${ocrMs}ms tr=${trMs}ms ren=${renMs}ms total=${totalMs}ms size=${webpBytes.size / 1024}KB" +
+                    (batch.fallbackNote?.let { " fallback='$it'" } ?: ""),
             )
             return TranslatedPayload(webpBytes, translatedItems.size, totalMs, batch.usedEngine)
         } finally {

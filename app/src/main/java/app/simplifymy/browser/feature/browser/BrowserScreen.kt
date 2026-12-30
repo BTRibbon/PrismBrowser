@@ -1687,9 +1687,9 @@ private fun BrowserChrome(
         // Unobtrusive Manga Translator status pill (auto-hides shortly after Ready so artwork stays 100% clear)
         var showReadyPill by remember { mutableStateOf(false) }
         LaunchedEffect(mangaStatus, mangaTranslateEnabled) {
-            if (mangaTranslateEnabled && mangaStatus is MangaTranslatorStatus.Ready && mangaStatus.clusterCount > 0) {
+            if (mangaTranslateEnabled && mangaStatus is MangaTranslatorStatus.Ready) {
                 showReadyPill = true
-                kotlinx.coroutines.delay(2_200L)
+                kotlinx.coroutines.delay(3_500L)
                 showReadyPill = false
             } else {
                 showReadyPill = false
@@ -1699,14 +1699,17 @@ private fun BrowserChrome(
             is MangaTranslatorStatus.Translating -> stringResource(R.string.manga_status_translating)
             is MangaTranslatorStatus.DownloadingModel -> stringResource(R.string.manga_status_downloading)
             is MangaTranslatorStatus.Ready -> if (showReadyPill) {
+                val eng = mangaStatus.usedEngine
+                    .replace(" Uncensored", "")
+                    .replace(" (Kuromoji)", "")
+                    .trim()
                 when {
-                    mangaStatus.elapsedMs == 0L -> stringResource(R.string.manga_status_ready_instant)
-                    mangaStatus.elapsedMs >= 1000L -> stringResource(
-                        R.string.manga_status_ready_sec,
-                        mangaStatus.clusterCount,
-                        mangaStatus.elapsedMs / 1000f,
-                    )
-                    else -> stringResource(R.string.manga_status_ready, mangaStatus.clusterCount, mangaStatus.elapsedMs)
+                    mangaStatus.elapsedMs == 0L -> "Cache · tức thì"
+                    mangaStatus.elapsedMs >= 1000L -> {
+                        val sec = String.format(java.util.Locale.US, "%.1fs", mangaStatus.elapsedMs / 1000f)
+                        "$eng · ${mangaStatus.clusterCount} khung ($sec)"
+                    }
+                    else -> "$eng · ${mangaStatus.clusterCount} khung (${mangaStatus.elapsedMs}ms)"
                 }
             } else null
             is MangaTranslatorStatus.Error -> stringResource(R.string.manga_status_error)

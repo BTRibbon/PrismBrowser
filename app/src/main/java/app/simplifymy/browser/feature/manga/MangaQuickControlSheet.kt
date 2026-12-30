@@ -22,7 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +68,8 @@ fun MangaQuickControlSheet(
     val settings by context.components.currentSettings.collectAsStateWithLifecycle()
     val pcState by context.components.pcAiDiscovery.state.collectAsStateWithLifecycle()
     val serverState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
+    val translationLog by context.components.mangaTranslator.translationLog.collectAsStateWithLifecycle()
+    var expandLog by remember { mutableStateOf(false) }
 
     BrowserDialog(
         title = stringResource(R.string.manga_quick_title),
@@ -366,6 +371,136 @@ fun MangaQuickControlSheet(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            // 7. Recent Translation Log (shows EXACT engine, timing breakdown & any PC fallback!)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Lịch sử dịch (${translationLog.size})",
+                        style = BrowserTheme.type.label,
+                        color = colors.text,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (translationLog.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (translationLog.size > 6) {
+                                Text(
+                                    if (expandLog) "Thu gọn" else "Xem hết",
+                                    style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.accent,
+                                    modifier = Modifier.tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
+                                        Haptics.tick(context)
+                                        expandLog = !expandLog
+                                    },
+                                )
+                            }
+                            Text(
+                                "Xoá",
+                                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textMuted,
+                                modifier = Modifier.tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
+                                    Haptics.tick(context)
+                                    context.components.mangaTranslator.clearTranslationLog()
+                                },
+                            )
+                        }
+                    }
+                }
+                if (translationLog.isEmpty()) {
+                    Text(
+                        "Chưa có lượt dịch nào trong phiên này.",
+                        style = BrowserTheme.type.meta,
+                        color = colors.textMuted,
+                    )
+                } else {
+                    val shown = if (expandLog) translationLog else translationLog.take(6)
+                    shown.forEach { entry ->
+                        val badgeColor = when {
+                            entry.engine.startsWith("PC") -> Color(0xFF22C55E)
+                            entry.engine.contains("Romaji", true) -> Color(0xFFF59E0B)
+                            entry.engine.equals("Cache", true) -> colors.textFaint
+                            else -> colors.accent
+                        }
+                        val fmtTime: (Long) -> String = { ms ->
+                            if (ms >= 1000L) String.format(java.util.Locale.US, "%.1fs", ms / 1000f) else "${ms}ms"
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.background.copy(alpha = 0.7f))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(badgeColor.copy(alpha = 0.18f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        entry.engine.replace(" Uncensored", ""),
+                                        style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                        color = badgeColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                                Text(
+                                    if (entry.isPrefetch) "${entry.pageLabel} · trước" else entry.pageLabel,
+                                    style = BrowserTheme.type.meta,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    fmtTime(entry.totalMs),
+                                    style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.text,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                            if (entry.clusterCount > 0) {
+                                Text(
+                                    "${entry.clusterCount} khung · OCR ${fmtTime(entry.ocrMs)} · AI ${fmtTime(entry.translateMs)} · Vẽ ${fmtTime(entry.renderMs)}",
+                                    style = BrowserTheme.type.meta,
+                                    color = colors.textFaint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            entry.fallbackNote?.let { note ->
+                                Text(
+                                    "⚠ $note",
+                                    style = BrowserTheme.type.meta,
+                                    color = Color(0xFFF59E0B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

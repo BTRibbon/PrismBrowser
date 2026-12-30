@@ -74,12 +74,13 @@ class MangaTextTranslator(
         }
 
         // Priority -1: Dynamic PC GPU AI Server (RTX 5060 via Start-PrismMangaPC.bat!)
+        var pcFallbackNote: String? = null
         val tryPc = engineMode == MangaEngineMode.PcLocal ||
             (engineMode == MangaEngineMode.Auto && preferPcWhenOnline)
         if (tryPc) {
             val pcReady = pcAiDiscovery?.activeReady()
             if (pcReady != null) {
-                // Default to ultra-fast Fast Pipe text mode on PC (~1–2s/page on RTX 5060, zero vision VRAM spill)
+                // Default to ultra-fast Fast Pipe text mode on PC (~2–3.5s/page on RTX 5060, zero vision VRAM spill)
                 val pcResult = runCatching {
                     translateWithOpenAiCompatible(
                         clusters = clusters,
@@ -93,6 +94,7 @@ class MangaTextTranslator(
                         pageHeight = pageBitmap?.height ?: 1000,
                         pronounStyle = pronounStyle,
                         wantContextUpdate = wantContextUpdate,
+                        fastPipeReadTimeoutMs = if (engineMode == MangaEngineMode.Auto) 28_000 else 60_000,
                     )
                 }
                 if (pcResult.isSuccess) {
@@ -101,8 +103,11 @@ class MangaTextTranslator(
                         val shortModel = pcReady.modelName.substringAfterLast('/').take(22)
                         return TranslationBatchResult(parsed.translations, "PC · $shortModel", parsed.extraBubbles, parsed.contextUpdate)
                     }
+                    pcFallbackNote = "PC trả về rỗng → fallback"
                 } else {
-                    Log.w(TAG, "PC GPU AI failed (${pcResult.exceptionOrNull()?.message}), falling back if Auto")
+                    val errMsg = pcResult.exceptionOrNull()?.message?.take(36) ?: "timeout"
+                    pcFallbackNote = "PC lỗi ($errMsg) → fallback"
+                    Log.w(TAG, "PC GPU AI failed ($errMsg), falling back if Auto")
                     if (engineMode == MangaEngineMode.PcLocal) {
                         throw pcResult.exceptionOrNull() ?: IllegalStateException("PC AI failed")
                     }
@@ -155,7 +160,7 @@ class MangaTextTranslator(
                         onDeviceModel == MangaOnDeviceModel.Gemma4_E2B_Uncensored -> "Gemma4 E2B Uncensored"
                         else -> "Qwen3.5 Uncensored"
                     }
-                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
+                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate, pcFallbackNote)
                 }
             } else {
                 Log.w(TAG, "On-device Qwen3.5 failed (${onDeviceResult.exceptionOrNull()?.message})")
@@ -195,7 +200,7 @@ class MangaTextTranslator(
                 val parsed = localResult.getOrThrow()
                 if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
                     val tag = if (annotatedBase64 != null) "Local VLM" else "Local AI"
-                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
+                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate, pcFallbackNote)
                 }
             } else {
                 Log.w(TAG, "Local AI failed (${localResult.exceptionOrNull()?.message}), falling back if Auto")
@@ -222,7 +227,7 @@ class MangaTextTranslator(
             if (aiResult.isSuccess) {
                 val parsed = aiResult.getOrThrow()
                 if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
-                    return TranslationBatchResult(parsed.translations, geminiModel.apiModel, parsed.extraBubbles, parsed.contextUpdate)
+                    return TranslationBatchResult(parsed.translations, geminiModel.apiModel, parsed.extraBubbles, parsed.contextUpdate, pcFallbackNote)
                 }
             } else {
                 Log.w(TAG, "Gemini failed (${aiResult.exceptionOrNull()?.message}), falling back if Auto")
@@ -235,7 +240,7 @@ class MangaTextTranslator(
         // Priority 3: On-device ML Kit Offline
         if (clusters.isEmpty()) return TranslationBatchResult(emptyMap(), "None")
         val offlineMap = translateWithMlKit(clusters, targetLang, onStatus)
-        return TranslationBatchResult(offlineMap, "ML Kit Offline")
+        return TranslationBatchResult(offlineMap, "ML Kit Offline", fallbackNote = pcFallbackNote)
     }
 
     internal data class ParsedVlmPayload(
@@ -330,6 +335,7 @@ class MangaTextTranslator(
         pageHeight: Int = 1000,
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
         wantContextUpdate: Boolean = true,
+        fastPipeReadTimeoutMs: Int = 60_000,
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
         val headers = LinkedHashMap<String, String>()
@@ -383,7 +389,7 @@ class MangaTextTranslator(
                 body,
                 headers,
                 connectTimeoutMs = 10_000,
-                readTimeoutMs = 75_000,
+                readTimeoutMs = if (isOnDevice) 75_000 else fastPipeReadTimeoutMs,
             )
             if (resp.first !in 200..299) {
                 throw IllegalStateException("Local AI HTTP ${resp.first}: ${resp.second.take(240)}")

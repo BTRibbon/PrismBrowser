@@ -130,6 +130,21 @@ data class TranslationBatchResult(
     val usedEngine: String,
     val extraBubbles: List<ExtraDetectedBubble> = emptyList(),
     val contextUpdate: StoryContextUpdate? = null,
+    val fallbackNote: String? = null,
+)
+
+data class MangaTranslationLogEntry(
+    val timestampMs: Long,
+    val pageLabel: String,
+    val engine: String,
+    val ocrEngine: String,
+    val clusterCount: Int,
+    val ocrMs: Long,
+    val translateMs: Long,
+    val renderMs: Long,
+    val totalMs: Long,
+    val isPrefetch: Boolean,
+    val fallbackNote: String? = null,
 )
 
 sealed interface MangaTranslatorStatus {
