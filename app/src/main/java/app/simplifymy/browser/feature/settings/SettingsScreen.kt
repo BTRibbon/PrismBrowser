@@ -389,6 +389,12 @@ fun SettingsContent(
                         hint = stringResource(R.string.setting_adblock_hint),
                     )
                     ToggleSetting(
+                        stringResource(R.string.setting_global_dns_1111),
+                        settings.globalDns1111Enabled,
+                        { update { setGlobalDns1111Enabled(it) } },
+                        hint = stringResource(R.string.setting_global_dns_1111_hint),
+                    )
+                    ToggleSetting(
                         stringResource(R.string.setting_search_suggestions),
                         settings.searchSuggestions,
                         { update { setSearchSuggestions(it) } },
@@ -403,6 +409,12 @@ fun SettingsContent(
                         settings.mangaTranslateEnabled,
                         { update { setMangaTranslateEnabled(it) } },
                         hint = stringResource(R.string.setting_manga_enable_hint),
+                    )
+                    ToggleSetting(
+                        stringResource(R.string.manga_prefer_pc),
+                        settings.mangaPreferPcWhenOnline,
+                        { update { setMangaPreferPcWhenOnline(it) } },
+                        hint = stringResource(R.string.manga_pc_offline_hint),
                     )
                     PickerSetting(stringResource(R.string.setting_manga_target_lang)) {
                         SegmentedPicker(

@@ -276,6 +276,11 @@ fun TabGroupsHub(
                             onPinCurrentViewTab = onPinCurrentViewForSavedTab,
                             onRefreshSinglePreview = viewModel::startHydrateSingle,
                             onResetAutoPreview = viewModel::resetPreviewToAuto,
+                            onRewriteUrls = { selIds, oldP, newP, rehydrate ->
+                                viewModel.rewriteTabsUrlPrefix(currentGroup.id, selIds, oldP, newP, rehydrate) { count ->
+                                    onNotice("Đã đổi URL cho $count thẻ" + if (rehydrate && count > 0) " · đang tải preview mới" else "")
+                                }
+                            },
                             onNotice = onNotice,
                         )
                     } else {
@@ -359,6 +364,11 @@ fun TabGroupsHub(
                     onPinCurrentViewTab = onPinCurrentViewForSavedTab,
                     onRefreshSinglePreview = viewModel::startHydrateSingle,
                     onResetAutoPreview = viewModel::resetPreviewToAuto,
+                    onRewriteUrls = { selIds, oldP, newP, rehydrate ->
+                        viewModel.rewriteTabsUrlPrefix(currentGroup.id, selIds, oldP, newP, rehydrate) { count ->
+                            onNotice("Đã đổi URL cho $count thẻ" + if (rehydrate && count > 0) " · đang tải preview mới" else "")
+                        }
+                    },
                     onNotice = onNotice,
                 )
             } else {
@@ -748,6 +758,7 @@ private fun TabGroupDetailContent(
     onPinCurrentViewTab: (SavedTabEntity) -> Unit,
     onRefreshSinglePreview: (SavedTabEntity) -> Unit,
     onResetAutoPreview: (String) -> Unit,
+    onRewriteUrls: (Set<String>?, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onNotice: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -766,6 +777,8 @@ private fun TabGroupDetailContent(
     var activeTabMenu by remember { mutableStateOf<SavedTabInGroup?>(null) }
     var renamingTab by remember { mutableStateOf<SavedTabEntity?>(null) }
     var targetIdsForPicker by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showRewriteDialog by remember { mutableStateOf(false) }
+    var rewriteTargetIds by remember { mutableStateOf<Set<String>?>(null) }
 
     BackHandler(enabled = multiSelect || searching || showBackButton) {
         when {
@@ -891,6 +904,13 @@ private fun TabGroupDetailContent(
                             onDismissRequest = { showOverflow = false },
                         ) {
                             MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
+                            if (tabs.isNotEmpty()) {
+                                MenuRow(stringResource(R.string.rewrite_url_menu), {
+                                    showOverflow = false
+                                    rewriteTargetIds = null
+                                    showRewriteDialog = true
+                                }, icon = BrowserIcons.Edit)
+                            }
                             MenuRow(stringResource(R.string.tab_groups_import), { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
                             MenuRow(stringResource(R.string.tab_groups_edit), { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
                             if (tabs.isNotEmpty()) {
@@ -1254,6 +1274,13 @@ private fun TabGroupDetailContent(
                                     selectedIds = emptySet()
                                     if (chosen.isNotEmpty()) onHydrateSelected(chosen)
                                 }, icon = BrowserIcons.Photo)
+                                MenuRow(stringResource(R.string.rewrite_url_menu), {
+                                    val ids = selectedIds
+                                    showBulkMore = false
+                                    selectedIds = emptySet()
+                                    rewriteTargetIds = ids
+                                    showRewriteDialog = true
+                                }, icon = BrowserIcons.Edit)
                                 if (selectedIds.size == 1) {
                                     val single = tabs.firstOrNull { it.tab.id == selectedIds.first() }
                                     if (single != null) {
@@ -1396,6 +1423,89 @@ private fun TabGroupDetailContent(
             )
         }
     }
+
+    if (showRewriteDialog) {
+        val candidates = remember(tabs, rewriteTargetIds) {
+            val sel = rewriteTargetIds
+            if (sel.isNullOrEmpty()) tabs.map { it.tab } else tabs.filter { it.tab.id in sel }.map { it.tab }
+        }
+        val suggestedOld = remember(candidates) {
+            app.simplifymy.browser.core.tabgroups.UrlPrefixRewriter.mostCommonHost(candidates.map { it.url })
+        }
+        var oldPrefix by remember(showRewriteDialog) { mutableStateOf(suggestedOld) }
+        var newPrefix by remember(showRewriteDialog) { mutableStateOf("") }
+        var rehydrate by remember(showRewriteDialog) { mutableStateOf(true) }
+        val matchCount = remember(candidates, oldPrefix, newPrefix) {
+            if (oldPrefix.isBlank() || newPrefix.isBlank()) {
+                if (oldPrefix.isBlank()) 0
+                else candidates.count {
+                    app.simplifymy.browser.core.tabgroups.UrlPrefixRewriter.rewriteUrlPrefix(it.url, oldPrefix, "__check__.invalid") != null
+                }
+            } else {
+                candidates.count {
+                    app.simplifymy.browser.core.tabgroups.UrlPrefixRewriter.rewriteUrlPrefix(it.url, oldPrefix, newPrefix) != null
+                }
+            }
+        }
+        BrowserDialog(
+            title = stringResource(R.string.rewrite_url_title),
+            onDismiss = { showRewriteDialog = false },
+            confirmLabel = stringResource(R.string.rewrite_url_apply),
+            onConfirm = {
+                if (matchCount > 0 && oldPrefix.isNotBlank() && newPrefix.isNotBlank()) {
+                    Haptics.click(context)
+                    onRewriteUrls(rewriteTargetIds, oldPrefix.trim(), newPrefix.trim(), rehydrate)
+                    showRewriteDialog = false
+                }
+            },
+            dismissLabel = stringResource(R.string.action_cancel),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.rewrite_url_desc),
+                    style = BrowserTheme.type.meta,
+                    color = colors.textMuted,
+                )
+                InputField(
+                    value = oldPrefix,
+                    onValueChange = { oldPrefix = it },
+                    placeholder = stringResource(R.string.rewrite_url_old_hint),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                InputField(
+                    value = newPrefix,
+                    onValueChange = { newPrefix = it },
+                    placeholder = stringResource(R.string.rewrite_url_new_hint),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    stringResource(R.string.rewrite_url_match_count, matchCount, candidates.size),
+                    style = BrowserTheme.type.meta,
+                    color = if (matchCount > 0) colors.accent else colors.textMuted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .tactilePress(scaleDown = 0.97f) { rehydrate = !rehydrate }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.rewrite_url_rehydrate),
+                        style = BrowserTheme.type.label,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Checkbox(checked = rehydrate)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1465,7 +1575,13 @@ private fun SavedTabGridCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 16.dp)
+    val shape = RoundedCornerShape(
+        when {
+            columns == 1 -> 20.dp
+            columns >= 6 -> 6.dp
+            else -> 16.dp
+        },
+    )
     val locked = item.tab.parsedPreviewMode.isCustomLocked
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(item.tab.previewKey) { arrayOfNulls<Bitmap>(1) }
@@ -1481,7 +1597,13 @@ private fun SavedTabGridCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
+                .aspectRatio(
+                    when {
+                        columns == 1 -> 1.18f
+                        columns >= 6 -> 0.78f
+                        else -> 0.8f
+                    },
+                )
                 .onGloballyPositioned {
                     val b = it.boundsInRoot()
                     cardBoundsRef[0] = b
@@ -1562,17 +1684,17 @@ private fun SavedTabGridCard(
         }
         if (columns <= 3) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = if (columns == 1) 8.dp else 6.dp, start = 2.dp, end = 2.dp, bottom = if (columns == 1) 4.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Favicon(item.tab.url, size = 15.dp)
+                Favicon(item.tab.url, size = if (columns == 1) 18.dp else 15.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
                         item.tab.title.ifBlank { item.tab.domain },
-                        style = BrowserTheme.type.label,
+                        style = if (columns == 1) BrowserTheme.type.title else BrowserTheme.type.label,
                         color = colors.text,
-                        maxLines = 1,
+                        maxLines = if (columns == 1) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(

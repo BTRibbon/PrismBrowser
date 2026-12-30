@@ -336,9 +336,11 @@
     <string name="manga_pronoun_toi_cau">Tôi / Cậu (Neutral · Action)</string>
     <string name="manga_lang_vi">Tiếng Việt</string>
     <string name="manga_lang_en">English</string>
+    <string name="manga_lang_romaji">Romaji ⚡</string>
     <string name="setting_manga_engine">Translation engine</string>
     <string name="setting_manga_engine_mode">Active engine</string>
     <string name="manga_engine_auto">Auto</string>
+    <string name="manga_engine_pc">PC GPU (LAN)</string>
     <string name="manga_engine_on_device">On-Device Uncensored AI</string>
     <string name="manga_engine_gemini">Gemini AI</string>
     <string name="manga_engine_offline">Offline</string>
@@ -418,6 +420,48 @@
     <string name="manga_reader_waiting_first_page">Translating first page…</string>
     <string name="manga_reader_translating_more">Translating more in background (%1$d/%2$d)…</string>
     <string name="manga_reader_empty">No translated pages yet</string>
+    <string name="manga_reader_ai_stop">AI ● Tap to stop</string>
+    <string name="manga_reader_ai_off_short">AI 0 MB</string>
+    <string name="manga_reader_page_subrange">Page %1$d (%2$d/%3$d)</string>
+    <!-- DNS / WARP 1.1.1.1 -->
+    <string name="dns_mode_default">Default</string>
+    <string name="dns_mode_1111">DNS 1.1.1.1</string>
+    <string name="dns_mode_warp">WARP 1.1.1.1</string>
+    <!-- Domain / URL prefix rewrite -->
+    <string name="rewrite_url_menu">Change domain / URL prefix…</string>
+    <string name="rewrite_url_title">Rewrite domain / URL prefix</string>
+    <string name="rewrite_url_desc">Replaces the host or starting path of matching tabs (e.g. youtube.com → somethingelse.net) and optionally refreshes previews.</string>
+    <string name="rewrite_url_old_hint">Old domain or URL prefix</string>
+    <string name="rewrite_url_new_hint">New domain or URL prefix</string>
+    <string name="rewrite_url_match_count">Matches %1$d / %2$d tabs</string>
+    <string name="rewrite_url_rehydrate">Clear old preview &amp; fetch new</string>
+    <string name="rewrite_url_apply">Apply</string>
+    <!-- Safari Long-Press Image Menu -->
+    <string name="img_menu_download">Save Image</string>
+    <string name="img_menu_copy">Copy Image</string>
+    <string name="img_menu_copy_link">Copy Image Link</string>
+    <string name="img_menu_open_new_tab">Open in New Tab</string>
+    <string name="img_menu_share">Share Image</string>
+    <string name="img_menu_translate_manga">Translate Manga</string>
+    <string name="img_menu_saved_toast">Saved %1$s to Pictures/PrismBrowser</string>
+    <string name="menu_site_dns_warp">1.1.1.1 / WARP for this site</string>
+    <string name="site_dns_dialog_title">Network for %1$s</string>
+    <string name="warp_not_active_pill">WARP 1.1.1.1 is off · Open app</string>
+    <string name="setting_global_dns_1111">Built-in DNS 1.1.1.1 (DoH)</string>
+    <string name="setting_global_dns_1111_hint">Encrypts DNS globally via Cloudflare 1.1.1.1 (or set per-site in Menu)</string>
+    <string name="manga_quick_title">Manga Translate Options</string>
+    <string name="manga_pc_ready_title">PC Ready · %1$s (%2$dms)</string>
+    <string name="manga_pc_checking">Scanning for PC GPU server…</string>
+    <string name="manga_pc_offline_title">PC GPU server offline</string>
+    <string name="manga_pc_offline_hint">Run Start-PrismMangaPC.bat on PC for 1-click GPU boost</string>
+    <string name="manga_pc_rescan">Scan</string>
+    <string name="manga_prefer_pc">Auto-use PC GPU when online</string>
+    <string name="manga_quick_unload_btn">Stop AI</string>
+    <string name="manga_reader_clean_mode">Clean Reading Mode</string>
+    <string name="manga_reader_continue_translate">Continue translating pages…</string>
+    <string name="manga_reader_retranslate_menu">Re-translate to another language…</string>
+    <string name="manga_reader_open_source">Open original webpage</string>
+    <string name="action_done">Done</string>
     <string name="manga_batch_inspect_failed">Could not inspect pages on this site</string>
     <string name="manga_status_error">Translation error</string>
 </resources>

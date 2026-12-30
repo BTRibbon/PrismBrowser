@@ -1,7 +1,7 @@
 package app.simplifymy.browser.core.tabgroups
 
 object PinchGridMath {
-    const val MIN_COLUMNS = 2
+    const val MIN_COLUMNS = 1
     const val MAX_COLUMNS = 8
 
     // Pinching out (zoom > 1) shows fewer, larger cards (e.g. 4 -> 3 -> 2).
@@ -32,7 +32,8 @@ object PinchGridMath {
             raw <= 200 -> 180
             raw <= 340 -> 320
             raw <= 520 -> 480
-            else -> 720
+            raw <= 780 -> 720
+            else -> 960
         }
     }
 }

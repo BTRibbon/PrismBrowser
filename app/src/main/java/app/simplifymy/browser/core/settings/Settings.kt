@@ -41,9 +41,16 @@ enum class TabStripPosition(@StringRes val labelRes: Int) {
     Hidden(R.string.position_hidden),
 }
 
+enum class SiteNetworkMode(@StringRes val labelRes: Int) {
+    Default(R.string.dns_mode_default),
+    Dns1111(R.string.dns_mode_1111),
+    Warp1111(R.string.dns_mode_warp),
+}
+
 enum class MangaTargetLang(val code: String, @StringRes val labelRes: Int) {
     Vietnamese("vi", R.string.manga_lang_vi),
     English("en", R.string.manga_lang_en),
+    Romaji("romaji", R.string.manga_lang_romaji),
 }
 
 enum class MangaPronounStyle(@StringRes val labelRes: Int) {
@@ -56,6 +63,7 @@ enum class MangaPronounStyle(@StringRes val labelRes: Int) {
 
 enum class MangaEngineMode(@StringRes val labelRes: Int) {
     Auto(R.string.manga_engine_auto),
+    PcLocal(R.string.manga_engine_pc),
     OnDevice(R.string.manga_engine_on_device),
     Gemini(R.string.manga_engine_gemini),
     Offline(R.string.manga_engine_offline),
@@ -120,6 +128,9 @@ data class BrowserSettings(
     val mangaCrossPageContext: Boolean = true,
     val mangaOnDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Gemma4_E2B_Uncensored,
     val mangaOnDeviceVision: Boolean = false,
+    val mangaPreferPcWhenOnline: Boolean = true,
+    val globalDns1111Enabled: Boolean = false,
+    val siteNetworkRulesJson: String = "{}",
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -168,6 +179,9 @@ private object Keys {
     val mangaCrossPageContext = booleanPreferencesKey("manga_cross_page_context")
     val mangaOnDeviceModel = stringPreferencesKey("manga_ondevice_model")
     val mangaOnDeviceVision = booleanPreferencesKey("manga_ondevice_vision")
+    val mangaPreferPcWhenOnline = booleanPreferencesKey("manga_prefer_pc_when_online")
+    val globalDns1111Enabled = booleanPreferencesKey("global_dns_1111_enabled")
+    val siteNetworkRulesJson = stringPreferencesKey("site_network_rules_json")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
     val mangaV29DefaultMigrated = booleanPreferencesKey("manga_v29_gemma4_migrated")
@@ -199,7 +213,7 @@ class SettingsRepository(private val context: Context) {
             toolbarPosition = p.enum(Keys.toolbarPosition, defaults.toolbarPosition),
             tabStripPosition = stripPos,
             switcherBarPosition = p.enum(Keys.switcherBarPosition, defaults.switcherBarPosition),
-            generalTabsColumns = (p[Keys.generalTabsColumns] ?: defaults.generalTabsColumns).coerceIn(2, 8),
+            generalTabsColumns = (p[Keys.generalTabsColumns] ?: defaults.generalTabsColumns).coerceIn(1, 8),
             bottomNavBar = p[Keys.bottomNavBar] ?: defaults.bottomNavBar,
             menuDensity = p.enum(Keys.menuDensity, defaults.menuDensity),
             oneHanded = p[Keys.oneHanded] ?: defaults.oneHanded,
@@ -232,6 +246,9 @@ class SettingsRepository(private val context: Context) {
             mangaCrossPageContext = p[Keys.mangaCrossPageContext] ?: defaults.mangaCrossPageContext,
             mangaOnDeviceModel = p.enum(Keys.mangaOnDeviceModel, defaults.mangaOnDeviceModel),
             mangaOnDeviceVision = p[Keys.mangaOnDeviceVision] ?: defaults.mangaOnDeviceVision,
+            mangaPreferPcWhenOnline = p[Keys.mangaPreferPcWhenOnline] ?: defaults.mangaPreferPcWhenOnline,
+            globalDns1111Enabled = p[Keys.globalDns1111Enabled] ?: defaults.globalDns1111Enabled,
+            siteNetworkRulesJson = p[Keys.siteNetworkRulesJson] ?: defaults.siteNetworkRulesJson,
         )
     }
 
@@ -272,7 +289,7 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setBottomNavBar(value: Boolean) = put(Keys.bottomNavBar, value)
     suspend fun setSwitcherBarPosition(value: ToolbarPosition) = put(Keys.switcherBarPosition, value)
-    suspend fun setGeneralTabsColumns(value: Int) = put(Keys.generalTabsColumns, value.coerceIn(2, 8))
+    suspend fun setGeneralTabsColumns(value: Int) = put(Keys.generalTabsColumns, value.coerceIn(1, 8))
     suspend fun setMenuDensity(value: MenuDensity) = put(Keys.menuDensity, value)
     suspend fun setOneHanded(value: Boolean) = put(Keys.oneHanded, value)
     suspend fun setSpeedDialStyle(value: SpeedDialStyle) = put(Keys.speedDialStyle, value)
@@ -304,6 +321,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMangaCrossPageContext(value: Boolean) = put(Keys.mangaCrossPageContext, value)
     suspend fun setMangaOnDeviceModel(value: MangaOnDeviceModel) = put(Keys.mangaOnDeviceModel, value)
     suspend fun setMangaOnDeviceVision(value: Boolean) = put(Keys.mangaOnDeviceVision, value)
+    suspend fun setMangaPreferPcWhenOnline(value: Boolean) = put(Keys.mangaPreferPcWhenOnline, value)
+    suspend fun setGlobalDns1111Enabled(value: Boolean) = put(Keys.globalDns1111Enabled, value)
+    suspend fun setSiteNetworkRulesJson(value: String) = put(Keys.siteNetworkRulesJson, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

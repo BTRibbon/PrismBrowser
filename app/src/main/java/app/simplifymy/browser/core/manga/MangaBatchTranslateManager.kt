@@ -134,6 +134,8 @@ class MangaBatchTranslateManager(
                     fromPage = fromP,
                     toPage = toP,
                     totalTarget = total,
+                    totalSourcePages = request.chapterInfo.totalPages.coerceAtLeast(toP),
+                    sourceImageUrls = if (request.chapterInfo.mode == "multi_img") request.chapterInfo.images else emptyList(),
                 )
 
                 val chapterUrl = TranslatedChapterStore.chapterUrl(chapterId)
@@ -265,6 +267,216 @@ class MangaBatchTranslateManager(
                 Log.e(TAG, "Batch failed: ${e.message}", e)
                 chapterStore.markStatus(chapterId, "error")
                 _progress.value = _progress.value.copy(active = false, error = e.message ?: "Lỗi dịch hàng loạt")
+            }
+        }
+    }
+
+    /**
+     * Continues translating additional pages (e.g. page 5..42) and appends them straight into
+     * the existing offline chapter inside its Tab Group.
+     */
+    fun continueChapter(
+        chapterId: String,
+        fromPage: Int,
+        toPage: Int,
+        targetLangOverride: MangaTargetLang? = null,
+    ) {
+        val meta = chapterStore.loadMeta(chapterId) ?: return
+        batchJob?.cancel()
+        pausedFlag.set(false)
+
+        val baseSettings = settingsProvider()
+        val chosenLang = targetLangOverride
+            ?: MangaTargetLang.entries.find { it.code == meta.targetLang }
+            ?: baseSettings.mangaTargetLang
+        val effectiveSettings = baseSettings.copy(mangaTargetLang = chosenLang)
+        val fromP = fromPage.coerceAtLeast(1)
+        val toP = toPage.coerceAtLeast(fromP)
+        val totalAdd = (toP - fromP + 1).coerceAtLeast(1)
+        val defaultMs = if (chosenLang == MangaTargetLang.Romaji) 2_500L else DEFAULT_AVG_PAGE_MS
+
+        _progress.value = BatchTranslateProgress(
+            active = true,
+            paused = false,
+            chapterId = chapterId,
+            title = meta.title,
+            groupName = "",
+            completed = 0,
+            total = totalAdd,
+            currentPage = fromP,
+            estimatedRemainingMs = totalAdd * defaultMs,
+            avgPageMs = defaultMs,
+        )
+
+        batchJob = scope.launch(Dispatchers.Default) {
+            var completedCount = 0
+            try {
+                chapterStore.markStatus(chapterId, "running")
+                val newFrom = minOf(meta.fromPage, fromP)
+                val newTo = maxOf(meta.toPage, toP)
+                val newTotal = maxOf(meta.totalTarget, (meta.pages.map { it.pageNumber }.toSet() + (fromP..toP).toSet()).size)
+                chapterStore.updateChapterLanguageAndRange(chapterId, chosenLang.code, newFrom, newTo, newTotal)
+                withContext(Dispatchers.Main) { MangaBatchTranslateService.startSafely(context) }
+
+                var rollingAvgMs = defaultMs
+                var nextHtmlUrl: String? = meta.sourceUrl
+                for (pageNum in fromP..toP) {
+                    while (pausedFlag.get()) delay(350)
+                    val remaining = (toP - pageNum + 1).coerceAtLeast(1)
+                    _progress.value = _progress.value.copy(
+                        currentPage = pageNum,
+                        estimatedRemainingMs = rollingAvgMs * remaining,
+                        avgPageMs = rollingAvgMs,
+                    )
+                    val pageStart = System.currentTimeMillis()
+                    val imgUrl: String?
+                    val refererUrl: String
+                    if (meta.sourceImageUrls.size >= pageNum) {
+                        imgUrl = meta.sourceImageUrls[pageNum - 1]
+                        refererUrl = meta.sourceUrl
+                    } else {
+                        val candidate = inferPageUrl(meta.sourceUrl, meta.fromPage, pageNum) ?: nextHtmlUrl
+                        if (candidate.isNullOrBlank()) break
+                        refererUrl = candidate
+                        val html = translatorController.fetchHtml(candidate, meta.sourceUrl) ?: continue
+                        imgUrl = extractMainImageUrlFromHtml(html, candidate)
+                        nextHtmlUrl = extractNextPageUrlFromHtml(html, candidate)
+                    }
+                    if (imgUrl.isNullOrBlank()) continue
+                    val bmp = translatorController.fetchImageBitmap(imgUrl, refererUrl) ?: continue
+                    try {
+                        val res = translatorController.translateBitmapDirect(
+                            bitmap = bmp,
+                            imageKey = imgUrl,
+                            referer = refererUrl,
+                            s = effectiveSettings,
+                        )
+                        chapterStore.appendPage(
+                            chapterId = chapterId,
+                            pageNumber = pageNum,
+                            origWebp = res.originalWebp,
+                            transWebp = res.translatedWebp ?: res.originalWebp,
+                            width = res.width,
+                            height = res.height,
+                        )
+                        completedCount++
+                        val dt = (System.currentTimeMillis() - pageStart).coerceIn(800L, 120_000L)
+                        rollingAvgMs = if (completedCount == 1) dt else ((rollingAvgMs * 0.55) + (dt * 0.45)).toLong()
+                        _progress.value = _progress.value.copy(
+                            completed = completedCount,
+                            estimatedRemainingMs = rollingAvgMs * (toP - pageNum).coerceAtLeast(0),
+                            avgPageMs = rollingAvgMs,
+                        )
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                chapterStore.markStatus(chapterId, "done")
+                val ev = BatchCompletionEvent(chapterId, meta.title, "", completedCount)
+                _progress.value = BatchTranslateProgress()
+                _completionNotice.tryEmit(ev)
+                withContext(Dispatchers.Main) {
+                    MangaBatchTranslateService.notifyCompleted(context, chapterId, meta.title, "Chapter", completedCount)
+                }
+                Log.i(TAG, "Continue DONE chapter=$chapterId added=$completedCount/$totalAdd")
+            } catch (_: CancellationException) {
+                chapterStore.markStatus(chapterId, "cancelled")
+                _progress.value = BatchTranslateProgress()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Continue failed: ${e.message}", e)
+                chapterStore.markStatus(chapterId, "error")
+                _progress.value = _progress.value.copy(active = false, error = e.message ?: "Lỗi dịch tiếp")
+            }
+        }
+    }
+
+    /**
+     * Re-translates all saved offline pages in [chapterId] directly from `orig_XXXX.webp`
+     * into [newTargetLang] (`vi` / `en` / `romaji`) without re-downloading images from the web.
+     */
+    fun retranslateChapter(
+        chapterId: String,
+        newTargetLang: MangaTargetLang,
+    ) {
+        val meta = chapterStore.loadMeta(chapterId) ?: return
+        if (meta.pages.isEmpty()) return
+        batchJob?.cancel()
+        pausedFlag.set(false)
+
+        val effectiveSettings = settingsProvider().copy(mangaTargetLang = newTargetLang)
+        val total = meta.pages.size
+        val defaultMs = if (newTargetLang == MangaTargetLang.Romaji) 2_200L else DEFAULT_AVG_PAGE_MS
+
+        _progress.value = BatchTranslateProgress(
+            active = true,
+            paused = false,
+            chapterId = chapterId,
+            title = meta.title,
+            groupName = newTargetLang.code.uppercase(),
+            completed = 0,
+            total = total,
+            currentPage = meta.pages.first().pageNumber,
+            estimatedRemainingMs = total * defaultMs,
+            avgPageMs = defaultMs,
+        )
+
+        batchJob = scope.launch(Dispatchers.Default) {
+            var completedCount = 0
+            try {
+                chapterStore.markStatus(chapterId, "running")
+                chapterStore.updateChapterLanguageAndRange(chapterId, targetLang = newTargetLang.code)
+                withContext(Dispatchers.Main) { MangaBatchTranslateService.startSafely(context) }
+
+                var rollingAvgMs = defaultMs
+                meta.pages.forEachIndexed { idx, page ->
+                    while (pausedFlag.get()) delay(350)
+                    _progress.value = _progress.value.copy(
+                        currentPage = page.pageNumber,
+                        estimatedRemainingMs = rollingAvgMs * (total - idx).coerceAtLeast(1),
+                        avgPageMs = rollingAvgMs,
+                    )
+                    val pageStart = System.currentTimeMillis()
+                    val origFile = chapterStore.pageFile(chapterId, page.origFile)
+                    val bmp = BitmapFactory.decodeFile(origFile.absolutePath) ?: return@forEachIndexed
+                    try {
+                        val res = translatorController.translateBitmapDirect(
+                            bitmap = bmp,
+                            imageKey = "${chapterId}_p${page.pageNumber}_${newTargetLang.code}",
+                            referer = meta.sourceUrl,
+                            s = effectiveSettings,
+                        )
+                        chapterStore.replaceTranslatedPage(
+                            chapterId = chapterId,
+                            pageNumber = page.pageNumber,
+                            transWebp = res.translatedWebp ?: res.originalWebp,
+                        )
+                        completedCount++
+                        val dt = (System.currentTimeMillis() - pageStart).coerceIn(500L, 120_000L)
+                        rollingAvgMs = if (completedCount == 1) dt else ((rollingAvgMs * 0.55) + (dt * 0.45)).toLong()
+                        _progress.value = _progress.value.copy(
+                            completed = completedCount,
+                            estimatedRemainingMs = rollingAvgMs * (total - idx - 1).coerceAtLeast(0),
+                            avgPageMs = rollingAvgMs,
+                        )
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+                chapterStore.markStatus(chapterId, "done")
+                val ev = BatchCompletionEvent(chapterId, meta.title, newTargetLang.code.uppercase(), completedCount)
+                _progress.value = BatchTranslateProgress()
+                _completionNotice.tryEmit(ev)
+                withContext(Dispatchers.Main) {
+                    MangaBatchTranslateService.notifyCompleted(context, chapterId, meta.title, newTargetLang.code.uppercase(), completedCount)
+                }
+                Log.i(TAG, "Retranslate DONE chapter=$chapterId lang=${newTargetLang.code} pages=$completedCount/$total")
+            } catch (_: CancellationException) {
+                chapterStore.markStatus(chapterId, "cancelled")
+                _progress.value = BatchTranslateProgress()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Retranslate failed: ${e.message}", e)
+                chapterStore.markStatus(chapterId, "error")
+                _progress.value = _progress.value.copy(active = false, error = e.message ?: "Lỗi dịch lại")
             }
         }
     }

@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "name": "Prism Safari Image Menu",
+  "version": "1.0.0",
+  "description": "Native iOS Safari style long-press image pop-up menu with download, copy, share, and hitomi.la support.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "prism-image-menu@btr.com",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

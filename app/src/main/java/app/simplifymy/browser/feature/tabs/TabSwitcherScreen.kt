@@ -838,7 +838,13 @@ private fun TabCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 16.dp)
+    val shape = RoundedCornerShape(
+        when {
+            columns == 1 -> 20.dp
+            columns >= 6 -> 6.dp
+            else -> 16.dp
+        },
+    )
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(tab.id) { arrayOfNulls<Bitmap>(1) }
     Column(
@@ -850,7 +856,13 @@ private fun TabCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (columns >= 6) 0.78f else 0.8f)
+                .aspectRatio(
+                    when {
+                        columns == 1 -> 1.18f
+                        columns >= 6 -> 0.78f
+                        else -> 0.8f
+                    },
+                )
                 .onGloballyPositioned {
                     val b = it.boundsInRoot()
                     cardBoundsRef[0] = b
@@ -900,14 +912,14 @@ private fun TabCard(
         if (columns <= 3) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = if (columns == 1) 8.dp else 6.dp, bottom = if (columns == 1) 4.dp else 0.dp),
             ) {
                 Favicon(tab.url.takeUnless { tab.speedDial }.orEmpty(), bitmap = tab.icon, private = tab.private)
                 Text(
                     tabTitle(tab),
-                    style = BrowserTheme.type.label,
+                    style = if (columns == 1) BrowserTheme.type.title else BrowserTheme.type.label,
                     color = colors.text,
-                    maxLines = 1,
+                    maxLines = if (columns == 1) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                 )

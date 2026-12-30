@@ -23,6 +23,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.manga.LocalLlamaServerManager
+import app.simplifymy.browser.core.manga.PcAiConnectionState
+import app.simplifymy.browser.core.settings.SiteNetworkMode
 import app.simplifymy.browser.ui.component.BitmapImage
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.IconAction
@@ -40,8 +42,10 @@ class MenuActions(
     val pinPreview: () -> Unit,
     val toggleAdBlock: (Boolean) -> Unit,
     val toggleMangaTranslate: (Boolean) -> Unit = {},
+    val openMangaQuickSheet: () -> Unit = {},
     val openBatchMangaTranslate: () -> Unit = {},
     val unloadMangaAi: () -> Unit = {},
+    val openSiteDnsPicker: () -> Unit = {},
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
@@ -63,6 +67,8 @@ fun BrowserMenu(
     immersiveMode: Boolean = false,
     mangaTranslateEnabled: Boolean = false,
     mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
+    pcAiState: PcAiConnectionState = PcAiConnectionState.Offline,
+    siteNetworkMode: SiteNetworkMode = SiteNetworkMode.Default,
 ) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
@@ -114,11 +120,28 @@ fun BrowserMenu(
                 checked = adBlockEnabled,
             )
             MenuRow(
+                label = stringResource(R.string.menu_site_dns_warp),
+                onClick = run(actions.openSiteDnsPicker),
+                icon = BrowserIcons.Secure,
+                value = when (siteNetworkMode) {
+                    SiteNetworkMode.Default -> null
+                    SiteNetworkMode.Dns1111 -> "1.1.1.1"
+                    SiteNetworkMode.Warp1111 -> "WARP"
+                },
+                enabled = page,
+            )
+            MenuRow(
                 label = stringResource(R.string.menu_manga_translate),
                 onClick = run { actions.toggleMangaTranslate(!mangaTranslateEnabled) },
                 icon = BrowserIcons.Translate,
                 enabled = page,
                 checked = mangaTranslateEnabled,
+            )
+            MenuRow(
+                label = stringResource(R.string.manga_quick_title),
+                onClick = run(actions.openMangaQuickSheet),
+                icon = BrowserIcons.Settings,
+                value = if (pcAiState is PcAiConnectionState.Ready) "PC ●" else null,
             )
             MenuRow(
                 label = stringResource(R.string.menu_manga_batch_translate),

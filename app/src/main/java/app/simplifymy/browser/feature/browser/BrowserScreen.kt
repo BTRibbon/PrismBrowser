@@ -96,10 +96,15 @@ import app.simplifymy.browser.core.manga.BatchTranslateRequest
 import app.simplifymy.browser.core.manga.LocalLlamaServerManager
 import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.manga.MangaTranslatorStatus
+import app.simplifymy.browser.core.manga.PcAiConnectionState
 import app.simplifymy.browser.core.manga.TranslatedChapterStore
+import app.simplifymy.browser.core.network.SiteDnsWarpManager
 import app.simplifymy.browser.core.previews.PreviewHydrator
+import app.simplifymy.browser.core.settings.SiteNetworkMode
 import app.simplifymy.browser.feature.manga.BatchMangaTranslateSheet
+import app.simplifymy.browser.feature.manga.MangaQuickControlSheet
 import app.simplifymy.browser.feature.manga.TranslatedMangaReaderScreen
+import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
@@ -188,10 +193,30 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val context = LocalContext.current
     val mangaStatus by context.components.mangaTranslator.status.collectAsStateWithLifecycle()
     val mangaServerState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
+    val pcAiState by context.components.pcAiDiscovery.state.collectAsStateWithLifecycle()
+    val imageContextRequest by context.components.imageContextMenu.activeRequest.collectAsStateWithLifecycle()
     val batchProgress by context.components.mangaBatchTranslator.progress.collectAsStateWithLifecycle()
     val pendingOpenChapter by context.components.pendingOpenMangaChapterId.collectAsStateWithLifecycle()
     var activeMangaChapterId by remember { mutableStateOf<String?>(null) }
+    var readerControlsVisible by remember { mutableStateOf(true) }
+    var showMangaQuickSheet by remember { mutableStateOf(false) }
+    var showSiteDnsPicker by remember { mutableStateOf(false) }
+    var dismissedWarpPillHost by remember { mutableStateOf<String?>(null) }
     var batchSheetInfo by remember { mutableStateOf<MangaTranslatorController.ChapterInspectInfo?>(null) }
+
+    val activeSiteNetworkMode = remember(state.url, settings.globalDns1111Enabled, settings.siteNetworkRulesJson) {
+        SiteDnsWarpManager.applyRuntimeDns(
+            runtime = context.components.runtime,
+            activeUrl = state.url,
+            globalDns1111 = settings.globalDns1111Enabled,
+            rulesJson = settings.siteNetworkRulesJson,
+        )
+    }
+    LaunchedEffect(Unit) {
+        context.components.mangaTranslator.openQuickSheetEvent.collect {
+            showMangaQuickSheet = true
+        }
+    }
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
@@ -608,6 +633,14 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             }
             notice = Notice(context.getString(R.string.manga_toast_ai_unloaded))
         },
+        openMangaQuickSheet = {
+            Haptics.click(context)
+            showMangaQuickSheet = true
+        },
+        openSiteDnsPicker = {
+            Haptics.click(context)
+            showSiteDnsPicker = true
+        },
         openBatchMangaTranslate = {
             Haptics.click(context)
             scope.launch {
@@ -677,8 +710,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val bgNow = BrowserTheme.colors.background
         SideEffect { currentBgColor = bgNow }
         SystemBars(
-            hideStatusBar = overlay == Overlay.None && (settings.hideStatusBar || manualImmersive),
-            hideNavBar = overlay == Overlay.None && manualImmersive,
+            hideStatusBar = (overlay == Overlay.None && (settings.hideStatusBar || manualImmersive)) ||
+                (activeMangaChapterId != null && !readerControlsVisible),
+            hideNavBar = (overlay == Overlay.None && manualImmersive) ||
+                (activeMangaChapterId != null && !readerControlsVisible),
             webFullScreen = state.fullScreen,
         )
         Box(Modifier.fillMaxSize()) {
@@ -698,6 +733,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 mangaTranslateEnabled = settings.mangaTranslateEnabled,
                 mangaStatus = mangaStatus,
                 mangaServerState = mangaServerState,
+                pcAiState = pcAiState,
+                siteNetworkMode = activeSiteNetworkMode,
                 blockedCount = blockedCount,
                 progress = { progress.value },
                 extensionActions = { extensionActions.value },
@@ -1141,10 +1178,166 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             activeMangaChapterId?.let { chId ->
                 TranslatedMangaReaderScreen(
                     chapterId = chId,
+                    onControlsVisibleChanged = { readerControlsVisible = it },
+                    onOpenQuickSettings = { showMangaQuickSheet = true },
+                    onOpenSourceUrl = { srcUrl ->
+                        readerControlsVisible = true
+                        activeMangaChapterId = null
+                        overlay = Overlay.None
+                        viewModel.open(srcUrl)
+                    },
                     onBack = {
+                        readerControlsVisible = true
                         activeMangaChapterId = null
                         overlay = Overlay.Groups
                     },
+                )
+            }
+
+            // Dismissible WARP 1.1.1.1 status pill when current site requires WARP and VPN isn't active
+            val curHost = remember(state.url) { SiteDnsWarpManager.normalizeHost(state.url) }
+            if (overlay == Overlay.None && activeMangaChapterId == null &&
+                activeSiteNetworkMode == SiteNetworkMode.Warp1111 &&
+                curHost.isNotEmpty() && dismissedWarpPillHost != curHost &&
+                !SiteDnsWarpManager.isSystemVpnActive(context)
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 72.dp, start = 16.dp, end = 16.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.92f, useBackdropBlur = false)
+                        .tactilePress(scaleDown = 0.95f) {
+                            Haptics.click(context)
+                            SiteDnsWarpManager.launchCloudflareWarp(context)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(BrowserIcons.Secure, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                    Text(
+                        text = stringResource(R.string.warp_not_active_pill),
+                        style = BrowserTheme.type.meta,
+                        color = BrowserTheme.colors.text,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Icon(
+                        BrowserIcons.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = BrowserTheme.colors.textMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .tactilePress(scaleDown = 0.85f) { dismissedWarpPillHost = curHost },
+                    )
+                }
+            }
+
+            if (showMangaQuickSheet) {
+                MangaQuickControlSheet(
+                    showBatchAction = activeMangaChapterId == null && state.url.isNotBlank(),
+                    onStartBatch = {
+                        scope.launch {
+                            val info = context.components.mangaTranslator.inspectActiveChapter()
+                            if (info != null && info.pageUrl.isNotBlank()) {
+                                batchSheetInfo = info
+                            } else {
+                                notice = Notice(context.getString(R.string.manga_batch_inspect_failed))
+                            }
+                        }
+                    },
+                    onDismiss = { showMangaQuickSheet = false },
+                )
+            }
+
+            if (showSiteDnsPicker && state.url.isNotBlank()) {
+                val hostLabel = SiteDnsWarpManager.normalizeHost(state.url)
+                BrowserDialog(
+                    title = stringResource(R.string.site_dns_dialog_title, hostLabel),
+                    onDismiss = { showSiteDnsPicker = false },
+                    confirmLabel = stringResource(R.string.action_done),
+                    onConfirm = { showSiteDnsPicker = false },
+                ) {
+                    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        SiteNetworkMode.entries.forEach { mode ->
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .liquidGlass(
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                        elevated = false,
+                                        surfaceAlpha = if (activeSiteNetworkMode == mode) 0.25f else 0.7f,
+                                        useBackdropBlur = false,
+                                    )
+                                    .tactilePress(scaleDown = 0.96f) {
+                                        Haptics.click(context)
+                                        val nextJson = SiteDnsWarpManager.withRule(settings.siteNetworkRulesJson, hostLabel, mode)
+                                        scope.launch { context.components.settings.setSiteNetworkRulesJson(nextJson) }
+                                        showSiteDnsPicker = false
+                                        if (mode == SiteNetworkMode.Warp1111 && !SiteDnsWarpManager.isSystemVpnActive(context)) {
+                                            SiteDnsWarpManager.launchCloudflareWarp(context)
+                                        }
+                                        notice = Notice("$hostLabel → ${context.getString(mode.labelRes)}")
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    stringResource(mode.labelRes),
+                                    style = BrowserTheme.type.body,
+                                    color = BrowserTheme.colors.text,
+                                )
+                                if (activeSiteNetworkMode == mode) {
+                                    Text("✓", style = BrowserTheme.type.label, color = BrowserTheme.colors.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            imageContextRequest?.let { req ->
+                SafariImageContextOverlay(
+                    request = req,
+                    pageBounds = pageBoundsRef[0],
+                    onDownload = {
+                        scope.launch {
+                            val res = context.components.imageContextMenu.downloadImageToGallery(req)
+                            res.onSuccess { fileName ->
+                                Haptics.success(context)
+                                notice = Notice(context.getString(R.string.img_menu_saved_toast, fileName))
+                            }.onFailure { err ->
+                                notice = Notice("Lỗi tải ảnh: ${err.message}")
+                            }
+                        }
+                    },
+                    onCopyImage = {
+                        scope.launch {
+                            val ok = context.components.imageContextMenu.copyImageToClipboard(req)
+                            notice = Notice(if (ok) context.getString(R.string.image_copied) else "Không sao chép được ảnh")
+                        }
+                    },
+                    onCopyLink = {
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Image URL", req.imageUrl))
+                        Haptics.tick(context)
+                        notice = Notice("Đã sao chép liên kết ảnh")
+                    },
+                    onOpenNewTab = {
+                        context.components.tabsUseCases.addTab(req.imageUrl, selectTab = true)
+                    },
+                    onShare = {
+                        scope.launch { context.components.imageContextMenu.shareImage(req) }
+                    },
+                    onTranslateManga = {
+                        scope.launch {
+                            context.components.settings.setMangaTranslateEnabled(true)
+                            notice = Notice(context.getString(R.string.manga_toast_enabled))
+                        }
+                    },
+                    onDismiss = { context.components.imageContextMenu.dismiss() },
                 )
             }
 
@@ -1175,6 +1368,8 @@ private fun BrowserChrome(
     mangaTranslateEnabled: Boolean = false,
     mangaStatus: MangaTranslatorStatus = MangaTranslatorStatus.Idle,
     mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
+    pcAiState: PcAiConnectionState = PcAiConnectionState.Offline,
+    siteNetworkMode: SiteNetworkMode = SiteNetworkMode.Default,
     blockedCount: Int,
     progress: () -> Float,
     extensionActions: () -> List<ExtensionAction>,
@@ -1241,6 +1436,8 @@ private fun BrowserChrome(
                     immersiveMode = immersiveMode,
                     mangaTranslateEnabled = mangaTranslateEnabled,
                     mangaServerState = mangaServerState,
+                    pcAiState = pcAiState,
+                    siteNetworkMode = siteNetworkMode,
                 )
             },
             splitNavBar = bottomNavBar,

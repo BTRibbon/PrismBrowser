@@ -1,7 +1,11 @@
 package app.simplifymy.browser.feature.tabgroups
 
 import android.graphics.Bitmap
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -109,17 +113,45 @@ fun OffscreenPreviewRenderer(
         hydrator.finishLiveRenderQueue()
     }
 
-    Box(modifier = modifier.size(width = 360.dp, height = 600.dp).alpha(0f)) {
+    // Place completely off-screen (GeckoView's hardware SurfaceView ignores alpha(0f) and can punch over active content!)
+    Box(
+        modifier = modifier
+            .size(width = 360.dp, height = 600.dp)
+            .offset(x = (-4000).dp, y = (-4000).dp)
+            .alpha(0f),
+    ) {
         AndroidView(
             factory = {
                 engineView.asView().apply {
+                    translationX = -10_000f
+                    translationY = -10_000f
                     isClickable = false
                     isFocusable = false
                     isFocusableInTouchMode = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    setOnTouchListener { _, _ -> false }
+                    demoteSurfaceViews(this)
                 }
+            },
+            update = { view ->
+                view.translationX = -10_000f
+                view.translationY = -10_000f
+                demoteSurfaceViews(view)
             },
             modifier = Modifier.size(width = 360.dp, height = 600.dp),
         )
+    }
+}
+
+private fun demoteSurfaceViews(view: View) {
+    if (view is SurfaceView) {
+        view.setZOrderOnTop(false)
+        view.setZOrderMediaOverlay(false)
+    }
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) {
+            demoteSurfaceViews(view.getChildAt(i))
+        }
     }
 }
 

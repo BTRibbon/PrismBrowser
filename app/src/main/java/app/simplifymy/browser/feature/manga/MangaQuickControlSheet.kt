@@ -1,0 +1,391 @@
+package app.simplifymy.browser.feature.manga
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.simplifymy.browser.R
+import app.simplifymy.browser.components
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
+import app.simplifymy.browser.core.manga.PcAiConnectionState
+import app.simplifymy.browser.core.settings.MangaEngineMode
+import app.simplifymy.browser.core.settings.MangaPronounStyle
+import app.simplifymy.browser.core.settings.MangaTargetLang
+import app.simplifymy.browser.ui.component.BrowserDialog
+import app.simplifymy.browser.ui.component.BrowserIcons
+import app.simplifymy.browser.ui.component.Haptics
+import app.simplifymy.browser.ui.component.Toggle
+import app.simplifymy.browser.ui.component.tactilePress
+import app.simplifymy.browser.ui.theme.BrowserTheme
+import kotlinx.coroutines.launch
+
+/**
+ * Instant Manga control center accessible from live web pages (`⚙` floating button / BrowserMenu)
+ * AND inside TranslatedMangaReaderScreen — zero digging into Settings required!
+ */
+@Composable
+fun MangaQuickControlSheet(
+    showBatchAction: Boolean = false,
+    onStartBatch: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = BrowserTheme.colors
+    val settingsRepo = context.components.settings
+    val settings by context.components.currentSettings.collectAsStateWithLifecycle()
+    val pcState by context.components.pcAiDiscovery.state.collectAsStateWithLifecycle()
+    val serverState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
+
+    BrowserDialog(
+        title = stringResource(R.string.manga_quick_title),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_done),
+        onConfirm = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // 1. Live PC RTX 5060 GPU Connection Card
+            val pcReady = pcState as? PcAiConnectionState.Ready
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (pcReady != null) Color(0x1F22C55E) else colors.surface,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (pcReady != null) Color(0x6622C55E) else colors.hairline.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when (pcState) {
+                                    is PcAiConnectionState.Ready -> Color(0xFF22C55E)
+                                    is PcAiConnectionState.Checking -> Color(0xFFF59E0B)
+                                    is PcAiConnectionState.Offline -> colors.textFaint
+                                },
+                            ),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = when (val st = pcState) {
+                                is PcAiConnectionState.Ready -> stringResource(R.string.manga_pc_ready_title, st.gpuName, st.latencyMs)
+                                is PcAiConnectionState.Checking -> stringResource(R.string.manga_pc_checking)
+                                is PcAiConnectionState.Offline -> stringResource(R.string.manga_pc_offline_title)
+                            },
+                            style = BrowserTheme.type.label,
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = pcReady?.modelName?.substringAfterLast('/')
+                                ?: stringResource(R.string.manga_pc_offline_hint),
+                            style = BrowserTheme.type.meta,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.background)
+                            .tactilePress(scaleDown = 0.92f) {
+                                Haptics.tick(context)
+                                scope.launch { context.components.pcAiDiscovery.probeNow(silent = false) }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.manga_pc_rescan),
+                            style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        stringResource(R.string.manga_prefer_pc),
+                        style = BrowserTheme.type.meta,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Toggle(
+                        checked = settings.mangaPreferPcWhenOnline,
+                        onCheckedChange = { on -> scope.launch { settingsRepo.setMangaPreferPcWhenOnline(on) } },
+                    )
+                }
+            }
+
+            // 2. On-Device AI RAM Card + 1-Tap Unload
+            val aiRunning = serverState != LocalLlamaServerManager.ServerRunState.Stopped
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (aiRunning) Color(0x1FEF4444) else colors.surface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(if (aiRunning) Color(0xFFEF4444) else colors.textFaint),
+                )
+                Text(
+                    text = when (serverState) {
+                        LocalLlamaServerManager.ServerRunState.Running -> stringResource(R.string.manga_ai_state_running)
+                        LocalLlamaServerManager.ServerRunState.Starting -> stringResource(R.string.manga_ai_state_starting)
+                        LocalLlamaServerManager.ServerRunState.Stopped -> stringResource(R.string.manga_ai_state_stopped)
+                    },
+                    style = BrowserTheme.type.label,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (aiRunning) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                            .tactilePress(scaleDown = 0.92f) {
+                                Haptics.click(context)
+                                scope.launch {
+                                    settingsRepo.setMangaTranslateEnabled(false)
+                                    context.components.mangaTranslator.unloadAiNow()
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.manga_quick_unload_btn),
+                            style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            // 3. Target Language Pills (Vietnamese | English | Romaji ⚡)
+            Text(stringResource(R.string.setting_manga_target_lang), style = BrowserTheme.type.label, color = colors.text)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MangaTargetLang.entries.forEach { lang ->
+                    QuickChip(
+                        label = stringResource(lang.labelRes),
+                        selected = settings.mangaTargetLang == lang,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Haptics.tick(context)
+                        scope.launch { settingsRepo.setMangaTargetLang(lang) }
+                    }
+                }
+            }
+
+            // 4. Engine Mode Pills (Auto | PC GPU | On-Device | Gemini)
+            Text(stringResource(R.string.setting_manga_engine_mode), style = BrowserTheme.type.label, color = colors.text)
+            val engineOptions = listOf(
+                MangaEngineMode.Auto,
+                MangaEngineMode.PcLocal,
+                MangaEngineMode.OnDevice,
+                MangaEngineMode.Gemini,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                engineOptions.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        pair.forEach { mode ->
+                            val label = when (mode) {
+                                MangaEngineMode.OnDevice -> "AI trên máy"
+                                else -> stringResource(mode.labelRes)
+                            }
+                            QuickChip(
+                                label = label,
+                                selected = settings.mangaEngineMode == mode,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Haptics.tick(context)
+                                scope.launch { settingsRepo.setMangaEngineMode(mode) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Pronoun chips (VI only)
+            if (settings.mangaTargetLang == MangaTargetLang.Vietnamese) {
+                Text(stringResource(R.string.setting_manga_pronoun_style), style = BrowserTheme.type.label, color = colors.text)
+                val shortLabels = mapOf(
+                    MangaPronounStyle.Auto to "Auto",
+                    MangaPronounStyle.EmAnh to "Em / Anh",
+                    MangaPronounStyle.EmSensei to "Em / Sensei",
+                    MangaPronounStyle.ToCau to "Tớ / Cậu",
+                    MangaPronounStyle.ToiCau to "Tôi / Cậu",
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MangaPronounStyle.entries.chunked(3).forEach { rowItems ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowItems.forEach { st ->
+                                QuickChip(
+                                    label = shortLabels[st] ?: st.name,
+                                    selected = settings.mangaPronounStyle == st,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Haptics.tick(context)
+                                    scope.launch { settingsRepo.setMangaPronounStyle(st) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Toggles
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    stringResource(R.string.setting_manga_no_bubble),
+                    style = BrowserTheme.type.meta,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Toggle(
+                    checked = settings.mangaTranslateNoBubble,
+                    onCheckedChange = { scope.launch { settingsRepo.setMangaTranslateNoBubble(it) } },
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    stringResource(R.string.setting_manga_pretranslate),
+                    style = BrowserTheme.type.meta,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Toggle(
+                    checked = settings.mangaPretranslateNext,
+                    onCheckedChange = { scope.launch { settingsRepo.setMangaPretranslateNext(it) } },
+                )
+            }
+
+            if (showBatchAction && onStartBatch != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .tactilePress(scaleDown = 0.96f) {
+                            Haptics.click(context)
+                            onDismiss()
+                            onStartBatch()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    Icon(BrowserIcons.Download, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                    Text(
+                        stringResource(R.string.menu_manga_batch_translate),
+                        style = BrowserTheme.type.label,
+                        color = colors.accent,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) colors.accent else colors.surface)
+            .tactilePress(scaleDown = 0.94f, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = BrowserTheme.type.meta.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = if (selected) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

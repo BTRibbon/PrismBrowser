@@ -31,9 +31,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +45,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -51,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -60,33 +66,52 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
 import app.simplifymy.browser.components
+import app.simplifymy.browser.core.manga.LocalLlamaServerManager
+import app.simplifymy.browser.core.manga.PcAiConnectionState
 import app.simplifymy.browser.core.manga.TranslatedChapterPage
+import app.simplifymy.browser.core.settings.MangaTargetLang
+import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Haptics
-import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import app.simplifymy.browser.ui.component.MenuDivider
+import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.tactilePress
-import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
  * Fullscreen zero-gap vertical manga reader for batch-translated chapters saved inside Tab Groups.
- * Supports switching default view (`Translated` vs `Original`) and press-and-hold on any page to
- * peek at the opposite version cleanly with zero site-navigation interference.
+ *
+ * Fixes:
+ *  - Smooth 120fps scrolling even after press-and-hold peeking original pages (scroll-safe gesture
+ *    handler with immediate release on vertical drag, `try/finally` cleanup, and scroll listener).
+ *  - Scaled bitmap decoding (`inSampleSize`) capped to screen width to eliminate GC jank.
+ *  - Full-bleed Clean Reading Mode (single tap toggles header & Android system bars).
+ *  - Compact live AI RAM indicator & 1-tap `Tắt AI` pill directly inside the reader bar.
  */
 @Composable
 fun TranslatedMangaReaderScreen(
     chapterId: String,
+    onControlsVisibleChanged: (Boolean) -> Unit = {},
+    onOpenQuickSettings: () -> Unit = {},
+    onOpenSourceUrl: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val chapterStore = context.components.translatedChapterStore
     val batchProgress by context.components.mangaBatchTranslator.progress.collectAsStateWithLifecycle()
+    val serverState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
+    val pcState by context.components.pcAiDiscovery.state.collectAsStateWithLifecycle()
     val storeVersion by chapterStore.version.collectAsStateWithLifecycle()
     val scrollStore = context.components.scrollPositionStore
 
@@ -98,6 +123,17 @@ fun TranslatedMangaReaderScreen(
 
     var holdingPage by remember { mutableStateOf<Int?>(null) }
     var showControls by remember { mutableStateOf(true) }
+    var cleanReadingMode by remember { mutableStateOf(false) }
+    var showReaderMenu by remember { mutableStateOf(false) }
+    var showContinueDialog by remember { mutableStateOf(false) }
+    var showRetranslateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showControls, cleanReadingMode) {
+        onControlsVisibleChanged(showControls && !cleanReadingMode)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onControlsVisibleChanged(true) }
+    }
 
     val scrollKey = "manga_chapter:$chapterId"
     val initialScroll = remember(scrollKey) { scrollStore.get(scrollKey) }
@@ -106,9 +142,18 @@ fun TranslatedMangaReaderScreen(
         initialFirstVisibleItemScrollOffset = initialScroll?.second ?: 0,
     )
 
+    // Always clear peek state whenever LazyColumn begins scrolling so scrolling can NEVER freeze.
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && holdingPage != null) {
+            holdingPage = null
+        }
+    }
+
+    @OptIn(FlowPreview::class)
     LaunchedEffect(listState, scrollKey) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .distinctUntilChanged()
+            .debounce(150L)
             .collect { (idx, off) -> scrollStore.save(scrollKey, idx, off) }
     }
     DisposableEffect(scrollKey) {
@@ -117,7 +162,13 @@ fun TranslatedMangaReaderScreen(
 
     BackHandler(onBack = onBack)
 
-    // Small bounded in-memory LRU cache (~64 MB) for silky 120fps vertical scrolling
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val maxDecodeWidthPx = remember(configuration.screenWidthDp, density.density) {
+        with(density) { configuration.screenWidthDp.dp.roundToPx() }.coerceIn(720, 1440)
+    }
+
+    // Bounded in-memory LRU cache (~64 MB) for silky 120fps vertical scrolling
     val bmpCache = remember(chapterId) {
         object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -125,21 +176,35 @@ fun TranslatedMangaReaderScreen(
     }
 
     val pages = meta?.pages.orEmpty()
+    val visiblePos by remember(pages) {
+        derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size.coerceAtLeast(1)) }
+    }
     val visiblePageNum by remember(pages) {
         derivedStateOf {
             pages.getOrNull(listState.firstVisibleItemIndex)?.pageNumber ?: 1
         }
     }
     val isBatchingThis = batchProgress.active && batchProgress.chapterId == chapterId
-    val density = LocalDensity.current
-    val slopPx = with(density) { 12.dp.toPx() }
+    val isScrollingNow by rememberUpdatedState(listState.isScrollInProgress)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF09090B))
-            .touchThroughBarrier(),
+            .background(Color(0xFF09090B)),
     ) {
+        // Sibling Layer 0 touch barrier: blocks touches to underlying GeckoView WITHOUT ever
+        // running parent Final-pass consumption above LazyColumn!
+        Box(
+            Modifier
+                .matchParentSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        )
         if (pages.isEmpty()) {
             Column(
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
@@ -179,8 +244,16 @@ fun TranslatedMangaReaderScreen(
                         showTranslated = showTranslated,
                         isPeeking = holdingPage == page.pageNumber,
                         bmpCache = bmpCache,
-                        slopPx = slopPx,
-                        onTap = { showControls = !showControls },
+                        maxDecodeWidthPx = maxDecodeWidthPx,
+                        isListScrolling = { isScrollingNow },
+                        onTap = {
+                            if (cleanReadingMode) {
+                                cleanReadingMode = false
+                                showControls = true
+                            } else {
+                                showControls = !showControls
+                            }
+                        },
                         onHoldStart = {
                             Haptics.tick(context)
                             holdingPage = page.pageNumber
@@ -218,9 +291,9 @@ fun TranslatedMangaReaderScreen(
             }
         }
 
-        // Minimal floating Liquid Glass header bar
+        // Minimal floating dark frosted header bar (auto-hides in Clean Reading Mode)
         AnimatedVisibility(
-            visible = showControls,
+            visible = showControls && !cleanReadingMode,
             enter = fadeIn() + slideInVertically { -it },
             exit = fadeOut() + slideOutVertically { -it },
             modifier = Modifier
@@ -247,7 +320,12 @@ fun TranslatedMangaReaderScreen(
                             .tactilePress(scaleDown = 0.88f, onClick = onBack),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(BrowserIcons.Back, contentDescription = stringResource(R.string.action_back), tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(
+                            BrowserIcons.Back,
+                            contentDescription = stringResource(R.string.action_back),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -257,10 +335,12 @@ fun TranslatedMangaReaderScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val counter = if (pages.isNotEmpty()) {
-                            if (isBatchingThis) "$visiblePageNum/${meta?.totalTarget ?: pages.size} · ${batchProgress.completed}/${batchProgress.total}"
-                            else "$visiblePageNum/${pages.size}"
-                        } else "0/${meta?.totalTarget ?: 0}"
+                        val counter = when {
+                            pages.isEmpty() -> "0/${meta?.totalTarget ?: 0}"
+                            isBatchingThis -> "$visiblePos/${meta?.totalTarget ?: pages.size} · ${batchProgress.completed}/${batchProgress.total}"
+                            pages.first().pageNumber > 1 -> stringResource(R.string.manga_reader_page_subrange, visiblePageNum, visiblePos, pages.size)
+                            else -> "$visiblePos/${pages.size}"
+                        }
                         Text(
                             text = counter,
                             style = BrowserTheme.type.meta,
@@ -296,22 +376,236 @@ fun TranslatedMangaReaderScreen(
                             },
                         )
                     }
+                    // Reader Options Menu (Clean Mode, Continue, Retranslate VI/EN/Romaji, Quick Settings, Unload AI)
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .tactilePress(scaleDown = 0.88f) { showReaderMenu = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                BrowserIcons.More,
+                                contentDescription = stringResource(R.string.action_more),
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        LiquidGlassDropdownMenu(
+                            expanded = showReaderMenu,
+                            onDismissRequest = { showReaderMenu = false },
+                        ) {
+                            MenuRow(
+                                label = stringResource(R.string.manga_reader_clean_mode),
+                                onClick = {
+                                    showReaderMenu = false
+                                    cleanReadingMode = true
+                                    showControls = false
+                                },
+                                icon = BrowserIcons.Fullscreen,
+                            )
+                            if (meta != null && (meta.totalSourcePages > (pages.maxOfOrNull { it.pageNumber } ?: 0) || meta.sourceUrl.isNotBlank())) {
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_continue_translate),
+                                    onClick = {
+                                        showReaderMenu = false
+                                        showContinueDialog = true
+                                    },
+                                    icon = BrowserIcons.Download,
+                                )
+                            }
+                            if (pages.isNotEmpty()) {
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_retranslate_menu),
+                                    onClick = {
+                                        showReaderMenu = false
+                                        showRetranslateDialog = true
+                                    },
+                                    icon = BrowserIcons.Translate,
+                                )
+                            }
+                            MenuRow(
+                                label = stringResource(R.string.manga_quick_title),
+                                onClick = {
+                                    showReaderMenu = false
+                                    onOpenQuickSettings()
+                                },
+                                icon = BrowserIcons.Settings,
+                            )
+                            if (serverState != LocalLlamaServerManager.ServerRunState.Stopped) {
+                                MenuDivider()
+                                MenuRow(
+                                    label = stringResource(R.string.menu_manga_unload_ai),
+                                    onClick = {
+                                        showReaderMenu = false
+                                        scope.launch {
+                                            context.components.settings.setMangaTranslateEnabled(false)
+                                            context.components.mangaTranslator.unloadAiNow()
+                                        }
+                                    },
+                                    icon = BrowserIcons.Exit,
+                                    destructive = true,
+                                )
+                            }
+                            if (!meta?.sourceUrl.isNullOrBlank()) {
+                                MenuDivider()
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_open_source),
+                                    onClick = {
+                                        showReaderMenu = false
+                                        onOpenSourceUrl(meta!!.sourceUrl)
+                                    },
+                                    icon = BrowserIcons.Forward,
+                                )
+                            }
+                        }
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+
+                // Compact status row: PC/AI RAM state (with 1-tap unload) + hold hint
+                Row(
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.manga_reader_hold_hint),
-                        style = BrowserTheme.type.meta,
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                    val pcReady = pcState as? PcAiConnectionState.Ready
+                    val aiRunning = serverState != LocalLlamaServerManager.ServerRunState.Stopped
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    aiRunning -> Color(0xCC7F1D1D)
+                                    pcReady != null -> Color(0xCC14532D)
+                                    else -> Color.Black.copy(alpha = 0.58f)
+                                },
+                            )
+                            .then(
+                                if (aiRunning) {
+                                    Modifier.tactilePress(scaleDown = 0.92f) {
+                                        Haptics.click(context)
+                                        scope.launch {
+                                            context.components.settings.setMangaTranslateEnabled(false)
+                                            context.components.mangaTranslator.unloadAiNow()
+                                        }
+                                    }
+                                } else {
+                                    Modifier.tactilePress(scaleDown = 0.94f) { onOpenQuickSettings() }
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = when {
+                                serverState == LocalLlamaServerManager.ServerRunState.Running -> stringResource(R.string.manga_reader_ai_stop)
+                                serverState == LocalLlamaServerManager.ServerRunState.Starting -> stringResource(R.string.manga_ai_state_starting)
+                                pcReady != null -> "PC ● ${pcReady.gpuName}"
+                                else -> stringResource(R.string.manga_reader_ai_off_short)
+                            },
+                            style = BrowserTheme.type.meta.copy(fontWeight = if (aiRunning || pcReady != null) FontWeight.SemiBold else FontWeight.Normal),
+                            color = when {
+                                aiRunning -> Color(0xFFFCA5A5)
+                                pcReady != null -> Color(0xFF86EFAC)
+                                else -> Color.White.copy(alpha = 0.72f)
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.manga_reader_hold_hint),
+                            style = BrowserTheme.type.meta,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showContinueDialog && meta != null) {
+            val nextStart = (pages.maxOfOrNull { it.pageNumber } ?: 0) + 1
+            val defaultEnd = if (meta.totalSourcePages >= nextStart) meta.totalSourcePages else nextStart + 4
+            var fromText by remember { mutableStateOf(nextStart.toString()) }
+            var toText by remember { mutableStateOf(defaultEnd.toString()) }
+            BrowserDialog(
+                title = stringResource(R.string.manga_reader_continue_translate),
+                onDismiss = { showContinueDialog = false },
+                confirmLabel = stringResource(R.string.manga_batch_start_btn),
+                onConfirm = {
+                    val f = fromText.toIntOrNull()?.coerceAtLeast(1) ?: nextStart
+                    val t = toText.toIntOrNull()?.coerceAtLeast(f) ?: f
+                    context.components.mangaBatchTranslator.continueChapter(chapterId, f, t)
+                    showContinueDialog = false
+                },
+                dismissLabel = stringResource(R.string.action_cancel),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = fromText,
+                        onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
+                        label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
                     )
+                    OutlinedTextField(
+                        value = toText,
+                        onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
+                        label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        if (showRetranslateDialog) {
+            BrowserDialog(
+                title = stringResource(R.string.manga_reader_retranslate_menu),
+                onDismiss = { showRetranslateDialog = false },
+                confirmLabel = stringResource(R.string.action_done),
+                onConfirm = { showRetranslateDialog = false },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MangaTargetLang.entries.forEach { lang ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BrowserTheme.colors.surface)
+                                .tactilePress(scaleDown = 0.96f) {
+                                    Haptics.click(context)
+                                    showRetranslateDialog = false
+                                    context.components.mangaBatchTranslator.retranslateChapter(chapterId, lang)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(lang.labelRes),
+                                style = BrowserTheme.type.body,
+                                color = BrowserTheme.colors.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (meta?.targetLang == lang.code) {
+                                Text("✓", color = BrowserTheme.colors.accent, style = BrowserTheme.type.label)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -350,22 +644,26 @@ private fun ReaderPageItem(
     showTranslated: Boolean,
     isPeeking: Boolean,
     bmpCache: LruCache<String, Bitmap>,
-    slopPx: Float,
+    maxDecodeWidthPx: Int,
+    isListScrolling: () -> Boolean,
     onTap: () -> Unit,
     onHoldStart: () -> Unit,
     onHoldEnd: () -> Unit,
 ) {
-    val cacheKey = file.absolutePath
+    val cacheKey = "${file.absolutePath}@$maxDecodeWidthPx@${file.lastModified()}"
     val cached = bmpCache.get(cacheKey)
     val bmp by produceState<Bitmap?>(initialValue = cached, cacheKey) {
         value = cached ?: withContext(Dispatchers.IO) {
-            runCatching {
-                BitmapFactory.decodeFile(file.absolutePath)?.also { decoded ->
-                    bmpCache.put(cacheKey, decoded)
-                }
-            }.getOrNull()
+            decodeSampledBitmap(file, maxDecodeWidthPx)?.also { decoded ->
+                bmpCache.put(cacheKey, decoded)
+            }
         }
     }
+
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnHoldStart by rememberUpdatedState(onHoldStart)
+    val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
+    val currentIsScrolling by rememberUpdatedState(isListScrolling)
 
     val ratio = (page.width.toFloat() / page.height.toFloat()).coerceIn(0.25f, 3.5f)
     Box(
@@ -374,44 +672,70 @@ private fun ReaderPageItem(
             .aspectRatio(ratio)
             .background(Color(0xFF14151A))
             .pointerInput(page.pageNumber) {
+                val touchSlop = viewConfiguration.touchSlop
+                val holdDelayMs = 320L
+                val cancelPeekDragPx = touchSlop * 1.4f
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // Never compete with active LazyColumn scroll/fling
+                    if (currentIsScrolling() || down.isConsumed) return@awaitEachGesture
+
                     val startX = down.position.x
                     val startY = down.position.y
+                    val holdDeadline = System.currentTimeMillis() + holdDelayMs
                     var held = false
                     var moved = false
                     var released = false
 
-                    val holdDeadline = System.currentTimeMillis() + 190L
-                    while (!released) {
-                        val event = withTimeoutOrNull(if (held) 5000L else (holdDeadline - System.currentTimeMillis()).coerceAtLeast(10L)) {
-                            awaitPointerEvent()
-                        }
-                        if (event == null) {
-                            if (!held && !moved) {
-                                held = true
-                                onHoldStart()
+                    try {
+                        while (!released) {
+                            if (currentIsScrolling()) {
+                                moved = true
+                                break
                             }
-                            continue
+                            val waitMs = if (held) 10_000L else (holdDeadline - System.currentTimeMillis()).coerceAtLeast(10L)
+                            val event = withTimeoutOrNull(waitMs) { awaitPointerEvent() }
+                            if (event == null) {
+                                if (!held && !moved && !currentIsScrolling()) {
+                                    held = true
+                                    currentOnHoldStart()
+                                } else if (held) {
+                                    break
+                                }
+                                continue
+                            }
+                            val ch = event.changes.firstOrNull { it.id == down.id }
+                            if (ch == null || !ch.pressed) {
+                                released = true
+                                break
+                            }
+                            if (ch.isConsumed) {
+                                moved = true
+                                break
+                            }
+                            val dx = ch.position.x - startX
+                            val dy = ch.position.y - startY
+                            val dist = hypot(dx, dy)
+                            if (!held && dist > touchSlop) {
+                                // Yield immediately to LazyColumn vertical scrolling without consuming
+                                moved = true
+                                break
+                            }
+                            if (held) {
+                                // If user starts dragging vertically while peeking, cancel peek immediately so scroll works!
+                                if (abs(dy) > cancelPeekDragPx || dist > cancelPeekDragPx * 1.2f) {
+                                    moved = true
+                                    break
+                                }
+                            }
                         }
-                        val ch = event.changes.firstOrNull { it.id == down.id }
-                        if (ch == null || !ch.pressed) {
-                            released = true
-                            break
+                        if (!held && !moved && released && !currentIsScrolling()) {
+                            currentOnTap()
                         }
-                        if (!held && hypot(ch.position.x - startX, ch.position.y - startY) > slopPx) {
-                            moved = true
-                            break
-                        }
+                    } finally {
                         if (held) {
-                            ch.consume()
+                            currentOnHoldEnd()
                         }
-                    }
-                    if (held) {
-                        // Wait until finger lifts if we timed out
-                        onHoldEnd()
-                    } else if (!moved && released) {
-                        onTap()
                     }
                 }
             },
@@ -426,7 +750,11 @@ private fun ReaderPageItem(
             )
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White.copy(alpha = 0.45f))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White.copy(alpha = 0.45f),
+                )
             }
         }
         if (isPeeking) {
@@ -452,3 +780,20 @@ private fun ReaderPageItem(
         }
     }
 }
+
+private fun decodeSampledBitmap(file: File, targetWidthPx: Int): Bitmap? = runCatching {
+    val path = file.absolutePath
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val w = bounds.outWidth
+    if (w <= 0) return@runCatching null
+    var sample = 1
+    while (w / (sample * 2) >= targetWidthPx) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    BitmapFactory.decodeFile(path, opts)
+}.getOrNull()

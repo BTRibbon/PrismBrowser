@@ -83,7 +83,7 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
-            // Built-in Native Instant Japanese Manga Translator (ML Kit OCR + Gemini / Offline Translate)
+            // Built-in Native Instant Japanese Manga Translator (ML Kit OCR + PC GPU / On-Device / Gemini / Romaji)
             runCatching {
                 engine.installBuiltInWebExtension(
                     id = PRISM_MANGA_TRANSLATE_ID,
@@ -95,6 +95,19 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
+            // Built-in iOS Safari style long-press image pop-up menu (works on hitomi.la)
+            runCatching {
+                engine.installBuiltInWebExtension(
+                    id = PRISM_IMAGE_MENU_ID,
+                    url = "resource://android/assets/extensions/prism-image-menu/",
+                    onSuccess = { ext ->
+                        imageContextMenu.attachExtension(ext)
+                        engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                    },
+                    onError = { _ -> },
+                )
+            }
+            pcAiDiscovery.start()
             scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch(Dispatchers.IO) { runCatching { feedbackEngine } }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
@@ -138,5 +151,6 @@ class BrowserApp : Application() {
         const val PRISM_ADBLOCK_ID = "prism-adblock@btr.com"
         const val PRISM_SCROLL_RESTORE_ID = "prism-scroll-restore@btr.com"
         const val PRISM_MANGA_TRANSLATE_ID = "prism-manga-translate@btr.com"
+        const val PRISM_IMAGE_MENU_ID = "prism-image-menu@btr.com"
     }
 }

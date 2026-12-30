@@ -41,13 +41,14 @@ class MangaTranslatorController(
     private val scope: CoroutineScope,
     private val client: Client,
     private val settingsRepo: SettingsRepository,
+    val pcAiDiscovery: PcAiDiscoveryManager = PcAiDiscoveryManager(scope) { "" },
 ) {
     val modelManager = OnDeviceMangaModelManager(context)
     val localLlama = LocalLlamaServerManager(context)
     private val onnxOcrEngine by lazy { OnnxMangaOcrEngine(modelManager) }
     private val mlkitOcrEngine by lazy { MangaOcrEngine() }
     private val clusterer by lazy { MangaTextClusterer() }
-    private val translator by lazy { MangaTextTranslator(modelManager, localLlama) }
+    private val translator by lazy { MangaTextTranslator(modelManager, localLlama, pcAiDiscovery) }
     private val storyContext by lazy { MangaStoryContext() }
     private val cleanerAndTypesetter by lazy { MangaCleanerAndTypesetter(context) }
 
@@ -55,6 +56,9 @@ class MangaTranslatorController(
     val status: StateFlow<MangaTranslatorStatus> = _status.asStateFlow()
 
     val serverState: StateFlow<LocalLlamaServerManager.ServerRunState> = localLlama.runState
+
+    private val _openQuickSheetEvent = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openQuickSheetEvent: kotlinx.coroutines.flow.SharedFlow<Unit> = _openQuickSheetEvent
 
     @Volatile
     private var bgUnloadJob: kotlinx.coroutines.Job? = null
@@ -97,7 +101,8 @@ class MangaTranslatorController(
                     prev.mangaVisionContext != next.mangaVisionContext ||
                     prev.mangaCrossPageContext != next.mangaCrossPageContext ||
                     prev.mangaOnDeviceModel != next.mangaOnDeviceModel ||
-                    prev.mangaOnDeviceVision != next.mangaOnDeviceVision
+                    prev.mangaOnDeviceVision != next.mangaOnDeviceVision ||
+                    prev.mangaPreferPcWhenOnline != next.mangaPreferPcWhenOnline
                 if (configChanged) {
                     pushConfigToPort()
                     if (!next.mangaTranslateEnabled) {
@@ -314,6 +319,7 @@ class MangaTranslatorController(
             onDeviceUseVision = s.mangaOnDeviceVision,
             pronounStyle = s.mangaPronounStyle,
             wantContextUpdate = s.mangaCrossPageContext,
+            preferPcWhenOnline = s.mangaPreferPcWhenOnline,
         )
         if (s.mangaCrossPageContext && batch.contextUpdate != null) {
             storyContext.recordUpdate(seriesKey, batch.contextUpdate)
@@ -439,6 +445,9 @@ class MangaTranslatorController(
     private fun handleIncomingMessage(json: JSONObject) {
         when (json.optString("type")) {
             "hello" -> pushConfigToPort()
+            "open_manga_quick_sheet" -> {
+                _openQuickSheetEvent.tryEmit(Unit)
+            }
             "chapter_info" -> {
                 val reqId = json.optString("requestId")
                 val imgArr = json.optJSONArray("images")
@@ -519,6 +528,8 @@ class MangaTranslatorController(
             append('|').append(s.mangaCrossPageContext)
             append('|').append(s.mangaOnDeviceModel.id)
             append('|').append(s.mangaOnDeviceVision)
+            append('|').append(s.mangaPreferPcWhenOnline)
+            append('|').append(pcAiDiscovery.activeReady()?.modelName.orEmpty())
             append('|').append(modelManager.installedVersion.value)
         }
 
@@ -787,6 +798,7 @@ class MangaTranslatorController(
                 onDeviceUseVision = s.mangaOnDeviceVision,
                 pronounStyle = s.mangaPronounStyle,
                 wantContextUpdate = s.mangaCrossPageContext,
+                preferPcWhenOnline = s.mangaPreferPcWhenOnline,
                 onStatus = { st -> if (!isPrefetch) _status.value = st },
             )
             val tTrEnd = System.currentTimeMillis()

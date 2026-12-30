@@ -243,6 +243,23 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
         hydrator.startLiveRenderQueue(tabs, onlyMissing = onlyMissing)
     }
 
+    fun rewriteTabsUrlPrefix(
+        groupId: String,
+        selectedIds: Set<String>?,
+        oldPrefix: String,
+        newPrefix: String,
+        rehydrateAfter: Boolean,
+        onDone: (Int) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val updated = repo.rewriteTabsUrlPrefix(groupId, selectedIds, oldPrefix, newPrefix, rehydrateAfter)
+            if (rehydrateAfter && updated.isNotEmpty()) {
+                hydrator.startLiveRenderQueue(updated, onlyMissing = false)
+            }
+            onDone(updated.size)
+        }
+    }
+
     fun startHydrateAll(onlyMissing: Boolean = true) {
         viewModelScope.launch {
             val targets = if (onlyMissing) {

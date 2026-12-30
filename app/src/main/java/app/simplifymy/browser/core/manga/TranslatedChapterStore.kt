@@ -28,6 +28,8 @@ data class TranslatedChapterMeta(
     val showTranslatedFirst: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val pages: List<TranslatedChapterPage> = emptyList(),
+    val totalSourcePages: Int = 0,
+    val sourceImageUrls: List<String> = emptyList(),
 )
 
 /**
@@ -54,6 +56,8 @@ class TranslatedChapterStore(private val rootDir: File) {
         fromPage: Int,
         toPage: Int,
         totalTarget: Int,
+        totalSourcePages: Int = 0,
+        sourceImageUrls: List<String> = emptyList(),
     ): TranslatedChapterMeta = synchronized(lock) {
         val dir = chapterDir(chapterId)
         dir.mkdirs()
@@ -69,10 +73,44 @@ class TranslatedChapterStore(private val rootDir: File) {
             showTranslatedFirst = true,
             createdAt = System.currentTimeMillis(),
             pages = emptyList(),
+            totalSourcePages = totalSourcePages,
+            sourceImageUrls = sourceImageUrls,
         )
         writeMetaLocked(meta)
         _version.value++
         meta
+    }
+
+    fun replaceTranslatedPage(
+        chapterId: String,
+        pageNumber: Int,
+        transWebp: ByteArray,
+    ) = synchronized(lock) {
+        val dir = chapterDir(chapterId)
+        if (!dir.exists()) return@synchronized
+        val current = readMetaLocked(chapterId) ?: return@synchronized
+        val page = current.pages.firstOrNull { it.pageNumber == pageNumber } ?: return@synchronized
+        File(dir, page.transFile).writeBytes(transWebp)
+        _version.value++
+    }
+
+    fun updateChapterLanguageAndRange(
+        chapterId: String,
+        targetLang: String? = null,
+        fromPage: Int? = null,
+        toPage: Int? = null,
+        totalTarget: Int? = null,
+    ) = synchronized(lock) {
+        val current = readMetaLocked(chapterId) ?: return@synchronized
+        writeMetaLocked(
+            current.copy(
+                targetLang = targetLang ?: current.targetLang,
+                fromPage = fromPage ?: current.fromPage,
+                toPage = toPage ?: current.toPage,
+                totalTarget = totalTarget ?: current.totalTarget,
+            ),
+        )
+        _version.value++
     }
 
     fun appendPage(
@@ -168,6 +206,10 @@ class TranslatedChapterStore(private val rootDir: File) {
                 showTranslatedFirst = obj.optBoolean("showTranslatedFirst", true),
                 createdAt = obj.optLong("createdAt", 0L),
                 pages = pages,
+                totalSourcePages = obj.optInt("totalSourcePages", 0),
+                sourceImageUrls = obj.optJSONArray("sourceImageUrls")?.let { srcArr ->
+                    List(srcArr.length()) { idx -> srcArr.optString(idx, "") }.filter { it.isNotBlank() }
+                }.orEmpty(),
             )
         }.getOrNull()
     }
@@ -184,6 +226,8 @@ class TranslatedChapterStore(private val rootDir: File) {
                     .put("height", p.height),
             )
         }
+        val srcUrlsArr = JSONArray()
+        meta.sourceImageUrls.forEach { srcUrlsArr.put(it) }
         val obj = JSONObject()
             .put("chapterId", meta.chapterId)
             .put("title", meta.title)
@@ -195,6 +239,8 @@ class TranslatedChapterStore(private val rootDir: File) {
             .put("status", meta.status)
             .put("showTranslatedFirst", meta.showTranslatedFirst)
             .put("createdAt", meta.createdAt)
+            .put("totalSourcePages", meta.totalSourcePages)
+            .put("sourceImageUrls", srcUrlsArr)
             .put("pages", pagesArr)
         val target = metaFile(meta.chapterId)
         target.parentFile?.mkdirs()

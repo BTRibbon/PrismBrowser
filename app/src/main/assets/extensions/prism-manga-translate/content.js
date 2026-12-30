@@ -87,8 +87,35 @@
         background: rgba(79, 70, 229, 0.92);
         border-color: rgba(165, 180, 252, 0.65);
       }
-      #prism-manga-orig-btn:active {
+      #prism-manga-orig-btn:active,
+      #prism-manga-tune-btn:active {
         transform: scale(0.92);
+      }
+      #prism-manga-tune-btn {
+        position: fixed;
+        right: 14px;
+        bottom: 132px;
+        z-index: 2147483645;
+        pointer-events: auto !important;
+        width: 38px;
+        height: 38px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.28);
+        background: rgba(15, 16, 22, 0.78);
+        color: #fff;
+        font-size: 17px;
+        line-height: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.32);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: manipulation;
+        transition: transform 120ms ease;
       }
       @keyframes prismMangaShimmer {
         0% { background-position: 100% 0; }
@@ -111,6 +138,8 @@
         origToggleBtn.remove();
         origToggleBtn = null;
       }
+      const oldTune = document.getElementById("prism-manga-tune-btn");
+      if (oldTune) oldTune.remove();
       return;
     }
     ensureStyles();
@@ -152,6 +181,28 @@
     const isVi = (navigator.language || "").toLowerCase().startsWith("vi") || true;
     origToggleBtn.textContent = showingOriginal ? (isVi ? "Bản dịch" : "Translated") : (isVi ? "Ảnh gốc" : "Original");
     origToggleBtn.classList.toggle("orig-active", showingOriginal);
+
+    if (!document.getElementById("prism-manga-tune-btn")) {
+      const tbtn = document.createElement("button");
+      tbtn.id = "prism-manga-tune-btn";
+      tbtn.type = "button";
+      tbtn.textContent = "⚙";
+      tbtn.setAttribute("aria-label", "Manga Translate Options");
+      const stopT = (e) => { e.stopPropagation(); e.preventDefault(); };
+      const openQuick = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        browser.runtime.sendMessage({ type: "open_manga_quick_sheet" }).catch(() => {});
+      };
+      tbtn.addEventListener("touchstart", stopT, { passive: false });
+      tbtn.addEventListener("touchmove", stopT, { passive: false });
+      tbtn.addEventListener("touchend", openQuick, { passive: false });
+      tbtn.addEventListener("pointerdown", stopT, { passive: false });
+      tbtn.addEventListener("pointerup", stopT, { passive: false });
+      tbtn.addEventListener("click", stopT, false);
+      tbtn.addEventListener("mouseup", (e) => { if (e.button === 0) openQuick(e); }, false);
+      document.documentElement.appendChild(tbtn);
+    }
   }
 
   function makeImageKey(el) {

@@ -367,4 +367,70 @@ class TabGroupRepository(
 
     suspend fun getTabsInGroupSnapshot(groupId: String): List<SavedTabEntity> =
         dao.getTabsInGroup(groupId).map { it.tab }
+
+    /**
+     * Rewrites the host / URL prefix for tabs in [groupId] (or just [selectedIds] when provided),
+     * safely merging memberships if the target normalized URL already exists, and optionally
+     * clearing old previews so they can be re-fetched fresh from the new domain.
+     */
+    suspend fun rewriteTabsUrlPrefix(
+        groupId: String,
+        selectedIds: Set<String>?,
+        oldPrefix: String,
+        newPrefix: String,
+        rehydrateAfter: Boolean = true,
+    ): List<SavedTabEntity> = withContext(Dispatchers.IO) {
+        val groupTabs = dao.getTabsInGroup(groupId).map { it.tab }
+        val candidates = if (selectedIds.isNullOrEmpty()) groupTabs else groupTabs.filter { it.id in selectedIds }
+        val now = System.currentTimeMillis()
+        val updated = ArrayList<SavedTabEntity>()
+
+        for (tab in candidates) {
+            val newUrl = UrlPrefixRewriter.rewriteUrlPrefix(tab.url, oldPrefix, newPrefix) ?: continue
+            val newNorm = UrlNormalizer.normalize(newUrl)
+            val newDomain = UrlNormalizer.domainOf(newUrl)
+            val existingTarget = dao.findSavedTabByNormalizedUrl(newNorm)
+            if (existingTarget != null && existingTarget.id != tab.id) {
+                dao.reassignNonConflictingMemberships(tab.id, existingTarget.id)
+                dao.deleteAllMembershipsForTabs(listOf(tab.id))
+                dao.deleteSavedTabs(listOf(tab.id))
+                if (rehydrateAfter) {
+                    previewStore.deleteSavedPreview(existingTarget.previewKey)
+                    dao.updatePreviewMetadata(existingTarget.id, PreviewMode.NONE.name, 0L, 0f)
+                    updated += existingTarget.copy(previewMode = PreviewMode.NONE.name, previewUpdatedAt = 0L)
+                } else {
+                    updated += existingTarget
+                }
+            } else {
+                val newKey = if (rehydrateAfter) PermanentPreviewStore.previewKeyFor(newNorm) else tab.previewKey
+                if (rehydrateAfter) {
+                    previewStore.deleteSavedPreview(tab.previewKey)
+                    previewStore.deleteSavedPreview(newKey)
+                }
+                val newMode = if (rehydrateAfter) PreviewMode.NONE.name else tab.previewMode
+                val newUpdatedAt = if (rehydrateAfter) 0L else tab.previewUpdatedAt
+                dao.updateSavedTabUrlAndPreview(
+                    savedTabId = tab.id,
+                    url = newUrl,
+                    normalizedUrl = newNorm,
+                    domain = newDomain,
+                    previewKey = newKey,
+                    previewMode = newMode,
+                    previewUpdatedAt = newUpdatedAt,
+                )
+                updated += tab.copy(
+                    url = newUrl,
+                    normalizedUrl = newNorm,
+                    domain = newDomain,
+                    previewKey = newKey,
+                    previewMode = newMode,
+                    previewUpdatedAt = newUpdatedAt,
+                )
+            }
+        }
+        if (updated.isNotEmpty()) {
+            dao.touchGroup(groupId, now)
+        }
+        updated
+    }
 }

@@ -244,6 +244,28 @@ interface TabGroupDao {
     @Query("UPDATE tab_group_memberships SET position = :position WHERE groupId = :groupId AND savedTabId = :savedTabId")
     suspend fun updateMembershipPosition(groupId: String, savedTabId: String, position: Int)
 
+    @Query(
+        """
+        UPDATE saved_tabs
+        SET url = :url, normalizedUrl = :normalizedUrl, domain = :domain,
+            previewKey = :previewKey, previewMode = :previewMode,
+            previewUpdatedAt = :previewUpdatedAt, previewScrollY = 0
+        WHERE id = :savedTabId
+        """,
+    )
+    suspend fun updateSavedTabUrlAndPreview(
+        savedTabId: String,
+        url: String,
+        normalizedUrl: String,
+        domain: String,
+        previewKey: String,
+        previewMode: String,
+        previewUpdatedAt: Long,
+    )
+
+    @Query("UPDATE tab_group_memberships SET savedTabId = :newSavedTabId WHERE savedTabId = :oldSavedTabId AND groupId NOT IN (SELECT groupId FROM tab_group_memberships WHERE savedTabId = :newSavedTabId)")
+    suspend fun reassignNonConflictingMemberships(oldSavedTabId: String, newSavedTabId: String)
+
     @Query("UPDATE saved_tabs SET previewMode = :mode, previewUpdatedAt = :updatedAt, previewScrollY = :scrollY WHERE id = :savedTabId")
     suspend fun updatePreviewMetadata(savedTabId: String, mode: String, updatedAt: Long, scrollY: Float)
 

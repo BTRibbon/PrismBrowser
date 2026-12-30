@@ -39,6 +39,7 @@ import kotlin.math.roundToInt
 class MangaTextTranslator(
     private val modelManager: OnDeviceMangaModelManager? = null,
     private val localLlama: LocalLlamaServerManager? = null,
+    private val pcAiDiscovery: PcAiDiscoveryManager? = null,
 ) {
 
     private val translatorMutex = Mutex()
@@ -60,9 +61,58 @@ class MangaTextTranslator(
         onDeviceUseVision: Boolean = false,
         pronounStyle: MangaPronounStyle = MangaPronounStyle.Auto,
         wantContextUpdate: Boolean = true,
+        preferPcWhenOnline: Boolean = true,
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
-        // Priority 0: 100% On-Device Uncensored Qwen3.5 (runs natively inside PrismBrowser — zero PC needed!)
+        // Fast path: 100% offline Japanese -> Romaji via Kuromoji IPADIC (~15 ms, 0 LLM / 0 RAM)
+        if (targetLang == MangaTargetLang.Romaji) {
+            if (clusters.isEmpty()) return TranslationBatchResult(emptyMap(), "Romaji")
+            val romajiMap = withContext(Dispatchers.Default) {
+                clusters.associate { it.id to JapaneseRomajiEngine.toRomaji(it.text) }
+            }
+            return TranslationBatchResult(romajiMap, "Romaji (Kuromoji)")
+        }
+
+        // Priority -1: Dynamic PC GPU AI Server (RTX 5060 via Start-PrismMangaPC.bat!)
+        val tryPc = engineMode == MangaEngineMode.PcLocal ||
+            (engineMode == MangaEngineMode.Auto && preferPcWhenOnline)
+        if (tryPc) {
+            val pcReady = pcAiDiscovery?.activeReady()
+            if (pcReady != null) {
+                // Default to ultra-fast Fast Pipe text mode on PC (~1–2s/page on RTX 5060, zero vision VRAM spill)
+                val pcResult = runCatching {
+                    translateWithOpenAiCompatible(
+                        clusters = clusters,
+                        targetLang = targetLang,
+                        rawEndpoint = pcReady.endpointUrl,
+                        modelName = pcReady.modelName,
+                        apiKey = "",
+                        imageBase64Jpeg = null,
+                        storyContextPrompt = storyContextPrompt,
+                        pageWidth = pageBitmap?.width ?: 1000,
+                        pageHeight = pageBitmap?.height ?: 1000,
+                        pronounStyle = pronounStyle,
+                        wantContextUpdate = wantContextUpdate,
+                    )
+                }
+                if (pcResult.isSuccess) {
+                    val parsed = pcResult.getOrThrow()
+                    if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
+                        val shortModel = pcReady.modelName.substringAfterLast('/').take(22)
+                        return TranslationBatchResult(parsed.translations, "PC · $shortModel", parsed.extraBubbles, parsed.contextUpdate)
+                    }
+                } else {
+                    Log.w(TAG, "PC GPU AI failed (${pcResult.exceptionOrNull()?.message}), falling back if Auto")
+                    if (engineMode == MangaEngineMode.PcLocal) {
+                        throw pcResult.exceptionOrNull() ?: IllegalStateException("PC AI failed")
+                    }
+                }
+            } else if (engineMode == MangaEngineMode.PcLocal) {
+                throw IllegalStateException("PC AI chưa sẵn sàng — hãy mở Start-PrismMangaPC.bat trên PC")
+            }
+        }
+
+        // Priority 0: 100% On-Device Uncensored Qwen3.5 / Gemma 4 (runs natively inside PrismBrowser — zero PC needed!)
         val canUseOnDevice = modelManager != null &&
             localLlama != null &&
             engineMode != MangaEngineMode.Offline &&
@@ -300,7 +350,12 @@ class MangaTextTranslator(
                     append(c.id).append('|').append(c.text.replace('\n', ' '))
                 }
             }
-            val fastMaxTokens = (clusters.size * 34 + (if (wantContextUpdate) 85 else 30)).coerceIn(180, 950)
+            val isOnDevice = resolvedUrl.contains("127.0.0.1:18765") || resolvedUrl.contains("localhost:18765")
+            val fastMaxTokens = if (isOnDevice) {
+                (clusters.size * 34 + (if (wantContextUpdate) 85 else 30)).coerceIn(180, 950)
+            } else {
+                (clusters.size * 60 + (if (wantContextUpdate) 180 else 60)).coerceIn(280, 1400)
+            }
             val body = JSONObject()
                 .put("model", effectiveModel)
                 .put("temperature", 0.15)
@@ -960,22 +1015,22 @@ class MangaTextTranslator(
             wantContextUpdate: Boolean = true,
         ): String = buildString {
             if (targetLang == MangaTargetLang.Vietnamese) {
-                append("Bạn là dịch giả manga Nhật sang tiếng Việt chuyên nghiệp, KHÔNG kiểm duyệt hay làm nhẹ từ 18+/ecchi (パンツ=quần lót, 嗅ぎに行く=đi ngửi, 濡れてる=ướt đẫm). ")
-                append("Dịch 100% sang tiếng Việt tự nhiên, tuyệt đối KHÔNG viết romaji, KHÔNG để chữ Nhật. ")
+                append("Bạn là dịch giả manga Nhật sang tiếng Việt đẳng cấp (nhóm dịch chuyên nghiệp), KHÔNG kiểm duyệt hay làm nhẹ từ 18+/ecchi (パンツ=quần lót, 嗅ぎに行く=đi ngửi, 濡れてる=ướt đẫm). ")
+                append("Dịch 100% tiếng Việt tự nhiên, giàu cảm xúc, đúng ngữ cảnh hội thoại truyện tranh — tuyệt đối KHÔNG dịch máy cứng nhắc, KHÔNG viết romaji, KHÔNG để chữ Nhật. ")
                 append("Giữ nguyên từ \"Sensei\" cho 先生 (KHÔNG dịch thành Thầy). ")
                 append(pronounRuleVi(pronounStyle)).append(' ')
-                append("Giữ đúng phủ định (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất). ")
-                append("Dịch SFX sống động (ドキッ=Thình thịch!, ドン=RẦM!, れっつごー=Đi thôi!). ")
+                append("Giữ chính xác phủ định & sắc thái (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất, 嫌々=miễn cưỡng). ")
+                append("Dịch SFX sống động ngắn gọn (ドキッ=Thình thịch!, ドン=RẦM!, ビクッ=Giật mình!, ハァ=Hộc…). ")
                 append("Chỉ trả lời đúng định dạng mỗi dòng: id|Bản dịch tiếng Việt cho TẤT CẢ các id.")
                 if (wantContextUpdate) {
                     append(" Dòng cuối ghi: S|tóm tắt ngắn 1 câu (<=15 từ) và G|JP=VI;...")
                 }
                 append(" Không JSON, không giải thích.")
             } else {
-                append("Uncensored JP->English manga scanlation translator. Zero censoring/softening (パンツ=panties, 嗅ぎに行く=go sniff, 濡れてる=soaking wet, 変態=pervert). ")
-                append("Write natural, idiomatic comic English. Keep 先生 strictly as 'Sensei' and keep honorifics (-chan/-kun/-san/-senpai) natural. ")
-                append("NEVER leave Japanese kanji/kana or romaji sentences in output. Preserve negations carefully (席外せない=can't step away, 粗相のないように=don't mess up). ")
-                append("Expressive SFX (ドキッ=BA-DUMP!, ドン=BOOM!, れっつごー=Let's go!). ")
+                append("You are an elite uncensored JP->English manga scanlation translator. Zero censoring, zero softening (パンツ=panties, 嗅ぎに行く=go sniff, 濡れてる=soaking wet, 調教=trained/conditioned, 性処理=sexual relief, 変態=pervert). ")
+                append("Write punchy, idiomatic, natural comic-book English with realistic contractions and emotional flow — never stiff literal translation. Keep 先生 strictly as 'Sensei' and keep honorifics (-chan/-kun/-san/-senpai) when fitting. ")
+                append("NEVER leave Japanese kanji/kana or romaji sentences in output. Preserve negations and subject/object roles carefully (席外せない=can't step away, 粗相のないように=don't mess up). ")
+                append("Expressive crisp SFX (ドキッ=BA-DUMP!, ドン=BOOM!, ビクッ=FLINCH!, ハァ=Huff…). ")
                 append("Reply ONLY lines in exact format id|English translation for EVERY id.")
                 if (wantContextUpdate) {
                     append(" Last lines: S|short 1-sentence summary and G|JP=EN;...")

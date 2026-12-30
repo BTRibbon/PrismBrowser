@@ -67,11 +67,12 @@ class TabGroupsCoreTest {
     // ── PinchGridMath ──
 
     @Test
-    fun pinchGridMathStepsAndClamps2To8() {
+    fun pinchGridMathStepsAndClamps1To8() {
         assertEquals(3 to 1f, PinchGridMath.stepColumns(2, 0.75f))
         assertEquals(2 to 1f, PinchGridMath.stepColumns(3, 1.30f))
+        assertEquals(1 to 1f, PinchGridMath.stepColumns(2, 1.5f))
         assertEquals(8 to 0.5f, PinchGridMath.stepColumns(8, 0.5f))
-        assertEquals(2 to 1.5f, PinchGridMath.stepColumns(2, 1.5f))
+        assertEquals(1 to 1.5f, PinchGridMath.stepColumns(1, 1.5f))
         assertEquals(4 to 1.05f, PinchGridMath.stepColumns(4, 1.05f))
     }
 

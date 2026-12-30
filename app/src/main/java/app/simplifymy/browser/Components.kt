@@ -15,7 +15,9 @@ import app.simplifymy.browser.core.intent.AppRequestInterceptor
 import app.simplifymy.browser.core.icons.DeclaredIcons
 import app.simplifymy.browser.core.manga.MangaBatchTranslateManager
 import app.simplifymy.browser.core.manga.MangaTranslatorController
+import app.simplifymy.browser.core.manga.PcAiDiscoveryManager
 import app.simplifymy.browser.core.manga.TranslatedChapterStore
+import app.simplifymy.browser.core.media.ImageContextMenuController
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
@@ -210,7 +212,17 @@ class Components(private val context: Context) {
 
     val tabThumbnails by lazy { TabThumbnails(thumbnails, scope, previewStore, tabGroupRepository) }
 
-    val mangaTranslator by lazy { MangaTranslatorController(context, scope, client, settings) }
+    val pcAiDiscovery by lazy {
+        PcAiDiscoveryManager(scope) { currentSettings.value.mangaCustomEndpoint }
+    }
+
+    val mangaTranslator by lazy {
+        MangaTranslatorController(context, scope, client, settings, pcAiDiscovery)
+    }
+
+    val imageContextMenu by lazy {
+        ImageContextMenuController(context, scope, client)
+    }
 
     val mangaBatchTranslator by lazy {
         MangaBatchTranslateManager(

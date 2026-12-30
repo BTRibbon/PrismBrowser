@@ -336,9 +336,11 @@
     <string name="manga_pronoun_toi_cau">Tôi / Cậu (Trung tính · Hành động)</string>
     <string name="manga_lang_vi">Tiếng Việt</string>
     <string name="manga_lang_en">English</string>
+    <string name="manga_lang_romaji">Romaji ⚡</string>
     <string name="setting_manga_engine">Bộ máy dịch</string>
     <string name="setting_manga_engine_mode">Nguồn AI ưu tiên</string>
     <string name="manga_engine_auto">Tự động</string>
+    <string name="manga_engine_pc">PC GPU (LAN)</string>
     <string name="manga_engine_on_device">AI trên máy (Không kiểm duyệt)</string>
     <string name="manga_engine_gemini">Gemini AI</string>
     <string name="manga_engine_offline">Offline</string>
@@ -418,6 +420,48 @@
     <string name="manga_reader_waiting_first_page">Đang dịch trang đầu tiên…</string>
     <string name="manga_reader_translating_more">Đang dịch thêm dưới nền (%1$d/%2$d)…</string>
     <string name="manga_reader_empty">Chưa có trang đã dịch nào</string>
+    <string name="manga_reader_ai_stop">AI ● Chạm để tắt</string>
+    <string name="manga_reader_ai_off_short">AI 0 MB</string>
+    <string name="manga_reader_page_subrange">Trang %1$d (%2$d/%3$d)</string>
+    <!-- DNS / WARP 1.1.1.1 -->
+    <string name="dns_mode_default">Mặc định</string>
+    <string name="dns_mode_1111">DNS 1.1.1.1</string>
+    <string name="dns_mode_warp">WARP 1.1.1.1</string>
+    <!-- Đổi đầu URL / tên miền -->
+    <string name="rewrite_url_menu">Đổi tên miền / đầu URL…</string>
+    <string name="rewrite_url_title">Đổi tên miền / đầu URL</string>
+    <string name="rewrite_url_desc">Thay vế đầu của các thẻ khớp (vd: youtube.com → somethingelse.net) và tuỳ chọn tải lại ảnh xem trước mới.</string>
+    <string name="rewrite_url_old_hint">Tên miền / đầu URL cũ</string>
+    <string name="rewrite_url_new_hint">Tên miền / đầu URL mới</string>
+    <string name="rewrite_url_match_count">Khớp %1$d / %2$d thẻ</string>
+    <string name="rewrite_url_rehydrate">Xoá ảnh cũ &amp; tải preview mới</string>
+    <string name="rewrite_url_apply">Áp dụng</string>
+    <!-- Menu nhấn giữ ảnh kiểu iOS Safari -->
+    <string name="img_menu_download">Tải ảnh xuống</string>
+    <string name="img_menu_copy">Sao chép ảnh</string>
+    <string name="img_menu_copy_link">Sao chép liên kết ảnh</string>
+    <string name="img_menu_open_new_tab">Mở ảnh ở thẻ mới</string>
+    <string name="img_menu_share">Chia sẻ ảnh</string>
+    <string name="img_menu_translate_manga">Dịch Manga trang này</string>
+    <string name="img_menu_saved_toast">Đã lưu %1$s vào Pictures/PrismBrowser</string>
+    <string name="menu_site_dns_warp">1.1.1.1 / WARP trang này</string>
+    <string name="site_dns_dialog_title">Mạng cho %1$s</string>
+    <string name="warp_not_active_pill">WARP 1.1.1.1 chưa bật · Mở app</string>
+    <string name="setting_global_dns_1111">DNS 1.1.1.1 tích hợp (DoH)</string>
+    <string name="setting_global_dns_1111_hint">Mã hoá DNS qua Cloudflare 1.1.1.1 toàn cục (hoặc bật riêng từng trang ở Menu)</string>
+    <string name="manga_quick_title">Tuỳ chọn dịch Manga</string>
+    <string name="manga_pc_ready_title">PC sẵn sàng · %1$s (%2$dms)</string>
+    <string name="manga_pc_checking">Đang tìm server PC GPU…</string>
+    <string name="manga_pc_offline_title">Server PC chưa chạy</string>
+    <string name="manga_pc_offline_hint">Mở Start-PrismMangaPC.bat trên PC để bật AI 1 chạm</string>
+    <string name="manga_pc_rescan">Quét lại</string>
+    <string name="manga_prefer_pc">Ưu tiên PC GPU khi sẵn sàng</string>
+    <string name="manga_quick_unload_btn">Tắt AI</string>
+    <string name="manga_reader_clean_mode">Chế độ Đọc sạch (chỉ đọc)</string>
+    <string name="manga_reader_continue_translate">Dịch tiếp trang còn lại…</string>
+    <string name="manga_reader_retranslate_menu">Dịch lại sang ngôn ngữ khác…</string>
+    <string name="manga_reader_open_source">Mở trang web gốc</string>
+    <string name="action_done">Xong</string>
     <string name="manga_batch_inspect_failed">Không đọc được danh sách trang trên web này</string>
     <string name="manga_status_error">Lỗi dịch Manga</string>
 </resources>

@@ -94,7 +94,7 @@
       sendResponse({ config });
       return false;
     }
-    if (msg.type === "chapter_info") {
+    if (msg.type === "chapter_info" || msg.type === "open_manga_quick_sheet") {
       const p = ensurePort();
       if (p) {
         try {

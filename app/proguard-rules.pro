@@ -5,3 +5,5 @@
 -dontwarn ai.onnxruntime.**
 -keep class org.json.** { *; }
 -dontwarn org.json.**
+-keep class com.atilika.kuromoji.** { *; }
+-dontwarn com.atilika.kuromoji.**

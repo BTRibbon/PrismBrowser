@@ -216,7 +216,7 @@ class MangaTextTranslatorTest {
         )
         assertTrue(enPrompt.contains("Sensei"))
         assertTrue(enPrompt.contains("panties"))
-        assertTrue(enPrompt.contains("Uncensored"))
+        assertTrue(enPrompt.contains("uncensored", ignoreCase = true))
 
         val cleaned = MangaTextTranslator.sanitizeCjkLeak(
             "Thanks 先生, you are greatっ",
