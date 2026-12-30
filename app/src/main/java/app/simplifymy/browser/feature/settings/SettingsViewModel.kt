@@ -74,6 +74,8 @@ class SettingsViewModel(private val components: Components) : ViewModel() {
 
     fun selectSearchEngine(engine: SearchEngine) = components.store.selectSearchEngine(engine)
 
+    fun clearMangaCache(): Int = components.mangaTranslator.clearCache()
+
     fun clearData(history: HistoryPeriod?, siteData: Boolean, cache: Boolean) {
         viewModelScope.launch {
             history?.let { components.history.clear(it) }

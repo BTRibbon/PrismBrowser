@@ -13,6 +13,7 @@ import app.simplifymy.browser.core.database.speedDialSnapshots
 import app.simplifymy.browser.core.errors.PageErrors
 import app.simplifymy.browser.core.intent.AppRequestInterceptor
 import app.simplifymy.browser.core.icons.DeclaredIcons
+import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
@@ -196,6 +197,8 @@ class Components(private val context: Context) {
     val tabGroupRepository by lazy { TabGroupRepository(database.tabGroups(), previewStore, previewHydrator) }
 
     val tabThumbnails by lazy { TabThumbnails(thumbnails, scope, previewStore, tabGroupRepository) }
+
+    val mangaTranslator by lazy { MangaTranslatorController(context, scope, client, settings) }
 
     private val declaredIcons by lazy { DeclaredIcons(client) }
 

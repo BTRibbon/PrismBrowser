@@ -20,8 +20,8 @@ android {
         applicationId = "com.btr.prismbrowser"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 17
-        versionName = "2.5.1"
+        versionCode = 18
+        versionName = "2.6.0"
     }
 
     splits {
@@ -111,6 +111,8 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.bundles.mozilla)
+    implementation(libs.mlkit.text.japanese)
+    implementation(libs.mlkit.translate)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

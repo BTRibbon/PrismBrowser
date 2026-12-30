@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Spring
@@ -47,6 +48,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,6 +92,7 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.SPEED_DIAL_URL
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
+import app.simplifymy.browser.core.manga.MangaTranslatorStatus
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
@@ -176,6 +179,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val prompt by addons.prompt.collectAsStateWithLifecycle()
     val popup by addons.popup.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val mangaStatus by context.components.mangaTranslator.status.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
@@ -570,6 +574,14 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             scope.launch { context.components.settings.setAdBlockEnabled(enabled) }
             notice = Notice(if (enabled) "Đã bật Chặn quảng cáo Native" else "Đã tạm tắt Chặn quảng cáo")
         },
+        toggleMangaTranslate = { enabled ->
+            Haptics.click(context)
+            scope.launch { context.components.settings.setMangaTranslateEnabled(enabled) }
+            notice = Notice(
+                if (enabled) context.getString(R.string.manga_toast_enabled)
+                else context.getString(R.string.manga_toast_disabled),
+            )
+        },
         forward = viewModel::goForward,
         savePage = viewModel::savePage,
         mobileView = viewModel::setMobileView,
@@ -635,6 +647,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 immersiveMode = manualImmersive,
                 onExitImmersive = { manualImmersive = false },
                 adBlockEnabled = settings.adBlockEnabled,
+                mangaTranslateEnabled = settings.mangaTranslateEnabled,
+                mangaStatus = mangaStatus,
                 blockedCount = blockedCount,
                 progress = { progress.value },
                 extensionActions = { extensionActions.value },
@@ -1026,6 +1040,8 @@ private fun BrowserChrome(
     immersiveMode: Boolean,
     onExitImmersive: () -> Unit,
     adBlockEnabled: Boolean,
+    mangaTranslateEnabled: Boolean = false,
+    mangaStatus: MangaTranslatorStatus = MangaTranslatorStatus.Idle,
     blockedCount: Int,
     progress: () -> Float,
     extensionActions: () -> List<ExtensionAction>,
@@ -1082,7 +1098,17 @@ private fun BrowserChrome(
             onQuickSave = onQuickSave,
             savedGroupCount = savedGroupCount,
             onTabs = onTabs,
-            menu = { BrowserMenu(state, adBlockEnabled, blockedCount, extensionActions, menuActions, immersiveMode = immersiveMode) },
+            menu = {
+                BrowserMenu(
+                    state = state,
+                    adBlockEnabled = adBlockEnabled,
+                    blockedCount = blockedCount,
+                    extensionActions = extensionActions,
+                    actions = menuActions,
+                    immersiveMode = immersiveMode,
+                    mangaTranslateEnabled = mangaTranslateEnabled,
+                )
+            },
             splitNavBar = bottomNavBar,
             editing = editing,
             onEditingChange = { editing = it },
@@ -1284,6 +1310,7 @@ private fun BrowserChrome(
                                     actions = menuActions,
                                     icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
                                     immersiveMode = immersiveMode,
+                                    mangaTranslateEnabled = mangaTranslateEnabled,
                                 )
                             },
                         )
@@ -1310,6 +1337,54 @@ private fun BrowserChrome(
                     .windowInsetsBottomHeight(WindowInsets.navigationBars)
                     .background(bg),
             )
+        }
+        // Unobtrusive Manga Translator status pill (auto-hides shortly after Ready so artwork stays 100% clear)
+        var showReadyPill by remember { mutableStateOf(false) }
+        LaunchedEffect(mangaStatus, mangaTranslateEnabled) {
+            if (mangaTranslateEnabled && mangaStatus is MangaTranslatorStatus.Ready && mangaStatus.clusterCount > 0) {
+                showReadyPill = true
+                kotlinx.coroutines.delay(2_200L)
+                showReadyPill = false
+            } else {
+                showReadyPill = false
+            }
+        }
+        val pillLabel = when (mangaStatus) {
+            is MangaTranslatorStatus.Translating -> stringResource(R.string.manga_status_translating)
+            is MangaTranslatorStatus.DownloadingModel -> stringResource(R.string.manga_status_downloading)
+            is MangaTranslatorStatus.Ready -> if (showReadyPill) {
+                stringResource(R.string.manga_status_ready, mangaStatus.clusterCount, mangaStatus.elapsedMs)
+            } else null
+            is MangaTranslatorStatus.Error -> stringResource(R.string.manga_status_error)
+            MangaTranslatorStatus.Idle -> null
+        }
+        AnimatedVisibility(
+            visible = mangaTranslateEnabled && !state.speedDial && pillLabel != null,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(contentInsets)
+                .padding(top = topChromeDp + 10.dp, end = 12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.88f, useBackdropBlur = false)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = pillLabel.orEmpty(),
+                    style = BrowserTheme.type.label,
+                    color = if (mangaStatus is MangaTranslatorStatus.Error) {
+                        BrowserTheme.colors.danger
+                    } else {
+                        BrowserTheme.colors.text
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         if (immersiveMode && !state.fullScreen) {
             Box(

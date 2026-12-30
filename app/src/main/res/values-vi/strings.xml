@@ -316,4 +316,40 @@
     <string name="setting_hide_status_bar_hint">Mở rộng web sát mép trên khi duyệt (vuốt mép trên để xem giờ)</string>
     <string name="menu_fullscreen">Toàn màn hình</string>
     <string name="action_exit_fullscreen">Thoát toàn màn hình</string>
+
+    <!-- Dịch Manga Tiếng Nhật Tức Thì Native -->
+    <string name="menu_manga_translate">Dịch Manga tức thì</string>
+    <string name="section_manga_translate">Dịch Manga</string>
+    <string name="setting_manga_enable">Dịch tiếng Nhật tức thì</string>
+    <string name="setting_manga_enable_hint">Tự dịch bóng thoại &amp; chữ ngoài khung (nhấn giữ ảnh để xem bản gốc)</string>
+    <string name="setting_manga_target_lang">Ngôn ngữ đích</string>
+    <string name="manga_lang_vi">Tiếng Việt</string>
+    <string name="manga_lang_en">English</string>
+    <string name="setting_manga_engine">Bộ máy dịch</string>
+    <string name="manga_engine_auto">Tự động</string>
+    <string name="manga_engine_gemini">Gemini AI</string>
+    <string name="manga_engine_offline">Offline</string>
+    <string name="setting_manga_api_key">Gemini API Key</string>
+    <string name="setting_manga_api_key_hint">Tuỳ chọn — mở khoá dịch AI tự nhiên như nhóm dịch (tự dự phòng Offline)</string>
+    <string name="manga_key_not_set">Chưa nhập</string>
+    <string name="manga_key_saved">Đã lưu (%1$s…)</string>
+    <string name="setting_manga_model">Mô hình Gemini</string>
+    <string name="manga_model_flash_lite">Gemini 3.5 Flash-Lite</string>
+    <string name="manga_model_helium">Gemini Helium</string>
+    <string name="setting_manga_custom_endpoint">Máy chủ AI cục bộ (Ollama / LM Studio)</string>
+    <string name="setting_manga_custom_endpoint_hint">Tuỳ chọn — server LAN tương thích OpenAI (SakuraLLM, Qwen, Gemma)</string>
+    <string name="manga_endpoint_not_set">Chưa dùng</string>
+    <string name="setting_manga_pretranslate">Dịch trước trang kế tiếp</string>
+    <string name="setting_manga_pretranslate_hint">Tải &amp; dịch ngầm 1–2 trang sau để lật trang tức thì (~0ms)</string>
+    <string name="setting_manga_no_bubble">Dịch chữ không có bóng thoại</string>
+    <string name="setting_manga_no_bubble_hint">Xoá nét chữ trên tranh vẽ &amp; vẽ chữ có viền sắc nét (không đóng khung trắng)</string>
+    <string name="setting_manga_clear_cache">Xoá bộ nhớ đệm dịch</string>
+    <string name="setting_manga_clear_cache_hint">Giải phóng các trang manga đã dịch trong bộ nhớ</string>
+    <string name="manga_cache_cleared">Đã xoá bộ nhớ đệm dịch Manga</string>
+    <string name="manga_toast_enabled">Đã bật Dịch Manga — nhấn giữ ảnh để xem bản gốc</string>
+    <string name="manga_toast_disabled">Đã tắt Dịch Manga</string>
+    <string name="manga_status_translating">Đang dịch Manga…</string>
+    <string name="manga_status_downloading">Đang tải gói dịch Offline…</string>
+    <string name="manga_status_ready">Đã dịch · %1$d khung (%2$dms)</string>
+    <string name="manga_status_error">Lỗi dịch Manga</string>
 </resources>

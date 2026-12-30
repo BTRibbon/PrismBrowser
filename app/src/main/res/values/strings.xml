@@ -316,4 +316,40 @@
     <string name="setting_hide_status_bar_hint">Reclaim top status bar area while browsing (swipe top edge to peek)</string>
     <string name="menu_fullscreen">Full screen</string>
     <string name="action_exit_fullscreen">Exit full screen</string>
+
+    <!-- Native Instant Japanese Manga Translator -->
+    <string name="menu_manga_translate">Instant Manga Translate</string>
+    <string name="section_manga_translate">Manga Translator</string>
+    <string name="setting_manga_enable">Instant Japanese translation</string>
+    <string name="setting_manga_enable_hint">Translates bubbles &amp; floating SFX seamlessly on page (press &amp; hold to peek original)</string>
+    <string name="setting_manga_target_lang">Target language</string>
+    <string name="manga_lang_vi">Tiếng Việt</string>
+    <string name="manga_lang_en">English</string>
+    <string name="setting_manga_engine">Translation engine</string>
+    <string name="manga_engine_auto">Auto</string>
+    <string name="manga_engine_gemini">Gemini AI</string>
+    <string name="manga_engine_offline">Offline</string>
+    <string name="setting_manga_api_key">Gemini API Key</string>
+    <string name="setting_manga_api_key_hint">Optional — unlocks natural AI scanlation quality (falls back offline automatically)</string>
+    <string name="manga_key_not_set">Not set</string>
+    <string name="manga_key_saved">Saved (%1$s…)</string>
+    <string name="setting_manga_model">Gemini model</string>
+    <string name="manga_model_flash_lite">Gemini 3.5 Flash-Lite</string>
+    <string name="manga_model_helium">Gemini Helium</string>
+    <string name="setting_manga_custom_endpoint">Local AI server (Ollama / LM Studio)</string>
+    <string name="setting_manga_custom_endpoint_hint">Optional OpenAI-compatible LAN server (e.g. SakuraLLM, Qwen, Gemma)</string>
+    <string name="manga_endpoint_not_set">Not used</string>
+    <string name="setting_manga_pretranslate">Pre-translate next pages</string>
+    <string name="setting_manga_pretranslate_hint">Loads upcoming pages in background for instant page turns</string>
+    <string name="setting_manga_no_bubble">Translate text without bubbles</string>
+    <string name="setting_manga_no_bubble_hint">Inpaints Japanese strokes on artwork &amp; adds crisp outlined comic text</string>
+    <string name="setting_manga_clear_cache">Clear translation cache</string>
+    <string name="setting_manga_clear_cache_hint">Frees cached translated manga pages in memory</string>
+    <string name="manga_cache_cleared">Translation cache cleared</string>
+    <string name="manga_toast_enabled">Manga Translate ON — hold image to peek Japanese</string>
+    <string name="manga_toast_disabled">Manga Translate OFF</string>
+    <string name="manga_status_translating">Translating…</string>
+    <string name="manga_status_downloading">Downloading offline model…</string>
+    <string name="manga_status_ready">Translated · %1$d boxes (%2$dms)</string>
+    <string name="manga_status_error">Translation error</string>
 </resources>

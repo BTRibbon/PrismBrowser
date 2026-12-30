@@ -1,0 +1,28 @@
+{
+  "manifest_version": 2,
+  "name": "Prism Manga Translator",
+  "version": "1.0.0",
+  "description": "Native instant Japanese manga translation overlay with next-page pre-translation.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "prism-manga-translate@btr.com"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

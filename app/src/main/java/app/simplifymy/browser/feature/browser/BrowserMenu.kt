@@ -38,6 +38,7 @@ class MenuActions(
     val open: (Overlay) -> Unit,
     val pinPreview: () -> Unit,
     val toggleAdBlock: (Boolean) -> Unit,
+    val toggleMangaTranslate: (Boolean) -> Unit = {},
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
@@ -57,6 +58,7 @@ fun BrowserMenu(
     actions: MenuActions,
     icon: androidx.compose.ui.graphics.vector.ImageVector = BrowserIcons.More,
     immersiveMode: Boolean = false,
+    mangaTranslateEnabled: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
@@ -106,6 +108,13 @@ fun BrowserMenu(
                 icon = BrowserIcons.Secure,
                 value = if (blockedCount > 0) blockedCount.toString() else null,
                 checked = adBlockEnabled,
+            )
+            MenuRow(
+                label = stringResource(R.string.menu_manga_translate),
+                onClick = run { actions.toggleMangaTranslate(!mangaTranslateEnabled) },
+                icon = BrowserIcons.Translate,
+                enabled = page,
+                checked = mangaTranslateEnabled,
             )
             MenuDivider()
             MenuRow(stringResource(R.string.action_bookmarks), run { actions.open(Overlay.Bookmarks) }, icon = BrowserIcons.Bookmark)

@@ -35,6 +35,9 @@ import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.Language
+import app.simplifymy.browser.core.settings.MangaEngineMode
+import app.simplifymy.browser.core.settings.MangaGeminiModel
+import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.core.settings.SPEED_DIAL_COLUMNS
 import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.core.settings.SpeedDialStyle
@@ -122,6 +125,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         onSelectEngine = { id -> engines.choices.find { it.id == id }?.let(viewModel::selectSearchEngine) },
         onSelectAppIcon = viewModel::setAppIcon,
         onClearData = viewModel::clearData,
+        onClearMangaCache = viewModel::clearMangaCache,
         onOpenUrl = onOpenUrl,
         onOpenImport = onOpenImport,
         onBack = onBack,
@@ -144,6 +148,7 @@ fun SettingsContent(
     onSelectEngine: (String) -> Unit,
     onSelectAppIcon: (AppIcon) -> Unit,
     onClearData: (history: HistoryPeriod?, siteData: Boolean, cache: Boolean) -> Unit,
+    onClearMangaCache: () -> Int = { 0 },
     onOpenUrl: (String) -> Unit,
     onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
@@ -152,6 +157,9 @@ fun SettingsContent(
     val uriHandler = LocalUriHandler.current
     var clearing by remember { mutableStateOf(false) }
     var addingDomainRule by remember { mutableStateOf(false) }
+    var editingMangaKey by remember { mutableStateOf(false) }
+    var editingMangaEndpoint by remember { mutableStateOf(false) }
+    var localNotice by remember { mutableStateOf<String?>(null) }
     val rateConfig = remember(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson) {
         PreviewRateLimitConfig.fromJson(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson)
     }
@@ -353,6 +361,81 @@ fun SettingsContent(
                     LinkSetting(stringResource(R.string.setting_clear_data), { clearing = true }, stringResource(R.string.setting_clear_data_hint))
                 }
 
+                SettingsSection(stringResource(R.string.section_manga_translate)) {
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_enable),
+                        settings.mangaTranslateEnabled,
+                        { update { setMangaTranslateEnabled(it) } },
+                        hint = stringResource(R.string.setting_manga_enable_hint),
+                    )
+                    PickerSetting(stringResource(R.string.setting_manga_target_lang)) {
+                        SegmentedPicker(
+                            MangaTargetLang.entries,
+                            settings.mangaTargetLang,
+                            { update { setMangaTargetLang(it) } },
+                        ) { stringResource(it.labelRes) }
+                    }
+                    PickerSetting(stringResource(R.string.setting_manga_engine)) {
+                        SegmentedPicker(
+                            MangaEngineMode.entries,
+                            settings.mangaEngineMode,
+                            { update { setMangaEngineMode(it) } },
+                        ) { stringResource(it.labelRes) }
+                    }
+                    val keyMasked = if (settings.mangaGeminiApiKey.isBlank()) {
+                        stringResource(R.string.manga_key_not_set)
+                    } else {
+                        stringResource(R.string.manga_key_saved, settings.mangaGeminiApiKey.take(6))
+                    }
+                    ValueSetting(
+                        label = stringResource(R.string.setting_manga_api_key),
+                        value = keyMasked,
+                        hint = stringResource(R.string.setting_manga_api_key_hint),
+                        onClick = { editingMangaKey = true },
+                    )
+                    DropdownSetting(
+                        label = stringResource(R.string.setting_manga_model),
+                        options = MangaGeminiModel.entries,
+                        selected = settings.mangaGeminiModel,
+                        onSelect = { update { setMangaGeminiModel(it) } },
+                    ) { stringResource(it.labelRes) }
+                    val endpointDisplay = if (settings.mangaCustomEndpoint.isBlank()) {
+                        stringResource(R.string.manga_endpoint_not_set)
+                    } else {
+                        settings.mangaCustomEndpoint
+                            .removePrefix("http://")
+                            .removePrefix("https://")
+                            .substringBefore('/')
+                    }
+                    ValueSetting(
+                        label = stringResource(R.string.setting_manga_custom_endpoint),
+                        value = endpointDisplay,
+                        hint = stringResource(R.string.setting_manga_custom_endpoint_hint),
+                        onClick = { editingMangaEndpoint = true },
+                    )
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_pretranslate),
+                        settings.mangaPretranslateNext,
+                        { update { setMangaPretranslateNext(it) } },
+                        hint = stringResource(R.string.setting_manga_pretranslate_hint),
+                    )
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_no_bubble),
+                        settings.mangaTranslateNoBubble,
+                        { update { setMangaTranslateNoBubble(it) } },
+                        hint = stringResource(R.string.setting_manga_no_bubble_hint),
+                    )
+                    val clearedLabel = stringResource(R.string.manga_cache_cleared)
+                    LinkSetting(
+                        label = stringResource(R.string.setting_manga_clear_cache),
+                        onClick = {
+                            onClearMangaCache()
+                            localNotice = clearedLabel
+                        },
+                        hint = stringResource(R.string.setting_manga_clear_cache_hint),
+                    )
+                }
+
                 SettingsSection(stringResource(R.string.section_preview_perf)) {
                     DropdownSetting(
                         label = stringResource(R.string.setting_preview_default_delay),
@@ -431,12 +514,44 @@ fun SettingsContent(
             }
         }
 
-        backupMessage?.let {
-            Snackbar(it, onBackupShown, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+        (backupMessage ?: localNotice)?.let {
+            Snackbar(
+                it,
+                {
+                    if (backupMessage != null) onBackupShown() else localNotice = null
+                },
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+            )
         }
     }
 
     if (clearing) ClearDataDialog(onDismiss = { clearing = false }, onClear = { h, s, c -> onClearData(h, s, c); clearing = false })
+
+    if (editingMangaKey) {
+        GeminiApiKeyDialog(
+            initialKey = settings.mangaGeminiApiKey,
+            onDismiss = { editingMangaKey = false },
+            onSave = { key ->
+                update { setMangaGeminiApiKey(key) }
+                editingMangaKey = false
+            },
+        )
+    }
+
+    if (editingMangaEndpoint) {
+        CustomEndpointDialog(
+            initialUrl = settings.mangaCustomEndpoint,
+            initialModel = settings.mangaCustomModel,
+            onDismiss = { editingMangaEndpoint = false },
+            onSave = { url, model ->
+                update {
+                    setMangaCustomEndpoint(url)
+                    setMangaCustomModel(model)
+                }
+                editingMangaEndpoint = false
+            },
+        )
+    }
 
     if (addingDomainRule) {
         AddDomainDelayDialog(
@@ -479,6 +594,60 @@ private fun AddDomainDelayDialog(
             value = seconds,
             range = 0..60,
             onChange = { seconds = it },
+        )
+    }
+}
+
+@Composable
+private fun CustomEndpointDialog(
+    initialUrl: String,
+    initialModel: String,
+    onDismiss: () -> Unit,
+    onSave: (url: String, model: String) -> Unit,
+) {
+    var url by remember { mutableStateOf(initialUrl) }
+    var model by remember { mutableStateOf(initialModel) }
+    BrowserDialog(
+        title = stringResource(R.string.setting_manga_custom_endpoint),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_save),
+        onConfirm = { onSave(url.trim(), model.trim()) },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        InputField(
+            value = url,
+            onValueChange = { url = it },
+            placeholder = "http://192.168.1.x:11434/v1/chat/completions",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        InputField(
+            value = model,
+            onValueChange = { model = it },
+            placeholder = "qwen2.5:7b / gemma4",
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun GeminiApiKeyDialog(
+    initialKey: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var key by remember { mutableStateOf(initialKey) }
+    BrowserDialog(
+        title = stringResource(R.string.setting_manga_api_key),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_save),
+        onConfirm = { onSave(key.trim()) },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        InputField(
+            value = key,
+            onValueChange = { key = it },
+            placeholder = "AIza…",
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

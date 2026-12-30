@@ -41,6 +41,22 @@ enum class TabStripPosition(@StringRes val labelRes: Int) {
     Hidden(R.string.position_hidden),
 }
 
+enum class MangaTargetLang(val code: String, @StringRes val labelRes: Int) {
+    Vietnamese("vi", R.string.manga_lang_vi),
+    English("en", R.string.manga_lang_en),
+}
+
+enum class MangaEngineMode(@StringRes val labelRes: Int) {
+    Auto(R.string.manga_engine_auto),
+    Gemini(R.string.manga_engine_gemini),
+    Offline(R.string.manga_engine_offline),
+}
+
+enum class MangaGeminiModel(val apiModel: String, @StringRes val labelRes: Int) {
+    FlashLite("gemini-3.5-flash-lite", R.string.manga_model_flash_lite),
+    Helium("gemini-helium", R.string.manga_model_helium),
+}
+
 data class BrowserSettings(
     val themeMode: ThemeMode = ThemeMode.System,
     val accent: Accent = Accent.Indigo,
@@ -71,6 +87,15 @@ data class BrowserSettings(
     val previewDefaultDelayMs: Long = 1_000L,
     val previewDomainDelaysJson: String = "{}",
     val maxWarmGroupTabs: Int = 15,
+    val mangaTranslateEnabled: Boolean = false,
+    val mangaTargetLang: MangaTargetLang = MangaTargetLang.Vietnamese,
+    val mangaEngineMode: MangaEngineMode = MangaEngineMode.Auto,
+    val mangaGeminiApiKey: String = "",
+    val mangaGeminiModel: MangaGeminiModel = MangaGeminiModel.FlashLite,
+    val mangaCustomEndpoint: String = "",
+    val mangaCustomModel: String = "",
+    val mangaPretranslateNext: Boolean = true,
+    val mangaTranslateNoBubble: Boolean = true,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -105,6 +130,15 @@ private object Keys {
     val previewDefaultDelayMs = longPreferencesKey("preview_default_delay_ms")
     val previewDomainDelaysJson = stringPreferencesKey("preview_domain_delays_json")
     val maxWarmGroupTabs = intPreferencesKey("max_warm_group_tabs")
+    val mangaTranslateEnabled = booleanPreferencesKey("manga_translate_enabled")
+    val mangaTargetLang = stringPreferencesKey("manga_target_lang")
+    val mangaEngineMode = stringPreferencesKey("manga_engine_mode")
+    val mangaGeminiApiKey = stringPreferencesKey("manga_gemini_api_key")
+    val mangaGeminiModel = stringPreferencesKey("manga_gemini_model")
+    val mangaCustomEndpoint = stringPreferencesKey("manga_custom_endpoint")
+    val mangaCustomModel = stringPreferencesKey("manga_custom_model")
+    val mangaPretranslateNext = booleanPreferencesKey("manga_pretranslate_next")
+    val mangaTranslateNoBubble = booleanPreferencesKey("manga_translate_no_bubble")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
 }
@@ -154,6 +188,15 @@ class SettingsRepository(private val context: Context) {
             previewDefaultDelayMs = (p[Keys.previewDefaultDelayMs] ?: defaults.previewDefaultDelayMs).coerceIn(0L, 60_000L),
             previewDomainDelaysJson = p[Keys.previewDomainDelaysJson] ?: defaults.previewDomainDelaysJson,
             maxWarmGroupTabs = (p[Keys.maxWarmGroupTabs] ?: defaults.maxWarmGroupTabs).coerceIn(3, 30),
+            mangaTranslateEnabled = p[Keys.mangaTranslateEnabled] ?: defaults.mangaTranslateEnabled,
+            mangaTargetLang = p.enum(Keys.mangaTargetLang, defaults.mangaTargetLang),
+            mangaEngineMode = p.enum(Keys.mangaEngineMode, defaults.mangaEngineMode),
+            mangaGeminiApiKey = p[Keys.mangaGeminiApiKey] ?: defaults.mangaGeminiApiKey,
+            mangaGeminiModel = p.enum(Keys.mangaGeminiModel, defaults.mangaGeminiModel),
+            mangaCustomEndpoint = p[Keys.mangaCustomEndpoint] ?: defaults.mangaCustomEndpoint,
+            mangaCustomModel = p[Keys.mangaCustomModel] ?: defaults.mangaCustomModel,
+            mangaPretranslateNext = p[Keys.mangaPretranslateNext] ?: defaults.mangaPretranslateNext,
+            mangaTranslateNoBubble = p[Keys.mangaTranslateNoBubble] ?: defaults.mangaTranslateNoBubble,
         )
     }
 
@@ -207,6 +250,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPreviewDefaultDelayMs(value: Long) = put(Keys.previewDefaultDelayMs, value.coerceIn(0L, 60_000L))
     suspend fun setPreviewDomainDelaysJson(value: String) = put(Keys.previewDomainDelaysJson, value)
     suspend fun setMaxWarmGroupTabs(value: Int) = put(Keys.maxWarmGroupTabs, value.coerceIn(3, 30))
+    suspend fun setMangaTranslateEnabled(value: Boolean) = put(Keys.mangaTranslateEnabled, value)
+    suspend fun setMangaTargetLang(value: MangaTargetLang) = put(Keys.mangaTargetLang, value)
+    suspend fun setMangaEngineMode(value: MangaEngineMode) = put(Keys.mangaEngineMode, value)
+    suspend fun setMangaGeminiApiKey(value: String) = put(Keys.mangaGeminiApiKey, value.trim())
+    suspend fun setMangaGeminiModel(value: MangaGeminiModel) = put(Keys.mangaGeminiModel, value)
+    suspend fun setMangaCustomEndpoint(value: String) = put(Keys.mangaCustomEndpoint, value.trim())
+    suspend fun setMangaCustomModel(value: String) = put(Keys.mangaCustomModel, value.trim())
+    suspend fun setMangaPretranslateNext(value: Boolean) = put(Keys.mangaPretranslateNext, value)
+    suspend fun setMangaTranslateNoBubble(value: Boolean) = put(Keys.mangaTranslateNoBubble, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

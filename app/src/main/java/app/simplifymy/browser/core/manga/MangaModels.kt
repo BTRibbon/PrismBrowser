@@ -1,0 +1,122 @@
+package app.simplifymy.browser.core.manga
+
+import kotlin.math.max
+import kotlin.math.min
+
+data class BoxRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+    val area: Int get() = width * height
+
+    fun expanded(pad: Int, maxW: Int, maxH: Int): BoxRect = BoxRect(
+        left = (left - pad).coerceAtLeast(0),
+        top = (top - pad).coerceAtLeast(0),
+        right = (right + pad).coerceAtMost(maxW),
+        bottom = (bottom + pad).coerceAtMost(maxH),
+    )
+
+    fun expandedXY(padX: Int, padY: Int, maxW: Int, maxH: Int): BoxRect = BoxRect(
+        left = (left - padX).coerceAtLeast(0),
+        top = (top - padY).coerceAtLeast(0),
+        right = (right + padX).coerceAtMost(maxW),
+        bottom = (bottom + padY).coerceAtMost(maxH),
+    )
+
+    fun intersects(other: BoxRect): Boolean =
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top
+
+    fun contains(x: Int, y: Int): Boolean =
+        x in left until right && y in top until bottom
+
+    fun union(other: BoxRect): BoxRect = BoxRect(
+        left = min(left, other.left),
+        top = min(top, other.top),
+        right = max(right, other.right),
+        bottom = max(bottom, other.bottom),
+    )
+}
+
+data class OcrLine(
+    val text: String,
+    val box: BoxRect,
+    val vertical: Boolean,
+    val elementBoxes: List<BoxRect> = listOf(box),
+)
+
+enum class BackgroundStyle {
+    BUBBLE_LIGHT,
+    BUBBLE_DARK,
+    ON_ARTWORK,
+}
+
+data class TextCluster(
+    val id: Int,
+    val text: String,
+    val box: BoxRect,
+    val lineBoxes: List<BoxRect>,
+    val elementBoxes: List<BoxRect>,
+    val vertical: Boolean,
+    val backgroundStyle: BackgroundStyle,
+    val bgColorArgb: Int,
+    val bgStdDev: Float,
+)
+
+data class TranslatedCluster(
+    val cluster: TextCluster,
+    val translatedText: String,
+)
+
+data class TranslationBatchResult(
+    val translations: Map<Int, String>,
+    val usedEngine: String,
+)
+
+sealed interface MangaTranslatorStatus {
+    data object Idle : MangaTranslatorStatus
+    data class Translating(val activeCount: Int) : MangaTranslatorStatus
+    data object DownloadingModel : MangaTranslatorStatus
+    data class Ready(val clusterCount: Int, val elapsedMs: Long, val usedEngine: String) : MangaTranslatorStatus
+    data class Error(val message: String) : MangaTranslatorStatus
+}
+
+interface PixelSampler {
+    val width: Int
+    val height: Int
+    fun pixelAt(x: Int, y: Int): Int
+}
+
+internal fun argbLuma(argb: Int): Float {
+    val r = (argb ushr 16) and 0xFF
+    val g = (argb ushr 8) and 0xFF
+    val b = argb and 0xFF
+    return 0.299f * r + 0.587f * g + 0.114f * b
+}
+
+internal fun colorDistanceRgb(c1: Int, c2: Int): Float {
+    val dr = ((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)
+    val dg = ((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)
+    val db = (c1 and 0xFF) - (c2 and 0xFF)
+    return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
+}
+
+internal fun containsJapaneseScript(text: String): Boolean {
+    for (ch in text) {
+        val code = ch.code
+        if (code in 0x3040..0x309F || // Hiragana
+            code in 0x30A0..0x30FF || // Katakana
+            code in 0x3400..0x4DBF || // CJK Ext A
+            code in 0x4E00..0x9FFF || // CJK Unified Ideographs
+            code in 0xFF66..0xFF9F    // Half-width Katakana
+        ) {
+            return true
+        }
+    }
+    return false
+}

@@ -83,6 +83,18 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
+            // Built-in Native Instant Japanese Manga Translator (ML Kit OCR + Gemini / Offline Translate)
+            runCatching {
+                engine.installBuiltInWebExtension(
+                    id = PRISM_MANGA_TRANSLATE_ID,
+                    url = "resource://android/assets/extensions/prism-manga-translate/",
+                    onSuccess = { ext ->
+                        mangaTranslator.attachExtension(ext)
+                        engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                    },
+                    onError = { _ -> },
+                )
+            }
             scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch(Dispatchers.IO) { runCatching { feedbackEngine } }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }
@@ -124,5 +136,6 @@ class BrowserApp : Application() {
     private companion object {
         const val PRISM_ADBLOCK_ID = "prism-adblock@btr.com"
         const val PRISM_SCROLL_RESTORE_ID = "prism-scroll-restore@btr.com"
+        const val PRISM_MANGA_TRANSLATE_ID = "prism-manga-translate@btr.com"
     }
 }
