@@ -20,8 +20,8 @@ android {
         applicationId = "com.btr.prismbrowser"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 19
-        versionName = "2.7.0"
+        versionCode = 20
+        versionName = "2.8.0"
     }
 
     splits {
@@ -73,6 +73,8 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Extract libprism_llama_server.so to nativeLibraryDir so ProcessBuilder can execute it on Android 10–17
+        jniLibs.useLegacyPackaging = true
     }
 }
 
@@ -113,6 +115,7 @@ dependencies {
     implementation(libs.bundles.mozilla)
     implementation(libs.mlkit.text.japanese)
     implementation(libs.mlkit.translate)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

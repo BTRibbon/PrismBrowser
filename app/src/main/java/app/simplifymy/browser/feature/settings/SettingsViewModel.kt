@@ -8,10 +8,12 @@ import app.simplifymy.browser.componentsFactory
 import app.simplifymy.browser.core.backup.BackupCounts
 import app.simplifymy.browser.core.history.HistoryPeriod
 import app.simplifymy.browser.core.history.clear
+import app.simplifymy.browser.core.manga.ModelDownloadProgress
 import app.simplifymy.browser.core.search.choices
 import app.simplifymy.browser.core.search.selectSearchEngine
 import app.simplifymy.browser.core.search.selectedId
 import app.simplifymy.browser.core.settings.BrowserSettings
+import app.simplifymy.browser.core.settings.MangaOnDeviceModel
 import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.ui.theme.AppIcon
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +77,44 @@ class SettingsViewModel(private val components: Components) : ViewModel() {
     fun selectSearchEngine(engine: SearchEngine) = components.store.selectSearchEngine(engine)
 
     fun clearMangaCache(): Int = components.mangaTranslator.clearCache()
+
+    val mangaDownloadProgress: StateFlow<ModelDownloadProgress> =
+        components.mangaTranslator.modelManager.downloadProgress
+
+    val mangaModelsVersion: StateFlow<Int> =
+        components.mangaTranslator.modelManager.installedVersion
+
+    fun isMangaOnDeviceReady(preset: MangaOnDeviceModel): Boolean =
+        components.mangaTranslator.modelManager.isReady(preset)
+
+    fun isMangaOcrInstalled(): Boolean =
+        components.mangaTranslator.modelManager.isOcrPackInstalled()
+
+    fun isMangaMmprojInstalled(preset: MangaOnDeviceModel): Boolean =
+        components.mangaTranslator.modelManager.isMmprojInstalled(preset)
+
+    fun mangaModelsSizeMb(): Long =
+        components.mangaTranslator.modelManager.installedSizeBytes() / (1024L * 1024L)
+
+    fun startMangaModelDownload(preset: MangaOnDeviceModel, includeVision: Boolean) {
+        components.mangaTranslator.modelManager.startDownload(
+            scope = components.scope,
+            preset = preset,
+            includeVision = includeVision,
+        )
+    }
+
+    fun cancelMangaModelDownload() {
+        components.mangaTranslator.modelManager.cancelDownload()
+    }
+
+    fun deleteMangaModels() {
+        viewModelScope.launch {
+            components.mangaTranslator.localLlama.stop()
+            components.mangaTranslator.modelManager.deleteAllModels()
+            components.mangaTranslator.clearCache()
+        }
+    }
 
     fun clearData(history: HistoryPeriod?, siteData: Boolean, cache: Boolean) {
         viewModelScope.launch {

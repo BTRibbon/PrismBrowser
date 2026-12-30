@@ -37,9 +37,12 @@ class MangaTranslatorController(
     private val client: Client,
     private val settingsRepo: SettingsRepository,
 ) {
-    private val ocrEngine by lazy { MangaOcrEngine() }
+    val modelManager = OnDeviceMangaModelManager(context)
+    val localLlama = LocalLlamaServerManager(context)
+    private val onnxOcrEngine by lazy { OnnxMangaOcrEngine(modelManager) }
+    private val mlkitOcrEngine by lazy { MangaOcrEngine() }
     private val clusterer by lazy { MangaTextClusterer() }
-    private val translator by lazy { MangaTextTranslator() }
+    private val translator by lazy { MangaTextTranslator(modelManager, localLlama) }
     private val storyContext by lazy { MangaStoryContext() }
     private val cleanerAndTypesetter by lazy { MangaCleanerAndTypesetter(context) }
 
@@ -76,16 +79,29 @@ class MangaTranslatorController(
                     prev.mangaCustomModel != next.mangaCustomModel ||
                     prev.mangaTranslateNoBubble != next.mangaTranslateNoBubble ||
                     prev.mangaVisionContext != next.mangaVisionContext ||
-                    prev.mangaCrossPageContext != next.mangaCrossPageContext
+                    prev.mangaCrossPageContext != next.mangaCrossPageContext ||
+                    prev.mangaOnDeviceModel != next.mangaOnDeviceModel ||
+                    prev.mangaOnDeviceVision != next.mangaOnDeviceVision
                 if (configChanged) {
                     pushConfigToPort()
                     if (!next.mangaTranslateEnabled) {
                         _status.value = MangaTranslatorStatus.Idle
+                        scope.launch {
+                            localLlama.stop()
+                            onnxOcrEngine.release()
+                        }
                     }
                 }
                 if (translationChanged && next.mangaTranslateEnabled) {
                     retranslateActive()
                 }
+            }
+        }
+        // Periodically stop idle on-device llama-server (5 min idle) to free RAM & save battery
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                localLlama.stopIfIdle()
             }
         }
     }
@@ -124,6 +140,11 @@ class MangaTranslatorController(
         pageCache.evictAll()
         storyContext.clear()
         return count
+    }
+
+    fun releaseOnLowMemory() {
+        localLlama.stopAsync()
+        scope.launch { onnxOcrEngine.release() }
     }
 
     fun retranslateActive() {
@@ -206,6 +227,9 @@ class MangaTranslatorController(
             append('|').append(s.mangaTranslateNoBubble)
             append('|').append(s.mangaVisionContext)
             append('|').append(s.mangaCrossPageContext)
+            append('|').append(s.mangaOnDeviceModel.id)
+            append('|').append(s.mangaOnDeviceVision)
+            append('|').append(modelManager.installedVersion.value)
         }
 
         if (forceRefresh) {
@@ -295,8 +319,77 @@ class MangaTranslatorController(
         val bitmap = decodeSourceBitmap(dataUrl, imageUrl, referer) ?: return null
         try {
             val tOcrStart = System.currentTimeMillis()
-            val ocrLines = ocrEngine.recognize(bitmap)
+            val ocrPage = if (onnxOcrEngine.isAvailable()) {
+                runCatching {
+                    val primary = onnxOcrEngine.recognize(bitmap)
+                    // Fast hybrid recall safety net: catch any horizontal dark narration bar or grey panel
+                    // that comic-text-detector under-scored, then re-read those exact crops with high-accuracy manga-ocr!
+                    val mlLines = runCatching { mlkitOcrEngine.recognize(bitmap) }.getOrDefault(emptyList())
+                    if (mlLines.isNotEmpty()) {
+                        val pixelsTemp = IntArray(bitmap.width * bitmap.height)
+                        bitmap.getPixels(pixelsTemp, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                        val tmpSampler = object : PixelSampler {
+                            override val width: Int = bitmap.width
+                            override val height: Int = bitmap.height
+                            override fun pixelAt(x: Int, y: Int): Int = pixelsTemp[y * width + x]
+                        }
+                        val mlClusters = clusterer.cluster(mlLines, tmpSampler, includeNoBubble = s.mangaTranslateNoBubble)
+                        val missedClusters = mlClusters.filter { mc ->
+                            val overlapsCtd = primary.lines.any { ctd ->
+                                ctd.box.iou(mc.box) > 0.14f ||
+                                    ctd.box.contains(mc.box.centerX.toInt(), mc.box.centerY.toInt()) ||
+                                    mc.box.contains(ctd.box.centerX.toInt(), ctd.box.centerY.toInt())
+                            }
+                            !overlapsCtd
+                        }
+                        if (missedClusters.isNotEmpty()) {
+                            // Horizontal wide bars (e.g. narration strips) are read accurately by ML Kit;
+                            // squashing them into 224x224 manga-ocr distorts them. Vertical/square bubbles use manga-ocr!
+                            val horizLines = missedClusters
+                                .filter { it.box.width > it.box.height * 2.2f }
+                                .map { mc ->
+                                    OcrLine(
+                                        text = mc.text,
+                                        box = mc.box,
+                                        vertical = false,
+                                        elementBoxes = mc.elementBoxes,
+                                        extraEraseBoxes = mc.eraseBoxes,
+                                    )
+                                }
+                            val vertBoxes = missedClusters
+                                .filter { it.box.width <= it.box.height * 2.2f }
+                                .map { it.box }
+                            val vertLines = if (vertBoxes.isNotEmpty()) {
+                                onnxOcrEngine.recognizeCrops(bitmap, vertBoxes)
+                            } else {
+                                emptyList()
+                            }
+                            val recovered = horizLines + vertLines
+                            Log.i(TAG, "HYBRID recall: MLKit found ${missedClusters.size} missed (horiz=${horizLines.size}, vertOcr=${vertLines.size})")
+                            primary.copy(lines = primary.lines + recovered)
+                        } else {
+                            primary
+                        }
+                    } else {
+                        primary
+                    }
+                }.getOrElse { err ->
+                    Log.w(TAG, "ONNX OCR failed (${err.message}), falling back to ML Kit")
+                    OcrPageResult(mlkitOcrEngine.recognize(bitmap), null, "ML Kit")
+                }
+            } else {
+                OcrPageResult(mlkitOcrEngine.recognize(bitmap), null, "ML Kit")
+            }
+            val ocrLines = ocrPage.lines
+            val segMask = ocrPage.segMask
             val tOcrEnd = System.currentTimeMillis()
+            if (isPrefetch && activeHighCount.get() > 0) {
+                var waited = 0
+                while (activeHighCount.get() > 0 && waited < 90) {
+                    kotlinx.coroutines.delay(500)
+                    waited++
+                }
+            }
 
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
@@ -306,12 +399,27 @@ class MangaTranslatorController(
                 override fun pixelAt(x: Int, y: Int): Int = pixels[y * width + x]
             }
 
-            val clusters = clusterer.cluster(ocrLines, sampler, includeNoBubble = s.mangaTranslateNoBubble)
+            // When using CTD+MangaOCR, blocks are already cleanly segmented per bubble; don't over-merge across panels!
+            val clusters = if (ocrPage.engineName == "CTD+MangaOCR") {
+                val filtered = if (s.mangaTranslateNoBubble) ocrLines else ocrLines.filter { line ->
+                    clusterer.classifySingleBox(0, line.box, line.text, sampler).backgroundStyle != BackgroundStyle.ON_ARTWORK
+                }
+                val bandH = (sampler.height * 0.14f).coerceAtLeast(100f)
+                filtered.sortedWith(
+                    compareBy<OcrLine> { (it.box.top / bandH).toInt() }
+                        .thenByDescending { it.box.centerX }
+                        .thenBy { it.box.top },
+                ).mapIndexed { idx, line ->
+                    clusterer.classifySingleBox(idx, line.box, line.text, sampler)
+                }
+            } else {
+                clusterer.cluster(ocrLines, sampler, includeNoBubble = s.mangaTranslateNoBubble)
+            }
             val canUseVisionRecovery = s.mangaVisionContext &&
                 s.mangaEngineMode != app.simplifymy.browser.core.settings.MangaEngineMode.Offline &&
                 (s.mangaCustomEndpoint.isNotBlank() || s.mangaGeminiApiKey.isNotBlank())
             if (clusters.isEmpty() && !canUseVisionRecovery) {
-                Log.i(TAG, "No JP text in $imageKey (ocr=${tOcrEnd - tOcrStart}ms)")
+                Log.i(TAG, "No JP text in $imageKey (ocrEngine=${ocrPage.engineName} ocr=${tOcrEnd - tOcrStart}ms)")
                 return TranslatedPayload(null, 0, tOcrEnd - t0, "None")
             }
 
@@ -339,6 +447,8 @@ class MangaTranslatorController(
                 pageBitmap = bitmap,
                 storyContextPrompt = ctxPrompt,
                 useVisionContext = s.mangaVisionContext,
+                onDeviceModel = s.mangaOnDeviceModel,
+                onDeviceUseVision = s.mangaOnDeviceVision,
                 onStatus = { st -> if (!isPrefetch) _status.value = st },
             )
             val tTrEnd = System.currentTimeMillis()
@@ -351,7 +461,10 @@ class MangaTranslatorController(
             val translatedItems = mutableListOf<TranslatedCluster>()
             for (c in clusters) {
                 val tr = batch.translations[c.id]?.trim()
-                if (!tr.isNullOrEmpty()) translatedItems += TranslatedCluster(c, tr)
+                if (!tr.isNullOrEmpty()) {
+                    Log.i(TAG, "BOX [${c.id}] ${c.backgroundStyle}: ${c.text.take(40)} => ${tr.take(48)}")
+                    translatedItems += TranslatedCluster(c, tr)
+                }
             }
 
             // Convert VLM-recovered missed bubbles (normalized 0..1000) into full classified clusters
@@ -384,7 +497,7 @@ class MangaTranslatorController(
             }
 
             val tRenStart = System.currentTimeMillis()
-            val rendered = cleanerAndTypesetter.render(bitmap, translatedItems)
+            val rendered = cleanerAndTypesetter.render(bitmap, translatedItems, segMask)
             val webpBytes = encodeWebp(rendered)
             rendered.recycle()
             val tRenEnd = System.currentTimeMillis()
@@ -394,7 +507,7 @@ class MangaTranslatorController(
             Log.i(
                 TAG,
                 "DONE $imageKey clusters=${translatedItems.size} (extra=$recoveredCount) prefetch=$isPrefetch " +
-                    "engine=${batch.usedEngine} ctx=${ctxPrompt.isNotEmpty()} " +
+                    "ocrEngine=${ocrPage.engineName} engine=${batch.usedEngine} ctx=${ctxPrompt.isNotEmpty()} " +
                     "ocr=${tOcrEnd - tOcrStart}ms tr=${tTrEnd - tTrStart}ms ren=${tRenEnd - tRenStart}ms " +
                     "total=${totalMs}ms size=${webpBytes.size / 1024}KB",
             )

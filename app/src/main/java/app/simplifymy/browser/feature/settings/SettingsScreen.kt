@@ -3,17 +3,22 @@ package app.simplifymy.browser.feature.settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +36,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.history.HistoryPeriod
+import app.simplifymy.browser.core.manga.ModelDownloadProgress
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.Language
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaGeminiModel
+import app.simplifymy.browser.core.settings.MangaOnDeviceModel
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.core.settings.SPEED_DIAL_COLUMNS
 import app.simplifymy.browser.core.settings.SettingsRepository
@@ -89,6 +96,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val engines by viewModel.searchEngines.collectAsStateWithLifecycle()
     val backup by viewModel.backup.collectAsStateWithLifecycle()
+    val mangaDownload by viewModel.mangaDownloadProgress.collectAsStateWithLifecycle()
+    val mangaModelsVersion by viewModel.mangaModelsVersion.collectAsStateWithLifecycle()
     val exporterJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
         uri?.let(viewModel::export)
     }
@@ -126,6 +135,18 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         onSelectAppIcon = viewModel::setAppIcon,
         onClearData = viewModel::clearData,
         onClearMangaCache = viewModel::clearMangaCache,
+        mangaDownload = mangaDownload,
+        mangaOnDeviceReady = remember(settings.mangaOnDeviceModel, mangaModelsVersion) {
+            viewModel.isMangaOnDeviceReady(settings.mangaOnDeviceModel)
+        },
+        mangaOcrReady = remember(mangaModelsVersion) { viewModel.isMangaOcrInstalled() },
+        mangaMmprojReady = remember(settings.mangaOnDeviceModel, mangaModelsVersion) {
+            viewModel.isMangaMmprojInstalled(settings.mangaOnDeviceModel)
+        },
+        mangaModelsSizeMb = remember(mangaModelsVersion) { viewModel.mangaModelsSizeMb() },
+        onDownloadMangaModels = { viewModel.startMangaModelDownload(settings.mangaOnDeviceModel, settings.mangaOnDeviceVision) },
+        onCancelMangaDownload = viewModel::cancelMangaModelDownload,
+        onDeleteMangaModels = viewModel::deleteMangaModels,
         onOpenUrl = onOpenUrl,
         onOpenImport = onOpenImport,
         onBack = onBack,
@@ -149,6 +170,14 @@ fun SettingsContent(
     onSelectAppIcon: (AppIcon) -> Unit,
     onClearData: (history: HistoryPeriod?, siteData: Boolean, cache: Boolean) -> Unit,
     onClearMangaCache: () -> Int = { 0 },
+    mangaDownload: ModelDownloadProgress = ModelDownloadProgress(),
+    mangaOnDeviceReady: Boolean = false,
+    mangaOcrReady: Boolean = false,
+    mangaMmprojReady: Boolean = false,
+    mangaModelsSizeMb: Long = 0L,
+    onDownloadMangaModels: () -> Unit = {},
+    onCancelMangaDownload: () -> Unit = {},
+    onDeleteMangaModels: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
@@ -376,11 +405,74 @@ fun SettingsContent(
                         ) { stringResource(it.labelRes) }
                     }
                     PickerSetting(stringResource(R.string.setting_manga_engine)) {
-                        SegmentedPicker(
-                            MangaEngineMode.entries,
-                            settings.mangaEngineMode,
-                            { update { setMangaEngineMode(it) } },
+                        DropdownSetting(
+                            label = stringResource(R.string.setting_manga_engine_mode),
+                            options = MangaEngineMode.entries,
+                            selected = settings.mangaEngineMode,
+                            onSelect = { update { setMangaEngineMode(it) } },
                         ) { stringResource(it.labelRes) }
+                    }
+                    DropdownSetting(
+                        label = stringResource(R.string.setting_manga_ondevice_model),
+                        options = MangaOnDeviceModel.entries,
+                        selected = settings.mangaOnDeviceModel,
+                        onSelect = { update { setMangaOnDeviceModel(it) } },
+                        hint = stringResource(R.string.setting_manga_ondevice_hint),
+                    ) { "${stringResource(it.labelRes)} (${it.approxSizeGb})" }
+                    ToggleSetting(
+                        stringResource(R.string.setting_manga_ondevice_vision),
+                        settings.mangaOnDeviceVision,
+                        { update { setMangaOnDeviceVision(it) } },
+                        hint = stringResource(R.string.setting_manga_ondevice_vision_hint),
+                    )
+                    val statusValue = when {
+                        mangaDownload.isDownloading -> "${mangaDownload.percent}%"
+                        mangaOnDeviceReady && (!settings.mangaOnDeviceVision || mangaMmprojReady) ->
+                            stringResource(R.string.manga_ondevice_ready, mangaModelsSizeMb)
+                        mangaOcrReady -> stringResource(R.string.manga_ondevice_missing_llm)
+                        else -> stringResource(R.string.manga_ondevice_not_downloaded)
+                    }
+                    val statusHint = when {
+                        mangaDownload.isDownloading ->
+                            "${mangaDownload.currentFile} (${mangaDownload.overallDownloadedBytes / (1024 * 1024)} / ${mangaDownload.overallTotalBytes / (1024 * 1024)} MB)"
+                        mangaDownload.error != null -> mangaDownload.error
+                        mangaOnDeviceReady -> stringResource(R.string.manga_ondevice_ready_hint)
+                        else -> stringResource(R.string.manga_ondevice_download_hint)
+                    }
+                    ValueSetting(
+                        label = stringResource(R.string.setting_manga_ondevice_pack),
+                        value = statusValue,
+                        hint = statusHint,
+                        onClick = {
+                            if (mangaDownload.isDownloading) {
+                                onCancelMangaDownload()
+                            } else if (!mangaOnDeviceReady || (settings.mangaOnDeviceVision && !mangaMmprojReady)) {
+                                onDownloadMangaModels()
+                            }
+                        },
+                    )
+                    if (mangaDownload.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { (mangaDownload.percent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Space.screen, vertical = 6.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = BrowserTheme.colors.accent,
+                            trackColor = BrowserTheme.colors.hairline.copy(alpha = 0.35f),
+                        )
+                    }
+                    if (mangaModelsSizeMb > 0L && !mangaDownload.isDownloading) {
+                        val deletedMsg = stringResource(R.string.manga_ondevice_deleted)
+                        LinkSetting(
+                            label = stringResource(R.string.setting_manga_ondevice_delete),
+                            onClick = {
+                                onDeleteMangaModels()
+                                localNotice = deletedMsg
+                            },
+                            hint = stringResource(R.string.setting_manga_ondevice_delete_hint, mangaModelsSizeMb),
+                        )
                     }
                     val keyMasked = if (settings.mangaGeminiApiKey.isBlank()) {
                         stringResource(R.string.manga_key_not_set)

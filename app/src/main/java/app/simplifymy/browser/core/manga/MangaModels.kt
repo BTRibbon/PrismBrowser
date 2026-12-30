@@ -81,6 +81,34 @@ data class TextCluster(
     val eraseBoxes: List<BoxRect> = lineBoxes,
 )
 
+/**
+ * Downsampled binary/probability text segmentation mask produced by comic-text-detector.onnx.
+ * Each byte is 0..255 probability of Japanese text/stroke at (x, y) in mask coordinates.
+ */
+class MangaSegMask(
+    val width: Int,
+    val height: Int,
+    val data: ByteArray,
+    val scaleX: Float,
+    val scaleY: Float,
+    val padX: Float,
+    val padY: Float,
+) {
+    /** Returns true if original image pixel (imgX, imgY) is marked as text/stroke by CTD. */
+    fun isTextAt(imgX: Int, imgY: Int, threshold: Int = 96): Boolean {
+        val mx = (imgX * scaleX + padX).toInt()
+        val my = (imgY * scaleY + padY).toInt()
+        if (mx !in 0 until width || my !in 0 until height) return false
+        return (data[my * width + mx].toInt() and 0xFF) >= threshold
+    }
+}
+
+data class OcrPageResult(
+    val lines: List<OcrLine>,
+    val segMask: MangaSegMask? = null,
+    val engineName: String = "ML Kit",
+)
+
 data class TranslatedCluster(
     val cluster: TextCluster,
     val translatedText: String,

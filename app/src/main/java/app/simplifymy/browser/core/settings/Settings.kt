@@ -48,8 +48,18 @@ enum class MangaTargetLang(val code: String, @StringRes val labelRes: Int) {
 
 enum class MangaEngineMode(@StringRes val labelRes: Int) {
     Auto(R.string.manga_engine_auto),
+    OnDevice(R.string.manga_engine_on_device),
     Gemini(R.string.manga_engine_gemini),
     Offline(R.string.manga_engine_offline),
+}
+
+enum class MangaOnDeviceModel(
+    val id: String,
+    @StringRes val labelRes: Int,
+    val approxSizeGb: String,
+) {
+    Qwen35_4B_Uncensored("qwen35_4b_uncensored", R.string.manga_ondevice_4b, "2.9 GB"),
+    Qwen35_2B_Uncensored("qwen35_2b_uncensored", R.string.manga_ondevice_2b, "1.5 GB"),
 }
 
 enum class MangaGeminiModel(val apiModel: String, @StringRes val labelRes: Int) {
@@ -98,6 +108,8 @@ data class BrowserSettings(
     val mangaTranslateNoBubble: Boolean = true,
     val mangaVisionContext: Boolean = true,
     val mangaCrossPageContext: Boolean = true,
+    val mangaOnDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Qwen35_4B_Uncensored,
+    val mangaOnDeviceVision: Boolean = false,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -143,6 +155,8 @@ private object Keys {
     val mangaTranslateNoBubble = booleanPreferencesKey("manga_translate_no_bubble")
     val mangaVisionContext = booleanPreferencesKey("manga_vision_context")
     val mangaCrossPageContext = booleanPreferencesKey("manga_cross_page_context")
+    val mangaOnDeviceModel = stringPreferencesKey("manga_ondevice_model")
+    val mangaOnDeviceVision = booleanPreferencesKey("manga_ondevice_vision")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
 }
@@ -203,6 +217,8 @@ class SettingsRepository(private val context: Context) {
             mangaTranslateNoBubble = p[Keys.mangaTranslateNoBubble] ?: defaults.mangaTranslateNoBubble,
             mangaVisionContext = p[Keys.mangaVisionContext] ?: defaults.mangaVisionContext,
             mangaCrossPageContext = p[Keys.mangaCrossPageContext] ?: defaults.mangaCrossPageContext,
+            mangaOnDeviceModel = p.enum(Keys.mangaOnDeviceModel, defaults.mangaOnDeviceModel),
+            mangaOnDeviceVision = p[Keys.mangaOnDeviceVision] ?: defaults.mangaOnDeviceVision,
         )
     }
 
@@ -267,6 +283,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMangaTranslateNoBubble(value: Boolean) = put(Keys.mangaTranslateNoBubble, value)
     suspend fun setMangaVisionContext(value: Boolean) = put(Keys.mangaVisionContext, value)
     suspend fun setMangaCrossPageContext(value: Boolean) = put(Keys.mangaCrossPageContext, value)
+    suspend fun setMangaOnDeviceModel(value: MangaOnDeviceModel) = put(Keys.mangaOnDeviceModel, value)
+    suspend fun setMangaOnDeviceVision(value: Boolean) = put(Keys.mangaOnDeviceVision, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 

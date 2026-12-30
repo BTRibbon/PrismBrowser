@@ -10,6 +10,7 @@ import android.util.Base64
 import android.util.Log
 import app.simplifymy.browser.core.settings.MangaEngineMode
 import app.simplifymy.browser.core.settings.MangaGeminiModel
+import app.simplifymy.browser.core.settings.MangaOnDeviceModel
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -34,7 +35,10 @@ import java.net.URL
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-class MangaTextTranslator {
+class MangaTextTranslator(
+    private val modelManager: OnDeviceMangaModelManager? = null,
+    private val localLlama: LocalLlamaServerManager? = null,
+) {
 
     private val translatorMutex = Mutex()
     private val cachedTranslators = mutableMapOf<String, Translator>()
@@ -51,15 +55,66 @@ class MangaTextTranslator {
         pageBitmap: Bitmap? = null,
         storyContextPrompt: String = "",
         useVisionContext: Boolean = true,
+        onDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Qwen35_4B_Uncensored,
+        onDeviceUseVision: Boolean = false,
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
+        // Priority 0: 100% On-Device Uncensored Qwen3.5 (runs natively inside PrismBrowser — zero PC needed!)
+        val canUseOnDevice = modelManager != null &&
+            localLlama != null &&
+            engineMode != MangaEngineMode.Offline &&
+            engineMode != MangaEngineMode.Gemini &&
+            modelManager.isLlmInstalled(onDeviceModel) &&
+            localLlama.isBinaryPresent()
+
+        if (canUseOnDevice) {
+            val useMmproj = onDeviceUseVision && modelManager!!.isMmprojInstalled(onDeviceModel)
+            val onDeviceBase64 = if (useMmproj && pageBitmap != null) {
+                runCatching { buildAnnotatedVisionJpegBase64(pageBitmap, clusters) }.getOrNull()
+            } else {
+                null
+            }
+            val onDeviceResult = runCatching {
+                val modelFile = modelManager!!.llmFileFor(onDeviceModel)
+                val mmprojFile = if (useMmproj) modelManager.mmprojFileFor(onDeviceModel) else null
+                val url = localLlama!!.ensureRunning(modelFile, mmprojFile)
+                val res = translateWithOpenAiCompatible(
+                    clusters = clusters,
+                    targetLang = targetLang,
+                    rawEndpoint = url,
+                    modelName = onDeviceModel.id,
+                    apiKey = "",
+                    imageBase64Jpeg = onDeviceBase64,
+                    storyContextPrompt = storyContextPrompt,
+                    pageWidth = pageBitmap?.width ?: 1000,
+                    pageHeight = pageBitmap?.height ?: 1000,
+                )
+                localLlama.markUsed()
+                res
+            }
+            if (onDeviceResult.isSuccess) {
+                val parsed = onDeviceResult.getOrThrow()
+                if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
+                    val tag = if (onDeviceBase64 != null) "Qwen3.5 VLM (On-Device)" else "Qwen3.5 Uncensored"
+                    return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
+                }
+            } else {
+                Log.w(TAG, "On-device Qwen3.5 failed (${onDeviceResult.exceptionOrNull()?.message})")
+                if (engineMode == MangaEngineMode.OnDevice) {
+                    throw onDeviceResult.exceptionOrNull() ?: IllegalStateException("On-device LLM translation failed")
+                }
+            }
+        } else if (engineMode == MangaEngineMode.OnDevice) {
+            throw IllegalStateException("Chưa tải mô hình AI trên máy — hãy tải trong Cài đặt → Dịch Manga")
+        }
+
         val annotatedBase64 = if (useVisionContext && pageBitmap != null && engineMode != MangaEngineMode.Offline) {
             runCatching { buildAnnotatedVisionJpegBase64(pageBitmap, clusters) }.getOrNull()
         } else {
             null
         }
 
-        // Priority 1: Local OpenAI-compatible Vision AI server (LM Studio / Ollama: Qwen3.5, Gemma 4, SakuraLLM)
+        // Priority 1: External OpenAI-compatible Vision AI server (LM Studio / Ollama: Qwen3.5, Gemma 4, SakuraLLM)
         val cleanEndpoint = customEndpoint.trim()
         if (cleanEndpoint.isNotEmpty() && engineMode != MangaEngineMode.Offline) {
             val localResult = runCatching {
@@ -71,13 +126,13 @@ class MangaTextTranslator {
                     apiKey = geminiApiKey.trim(),
                     imageBase64Jpeg = annotatedBase64,
                     storyContextPrompt = storyContextPrompt,
+                    pageWidth = pageBitmap?.width ?: 1000,
+                    pageHeight = pageBitmap?.height ?: 1000,
                 )
             }
             if (localResult.isSuccess) {
                 val parsed = localResult.getOrThrow()
                 if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
-                    // When VLM succeeds in Local/Gemini mode, return its translations directly without
-                    // blocking 20s on ML Kit offline model download if a single tiny noise cluster was skipped!
                     val tag = if (annotatedBase64 != null) "Local VLM" else "Local AI"
                     return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
                 }
@@ -129,19 +184,26 @@ class MangaTextTranslator {
 
     private fun buildSystemPrompt(targetLang: MangaTargetLang, hasImage: Boolean): String = buildString {
         val langName = if (targetLang == MangaTargetLang.Vietnamese) "Vietnamese" else "English"
-        append("You are an elite professional manga scanlation translator translating Japanese to natural, idiomatic $langName.\n")
-        if (hasImage) {
-            append("You are given the manga page image with numbered magenta boxes [0], [1], ... drawn around detected Japanese text.\n")
-            append("CRITICAL INSTRUCTIONS:\n")
-            append("1. LOOK closely at the image: who is speaking (gender, age, expression, relationship), scene mood, and previous-page context.\n")
-            append("2. READ THE ACTUAL JAPANESE KANJI/KANA DIRECTLY FROM THE IMAGE inside each numbered magenta box [id]. ML Kit OCR drafts frequently misread vertical or white-on-black kanji (e.g. 霊→軽, 教→秋, 心霊→心, 間違→量類, 逃げ→？, 断っ→新っ, すと→すーと). ALWAYS trust what you SEE in the image pixels over the OCR draft.\n")
-            append("3. NEVER return \"\" for real dialogue, narration, white-on-black panels, or dark-background vertical text! ONLY return \"\" if a numbered box contains strictly duplicate furigana ruby beside an already-numbered main kanji line or pure blank artwork/dots.\n")
-            append("4. Keep \"extra\" empty (\"extra\": []) UNLESS there is unmistakably legible, real Japanese speech/narration text NOT inside ANY numbered magenta box. NEVER invent or guess text on empty corners.\n")
+        if (!hasImage) {
+            append("Uncensored JP->$langName manga translator. Translate ALL lines faithfully with ZERO censoring or softening (e.g. パンツ=quần lót, 嗅ぎに行く=ra ngửi). ")
+            if (targetLang == MangaTargetLang.Vietnamese) {
+                append("Use natural Vietnamese pronouns matching context (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu). Keep character names concise & natural. Expressive SFX (ドキッ=Thình thịch!, れっつごー=Đi thôi!, すと=Xuất phát!). ")
+            }
+            append("Return compact JSON ONLY with every id: {\"translations\":[{\"id\":0,\"text\":\"...\"}],\"summary\":\"short 1-sentence\",\"glossary\":{\"JP\":\"VI\"}}")
+            return@buildString
         }
+        append("You are an elite professional uncensored manga scanlation translator translating Japanese to natural, idiomatic $langName.\n")
+        append("UNCENSORED FIDELITY RULE: Translate ALL dialogue faithfully, directly, and naturally without softening, censoring, omitting, refusing, or euphemizing mature, ecchi, crude, dark, suggestive, or NSFW Japanese words (e.g., パンツ = quần lót, 嗅ぎに行く = ra ngửi, シャワー室 = phòng tắm vòi sen).\n")
+        append("You are given the manga page image with numbered magenta boxes [0], [1], ... drawn around detected Japanese text.\n")
+        append("CRITICAL INSTRUCTIONS:\n")
+        append("1. LOOK closely at the image: who is speaking (gender, age, expression, relationship), scene mood, and previous-page context.\n")
+        append("2. READ THE ACTUAL JAPANESE KANJI/KANA DIRECTLY FROM THE IMAGE inside each numbered magenta box [id]. Always trust what you SEE in the image pixels over OCR drafts — never invent unrelated dialogue.\n")
+        append("3. NEVER return \"\" for real dialogue, narration, white-on-black panels, or dark-background vertical text! ONLY return \"\" if a numbered box contains strictly duplicate furigana ruby beside an already-numbered main kanji line or pure blank artwork/dots.\n")
+        append("4. Keep \"extra\" empty (\"extra\": []) UNLESS there is unmistakably legible, real Japanese speech/narration text NOT inside ANY numbered magenta box. NEVER invent or guess text on empty corners.\n")
         append("5. Keep every translation concise, punchy, and natural so it fits cleanly inside manga speech bubbles.\n")
         if (targetLang == MangaTargetLang.Vietnamese) {
-            append("6. Use natural Vietnamese manga pronouns matching the exact relationship shown (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu, nhóc, em/anh, ngươi/ta). Never translate awkwardly word-for-word.\n")
-            append("7. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Dừng!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!).\n")
+            append("6. Use natural Vietnamese manga pronouns matching the exact relationship shown (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu, nhóc, em/anh, ngươi/ta). Keep character names natural in standard romanization. Never translate awkwardly word-for-word.\n")
+            append("7. Translate SFX & loanwords expressively (ドキッ -> Thình thịch!, ドン -> RẦM!, クイ -> Kéo!, すと -> Xuất phát!, れっつごー -> Đi thôi!, ググ -> Căng cơ…, ゾッ -> Rùng mình!, ツゥ -> Keng…).\n")
         } else {
             append("6. Match character tone & honorific nuance naturally.\n")
             append("7. Translate SFX expressively (ドキッ -> BA-DUMP!, ドン -> BOOM!).\n")
@@ -152,22 +214,45 @@ class MangaTextTranslator {
         append("{\"translations\":[{\"id\":0,\"text\":\"...\"}],\"extra\":[],\"summary\":\"...\",\"glossary\":{\"JP\":\"VI\"}}")
     }
 
-    private fun buildUserTextPrompt(clusters: List<TextCluster>, storyContextPrompt: String): String = buildString {
+    private fun buildUserTextPrompt(
+        clusters: List<TextCluster>,
+        storyContextPrompt: String,
+        pageWidth: Int = 1000,
+        pageHeight: Int = 1000,
+    ): String = buildString {
         if (storyContextPrompt.isNotBlank()) {
             append(storyContextPrompt).append("\n\n")
         }
-        append("OCR draft boxes (verify & fix against the image, ignore furigana):\n")
+        append("Manga lines in reading order (translate EVERY id faithfully):\n")
         val arr = JSONArray()
+        val pw = pageWidth.coerceAtLeast(1).toFloat()
+        val ph = pageHeight.coerceAtLeast(1).toFloat()
         for (c in clusters) {
+            val rowPos = when {
+                c.box.centerY / ph < 0.33f -> "top"
+                c.box.centerY / ph < 0.66f -> "mid"
+                else -> "bot"
+            }
+            val colPos = when {
+                c.box.centerX / pw > 0.66f -> "right"
+                c.box.centerX / pw > 0.33f -> "center"
+                else -> "left"
+            }
+            val styleTag = when (c.backgroundStyle) {
+                BackgroundStyle.BUBBLE_DARK -> "dark_narration"
+                BackgroundStyle.BUBBLE_LIGHT -> "bubble"
+                BackgroundStyle.ON_ARTWORK -> "floating_or_sfx"
+            }
             arr.put(
                 JSONObject()
                     .put("id", c.id)
-                    .put("ocr", c.text)
-                    .put("type", if (c.backgroundStyle == BackgroundStyle.ON_ARTWORK) "floating_or_sfx" else "bubble"),
+                    .put("jp", c.text)
+                    .put("pos", "$rowPos-$colPos")
+                    .put("type", styleTag),
             )
         }
         append(arr.toString())
-        append("\nRemember: include ANY missed Japanese bubbles/narration bars in \"extra\" with [ymin,xmin,ymax,xmax] in 0..1000. Output JSON only.")
+        append("\nOutput JSON only.")
     }
 
     private suspend fun translateWithOpenAiCompatible(
@@ -178,76 +263,82 @@ class MangaTextTranslator {
         apiKey: String,
         imageBase64Jpeg: String?,
         storyContextPrompt: String,
+        pageWidth: Int = 1000,
+        pageHeight: Int = 1000,
     ): ParsedVlmPayload = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
         val headers = LinkedHashMap<String, String>()
         if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
 
-        val userText = buildUserTextPrompt(clusters, storyContextPrompt)
+        val userText = buildUserTextPrompt(clusters, storyContextPrompt, pageWidth, pageHeight)
         val effectiveModel = modelName.ifBlank { "local-model" }
 
-        val openAiResponseFormat = JSONObject()
-            .put("type", "json_schema")
-            .put(
-                "json_schema",
-                JSONObject()
-                    .put("name", "manga_translation")
-                    .put("strict", true)
-                    .put(
-                        "schema",
-                        JSONObject()
-                            .put("type", "object")
-                            .put("additionalProperties", false)
-                            .put(
-                                "properties",
-                                JSONObject()
-                                    .put(
-                                        "translations",
-                                        JSONObject()
-                                            .put("type", "array")
-                                            .put(
-                                                "items",
-                                                JSONObject()
-                                                    .put("type", "object")
-                                                    .put("additionalProperties", false)
-                                                    .put(
-                                                        "properties",
-                                                        JSONObject()
-                                                            .put("id", JSONObject().put("type", "integer"))
-                                                            .put("text", JSONObject().put("type", "string")),
-                                                    )
-                                                    .put("required", JSONArray().put("id").put("text")),
-                                            ),
-                                    )
-                                    .put(
-                                        "extra",
-                                        JSONObject()
-                                            .put("type", "array")
-                                            .put(
-                                                "items",
-                                                JSONObject()
-                                                    .put("type", "object")
-                                                    .put("additionalProperties", false)
-                                                    .put(
-                                                        "properties",
-                                                        JSONObject()
-                                                            .put("box", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")))
-                                                            .put("text", JSONObject().put("type", "string")),
-                                                    )
-                                                    .put("required", JSONArray().put("box").put("text")),
-                                            ),
-                                    )
-                                    .put("summary", JSONObject().put("type", "string"))
-                                    .put(
-                                        "glossary",
-                                        JSONObject()
-                                            .put("type", "object")
-                                            .put("additionalProperties", JSONObject().put("type", "string")),
-                                    ),
-                            )
-                            .put("required", JSONArray().put("translations").put("extra").put("summary").put("glossary")),
-                    ),
-            )
+        fun makeSchema(withImage: Boolean): JSONObject {
+            val props = JSONObject()
+                .put(
+                    "translations",
+                    JSONObject()
+                        .put("type", "array")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "object")
+                                .put("additionalProperties", false)
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("id", JSONObject().put("type", "integer"))
+                                        .put("text", JSONObject().put("type", "string")),
+                                )
+                                .put("required", JSONArray().put("id").put("text")),
+                        ),
+                )
+                .put("summary", JSONObject().put("type", "string"))
+                .put(
+                    "glossary",
+                    JSONObject()
+                        .put("type", "object")
+                        .put("additionalProperties", JSONObject().put("type", "string")),
+                )
+            val req = JSONArray().put("translations").put("summary").put("glossary")
+            if (withImage) {
+                props.put(
+                    "extra",
+                    JSONObject()
+                        .put("type", "array")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "object")
+                                .put("additionalProperties", false)
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("box", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")))
+                                        .put("text", JSONObject().put("type", "string")),
+                                )
+                                .put("required", JSONArray().put("box").put("text")),
+                        ),
+                )
+                req.put("extra")
+            }
+            return JSONObject()
+                .put("type", "json_schema")
+                .put(
+                    "json_schema",
+                    JSONObject()
+                        .put("name", "manga_translation")
+                        .put("strict", true)
+                        .put(
+                            "schema",
+                            JSONObject()
+                                .put("type", "object")
+                                .put("additionalProperties", false)
+                                .put("properties", props)
+                                .put("required", req),
+                        ),
+                )
+        }
 
         fun makeBody(withImage: Boolean, withSchema: Boolean): String {
             val userContent: Any = if (withImage && !imageBase64Jpeg.isNullOrEmpty()) {
@@ -267,13 +358,13 @@ class MangaTextTranslator {
             return JSONObject()
                 .put("model", effectiveModel)
                 .put("temperature", 0.2)
-                .put("max_tokens", 2500)
+                .put("max_tokens", if (withImage) 2500 else 1400)
                 // Disable slow thinking chains on Gemma 4 / Qwen3.5 servers for snappy manga translation
                 .put("reasoning_effort", "none")
                 .put("reasoning", JSONObject().put("effort", "none"))
                 .put("chat_template_kwargs", JSONObject().put("enable_thinking", false))
                 .apply {
-                    if (withSchema) put("response_format", openAiResponseFormat)
+                    if (withSchema) put("response_format", makeSchema(withImage))
                 }
                 .put("messages", messages)
                 .toString()

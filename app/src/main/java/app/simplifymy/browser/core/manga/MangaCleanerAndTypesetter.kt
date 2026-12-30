@@ -49,7 +49,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val inscribedRect: RectF,
     )
 
-    fun render(source: Bitmap, items: List<TranslatedCluster>): Bitmap {
+    fun render(source: Bitmap, items: List<TranslatedCluster>, segMask: MangaSegMask? = null): Bitmap {
         val out = source.copy(Bitmap.Config.ARGB_8888, true)
         val w = out.width
         val h = out.height
@@ -73,7 +73,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
                     cleanUniformBubbleCluster(pixels, w, h, c)
                 }
                 BackgroundStyle.ON_ARTWORK -> {
-                    cleanOnArtworkCluster(pixels, w, h, c)
+                    cleanOnArtworkCluster(pixels, w, h, c, segMask)
                 }
             }
         }
@@ -392,6 +392,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         w: Int,
         h: Int,
         cluster: TextCluster,
+        segMask: MangaSegMask? = null,
     ) {
         val margin = 18
         val union = cluster.eraseBoxes.ifEmpty { listOf(cluster.box) }.reduce { acc, r -> acc.union(r) }
@@ -408,23 +409,48 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val mask = BooleanArray(rw * rh)
         val targetBoxes = cluster.elementBoxes.ifEmpty { cluster.eraseBoxes.ifEmpty { cluster.lineBoxes } }
 
-        for (rawBox in targetBoxes) {
-            val local = BoxRect(
-                left = (rawBox.left - region.left - 2).coerceIn(0, rw),
-                top = (rawBox.top - region.top - 2).coerceIn(0, rh),
-                right = (rawBox.right - region.left + 2).coerceIn(0, rw),
-                bottom = (rawBox.bottom - region.top + 2).coerceIn(0, rh),
-            )
-            val stats = sampleLocalBorderColor(sub, rw, rh, local)
-            val thresholdDist = max(28f, stats.stdDev * 0.90f + 16f)
-            val thresholdLuma = max(24f, stats.stdDev * 0.78f + 12f)
+        // If comic-text-detector pixel segmentation mask is available, use it first for spotless dark/textured removal!
+        if (segMask != null) {
+            for (rawBox in targetBoxes) {
+                val local = BoxRect(
+                    left = (rawBox.left - region.left - 6).coerceIn(0, rw),
+                    top = (rawBox.top - region.top - 6).coerceIn(0, rh),
+                    right = (rawBox.right - region.left + 6).coerceIn(0, rw),
+                    bottom = (rawBox.bottom - region.top + 6).coerceIn(0, rh),
+                )
+                for (y in local.top until local.bottom) {
+                    val imgY = region.top + y
+                    val rowOff = y * rw
+                    for (x in local.left until local.right) {
+                        val imgX = region.left + x
+                        if (segMask.isTextAt(imgX, imgY, threshold = 80)) {
+                            mask[rowOff + x] = true
+                        }
+                    }
+                }
+            }
+        }
 
-            for (y in local.top until local.bottom) {
-                val rowOff = y * rw
-                for (x in local.left until local.right) {
-                    val c = sub[rowOff + x]
-                    if (colorDistanceRgb(c, stats.medianArgb) >= thresholdDist || abs(argbLuma(c) - stats.medianLuma) >= thresholdLuma) {
-                        mask[rowOff + x] = true
+        val ctdCount = mask.count { it }
+        if (ctdCount < 16) {
+            for (rawBox in targetBoxes) {
+                val local = BoxRect(
+                    left = (rawBox.left - region.left - 2).coerceIn(0, rw),
+                    top = (rawBox.top - region.top - 2).coerceIn(0, rh),
+                    right = (rawBox.right - region.left + 2).coerceIn(0, rw),
+                    bottom = (rawBox.bottom - region.top + 2).coerceIn(0, rh),
+                )
+                val stats = sampleLocalBorderColor(sub, rw, rh, local)
+                val thresholdDist = max(28f, stats.stdDev * 0.90f + 16f)
+                val thresholdLuma = max(24f, stats.stdDev * 0.78f + 12f)
+
+                for (y in local.top until local.bottom) {
+                    val rowOff = y * rw
+                    for (x in local.left until local.right) {
+                        val c = sub[rowOff + x]
+                        if (colorDistanceRgb(c, stats.medianArgb) >= thresholdDist || abs(argbLuma(c) - stats.medianLuma) >= thresholdLuma) {
+                            mask[rowOff + x] = true
+                        }
                     }
                 }
             }
@@ -432,8 +458,8 @@ class MangaCleanerAndTypesetter(private val context: Context) {
 
         val maskedCount = mask.count { it }
         if (maskedCount == 0) return
-        val maxReasonable = (union.area * 0.78f).toInt().coerceAtLeast(1)
-        if (maskedCount > maxReasonable) {
+        val maxReasonable = (union.area * 0.88f).toInt().coerceAtLeast(1)
+        if (ctdCount < 16 && maskedCount > maxReasonable) {
             mask.fill(false)
             for (rawBox in targetBoxes) {
                 val local = BoxRect(
@@ -455,8 +481,9 @@ class MangaCleanerAndTypesetter(private val context: Context) {
             }
         }
 
-        val dilated = dilateMask(mask, rw, rh, radius = 2)
-        inpaintMaskedPixels(sub, rw, rh, dilated, maxRayDist = 28)
+        val dilateRad = if (ctdCount >= 16) 4 else 2
+        val dilated = dilateMask(mask, rw, rh, radius = dilateRad)
+        inpaintMaskedPixels(sub, rw, rh, dilated, maxRayDist = if (ctdCount >= 16) 36 else 28)
 
         for (y in 0 until rh) {
             System.arraycopy(sub, y * rw, pixels, (region.top + y) * w + region.left, rw)
@@ -551,22 +578,35 @@ class MangaCleanerAndTypesetter(private val context: Context) {
             textScaleX = 1f
         }
 
+        // Wide flat narration bar (e.g. Page 2 black horizontal bar): keep text strictly inside bar height!
+        val isWideFlatBar = !isArtwork && c.box.width > c.box.height * 3.2f
+        val barRect = if (isWideFlatBar) {
+            val l = (c.box.left - 24f).coerceAtLeast(12f)
+            val r = (c.box.right + 24f).coerceAtMost(w - 12f)
+            val t = (c.box.top - 6f).coerceAtLeast(4f)
+            val b = (c.box.bottom + 6f).coerceAtMost(h - 4f)
+            RectF(l, t, r, b)
+        } else {
+            baseRect
+        }
+
         // Pass 1: Fit comfortably inside true bubble interior with ZERO mid-word breaks
-        var rect = RectF(baseRect)
-        var layout = fitTextLayout(text, rect.width().roundToInt(), rect.height().roundToInt(), paint, minReadableSize, maxSize, 0.94f)
+        var rect = RectF(barRect)
+        val pass1Floor = if (isWideFlatBar) max(12f, w * 0.011f) else minReadableSize
+        var layout = fitTextLayout(text, rect.width().roundToInt(), rect.height().roundToInt(), paint, pass1Floor, maxSize, 0.94f)
         var usedScaleX = 1f
         var needsPill = false
 
         // Pass 2: If clipped OR any word broke mid-syllable inside a skinny vertical box, condense gently (0.85x) and allow slightly smaller legible size
         val tinyFloor = max(11.5f, w * 0.0095f)
         if (!isArtwork && (layout.height > rect.height() * 1.03f || !allWordsFitWidth(text, rect.width().roundToInt(), paint))) {
-            usedScaleX = 0.85f
+            usedScaleX = if (isWideFlatBar) 0.90f else 0.85f
             paint.textScaleX = usedScaleX
             layout = fitTextLayout(text, rect.width().roundToInt(), rect.height().roundToInt(), paint, tinyFloor, maxSize, 0.90f)
         }
 
         // Pass 3: Zero-clip & zero-word-break guarantee — expand skinny box cleanly & back with crisp rounded callout pill!
-        if (layout.height > rect.height() * 1.04f || !allWordsFitWidth(text, rect.width().roundToInt(), paint)) {
+        if (!isWideFlatBar && (layout.height > rect.height() * 1.04f || !allWordsFitWidth(text, rect.width().roundToInt(), paint))) {
             val desiredW = max(rect.width() * 1.45f, w * 0.16f).coerceAtMost(w * 0.44f)
             val cx = rect.centerX()
             val left = (cx - desiredW * 0.5f).coerceIn(10f, (w - 10f - desiredW).coerceAtLeast(10f))
