@@ -26,14 +26,21 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
 
     private val hideThresholdPx = 16f * resources.displayMetrics.density
     private val showThresholdPx = 24f * resources.displayMetrics.density
+    private val touchSlopPx = 8f * resources.displayMetrics.density
+    private var startX = 0f
+    private var startY = 0f
     private var lastY = 0f
     private var accumulatedDy = 0f
     private var tracking = false
     private var lastDirectionDown = false
+    private var gestureLockedHorizontal = false
+    private var gestureLockedVertical = false
 
     fun resetVisible() {
         accumulatedDy = 0f
         lastDirectionDown = false
+        gestureLockedHorizontal = false
+        gestureLockedVertical = false
         _toolbarHidden.value = false
     }
 
@@ -41,39 +48,62 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
         if (scrollHideEnabled) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    startX = ev.rawX
+                    startY = ev.rawY
                     lastY = ev.rawY
                     accumulatedDy = 0f
                     lastDirectionDown = false
+                    gestureLockedHorizontal = false
+                    gestureLockedVertical = false
                     tracking = true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (tracking && ev.pointerCount == 1) {
-                        val dy = ev.rawY - lastY
-                        lastY = ev.rawY
-                        // Reset accumulator on direction reversal for responsive feel
-                        if ((dy > 0f && accumulatedDy < 0f) || (dy < 0f && accumulatedDy > 0f)) {
-                            accumulatedDy = 0f
+                        if (!gestureLockedHorizontal && !gestureLockedVertical) {
+                            val totalDx = abs(ev.rawX - startX)
+                            val totalDy = abs(ev.rawY - startY)
+                            if (totalDx > touchSlopPx || totalDy > touchSlopPx) {
+                                if (totalDx > totalDy * 1.15f) {
+                                    gestureLockedHorizontal = true
+                                } else {
+                                    gestureLockedVertical = true
+                                }
+                            }
                         }
-                        accumulatedDy += dy
+                        if (gestureLockedHorizontal) {
+                            lastY = ev.rawY
+                        } else {
+                            val dy = ev.rawY - lastY
+                            lastY = ev.rawY
+                            // Reset accumulator on direction reversal for responsive feel
+                            if ((dy > 0f && accumulatedDy < 0f) || (dy < 0f && accumulatedDy > 0f)) {
+                                accumulatedDy = 0f
+                            }
+                            accumulatedDy += dy
 
-                        if (accumulatedDy < -hideThresholdPx && abs(accumulatedDy) > hideThresholdPx) {
-                            lastDirectionDown = true
-                            if (!_toolbarHidden.value) _toolbarHidden.value = true
-                            accumulatedDy = 0f
-                        } else if (accumulatedDy > showThresholdPx) {
-                            lastDirectionDown = false
-                            if (_toolbarHidden.value) _toolbarHidden.value = false
-                            accumulatedDy = 0f
+                            if (accumulatedDy < -hideThresholdPx && abs(accumulatedDy) > hideThresholdPx) {
+                                lastDirectionDown = true
+                                if (!_toolbarHidden.value) _toolbarHidden.value = true
+                                accumulatedDy = 0f
+                            } else if (accumulatedDy > showThresholdPx) {
+                                lastDirectionDown = false
+                                if (_toolbarHidden.value) _toolbarHidden.value = false
+                                accumulatedDy = 0f
+                            }
                         }
                     }
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     tracking = false
                     accumulatedDy = 0f
+                    gestureLockedHorizontal = false
+                    gestureLockedVertical = false
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     tracking = false
                     accumulatedDy = 0f
+                    gestureLockedHorizontal = false
+                    gestureLockedVertical = false
                     if (!canScrollUpProvider() && _toolbarHidden.value && !lastDirectionDown) {
                         _toolbarHidden.value = false
                     }

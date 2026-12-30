@@ -67,7 +67,7 @@ fun LiquidGlassDropdownMenu(
                 .liquidGlass(
                     shape = RoundedCornerShape(18.dp),
                     elevated = true,
-                    surfaceAlpha = 0.90f,
+                    surfaceAlpha = 0.96f,
                     useBackdropBlur = false,
                 )
                 .padding(vertical = 4.dp),

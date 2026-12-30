@@ -214,10 +214,10 @@
     <string name="quicksave_title">Lưu vào Nhóm thẻ</string>
     <string name="quicksave_pinned_hint">Đã ghim đúng vị trí cuộn</string>
     <string name="quicksave_always_hint">Lưu ảnh xem trước vĩnh viễn</string>
-    <string name="quicksave_pin">Ghim vị trí</string>
+    <string name="quicksave_pin">Ghim</string>
     <string name="quicksave_pinned">Đã ghim</string>
-    <string name="quicksave_crop">Cắt vùng</string>
-    <string name="quicksave_photo">Ảnh riêng</string>
+    <string name="quicksave_crop">Cắt</string>
+    <string name="quicksave_photo">Ảnh</string>
     <string name="quicksave_new_group">Tạo nhóm thẻ mới</string>
     <string name="quicksave_create">Tạo</string>
     <string name="quicksave_remove_all">Bỏ khỏi tất cả</string>
