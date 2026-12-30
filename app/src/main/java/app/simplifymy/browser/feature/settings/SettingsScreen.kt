@@ -738,7 +738,7 @@ fun SettingsContent(
                     ValueSetting(
                         label = stringResource(R.string.drive_sync_oauth_config),
                         value = if (driveSyncState.configured) {
-                            stringResource(R.string.drive_sync_oauth_configured, driveSyncState.clientId.take(10))
+                            stringResource(R.string.drive_sync_oauth_configured, driveSyncState.clientId.take(6))
                         } else {
                             stringResource(R.string.drive_sync_not_configured)
                         },

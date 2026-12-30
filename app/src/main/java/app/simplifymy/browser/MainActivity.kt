@@ -245,6 +245,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun takeLink(intent: Intent): IncomingLink? {
         setIntent(Intent())
+        if (intent.data?.scheme == "prismbrowser") return null
         val openChapter = intent.getStringExtra(MangaBatchTranslateService.EXTRA_OPEN_MANGA_CHAPTER)
         if (!openChapter.isNullOrBlank()) {
             components.pendingOpenMangaChapterId.value = openChapter

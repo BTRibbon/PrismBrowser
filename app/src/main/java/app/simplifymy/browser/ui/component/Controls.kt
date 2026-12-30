@@ -230,12 +230,11 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
         contentAlignment = Alignment.CenterStart,
     ) {
         val xOffsetPx = with(density) { padDp.toPx() } + activeFraction * maxTravelPx
-        val yOffsetPx = with(density) { ((trackHeightDp - thumbH) / 2).toPx() }
         val isDroplet = pressing || dragging
 
         Box(
             modifier = Modifier
-                .offset { IntOffset(xOffsetPx.roundToInt(), yOffsetPx.roundToInt()) }
+                .offset { IntOffset(xOffsetPx.roundToInt(), 0) }
                 .size(width = thumbW, height = thumbH)
                 .shadow(
                     elevation = if (isDroplet) 8.dp else 3.5.dp,

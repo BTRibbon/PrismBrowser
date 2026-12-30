@@ -1,9 +1,11 @@
 package app.simplifymy.browser.core.sync
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -39,7 +41,7 @@ object GoogleOAuthPkceClient {
     const val EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
     const val DEFAULT_SCOPES = "$DRIVE_APPDATA_SCOPE $EMAIL_SCOPE"
 
-    private const val LOOPBACK_TIMEOUT_MS = 5 * 60 * 1000
+    private const val LOOPBACK_TIMEOUT_MS = 15 * 60 * 1000
 
     fun generateCodeVerifier(): String {
         val bytes = ByteArray(32)
@@ -76,9 +78,10 @@ object GoogleOAuthPkceClient {
             runCatching { server.close() }
         }
 
-        suspend fun awaitResult(): OAuthTokenResult = withContext(Dispatchers.IO) {
+        suspend fun awaitResult(onCallbackReceived: () -> Unit = {}): OAuthTokenResult = withContext(Dispatchers.IO) {
             try {
                 val params = readCallbackParams(server)
+                runCatching { onCallbackReceived() }
                 val error = params["error"]
                 if (!error.isNullOrBlank()) {
                     throw OAuthFlowException(
@@ -91,15 +94,28 @@ object GoogleOAuthPkceClient {
                 }
                 val code = params["code"]?.takeIf { it.isNotBlank() }
                     ?: throw OAuthFlowException("Missing authorization code")
-                val token = exchangeCodeForTokens(
-                    clientId = clientId,
-                    clientSecret = clientSecret,
-                    code = code,
-                    codeVerifier = codeVerifier,
-                    redirectUri = redirectUri,
-                )
-                val email = runCatching { fetchAccountEmail(token.accessToken) }.getOrNull()
-                token.copy(accountEmail = email)
+                var lastIoError: IOException? = null
+                var token: OAuthTokenResult? = null
+                // One UI may briefly restrict background DNS/network while Chrome is foreground;
+                // retry up to 180s so returning to PrismBrowser completes exchange seamlessly.
+                for (attempt in 1..180) {
+                    try {
+                        token = exchangeCodeForTokens(
+                            clientId = clientId,
+                            clientSecret = clientSecret,
+                            code = code,
+                            codeVerifier = codeVerifier,
+                            redirectUri = redirectUri,
+                        )
+                        break
+                    } catch (io: IOException) {
+                        lastIoError = io
+                        if (attempt < 180) delay(1_000L)
+                    }
+                }
+                val resolvedToken = token ?: throw (lastIoError ?: OAuthFlowException("Token exchange timed out"))
+                val email = runCatching { fetchAccountEmail(resolvedToken.accessToken) }.getOrNull()
+                resolvedToken.copy(accountEmail = email)
             } finally {
                 runCatching { server.close() }
             }
@@ -193,6 +209,12 @@ object GoogleOAuthPkceClient {
             "Vui lòng quay lại PrismBrowser và thử lại."
         }
         val color = if (success) "#0A84FF" else "#FF453A"
+        val returnBtn = if (success) {
+            """<a class="btn" href="prismbrowser://oauth-done">Quay lại PrismBrowser</a>"""
+        } else ""
+        val autoRedirect = if (success) {
+            """<script>setTimeout(function(){window.location.href="prismbrowser://oauth-done";},180);</script>"""
+        } else ""
         return """
             <!doctype html>
             <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -203,8 +225,9 @@ object GoogleOAuthPkceClient {
               .dot{width:14px;height:14px;border-radius:50%;background:$color;margin:0 auto 14px}
               h2{margin:0 0 10px;font-size:20px;font-weight:600}
               p{margin:0;font-size:14px;line-height:1.5;color:rgba(245,245,247,0.74)}
+              .btn{display:inline-block;margin-top:20px;padding:12px 22px;border-radius:999px;background:#0A84FF;color:#fff;text-decoration:none;font-weight:600;font-size:14px}
             </style></head>
-            <body><div class="card"><div class="dot"></div><h2>$title</h2><p>$subtitle</p></div></body></html>
+            <body><div class="card"><div class="dot"></div><h2>$title</h2><p>$subtitle</p>$returnBtn</div>$autoRedirect</body></html>
         """.trimIndent()
     }
 

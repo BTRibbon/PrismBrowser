@@ -1,6 +1,7 @@
 package app.simplifymy.browser.core.sync
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -184,7 +185,16 @@ class GoogleDriveSyncManager(
 
         scope.launch {
             try {
-                val result = session.awaitResult()
+                val result = session.awaitResult(
+                    onCallbackReceived = {
+                        refreshUi { it.copy(statusText = "Đang hoàn tất xác thực Google…") }
+                        runCatching {
+                            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                            launch?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            if (launch != null) context.startActivity(launch)
+                        }
+                    },
+                )
                 tokenStore.saveTokens(
                     accessToken = result.accessToken,
                     refreshToken = result.refreshToken,
@@ -625,7 +635,7 @@ class GoogleDriveSyncManager(
         val totalOps = (toUpload.size + toDownload.size).coerceAtLeast(1)
         val completed = AtomicInteger(0)
         val usageDelta = java.util.concurrent.atomic.AtomicLong(0L)
-        val sem = Semaphore(4)
+        val sem = Semaphore(6)
 
         val upCount = AtomicInteger(0)
         val downCount = AtomicInteger(0)
@@ -639,31 +649,69 @@ class GoogleDriveSyncManager(
                     val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@withPermit
                     val existing = remotePreviews[key]
                     val updatedAt = (mergedDoc.savedTabs.firstOrNull { it.previewKey == key }?.previewUpdatedAt ?: file.lastModified()).toString()
-                    val meta = driveClient.uploadMultipart(
-                        accessToken = accessToken,
-                        existingFileId = existing?.id,
-                        name = "$PREVIEW_PREFIX$key.webp",
-                        mimeType = "image/webp",
-                        bytes = bytes,
-                        appProperties = mapOf("updatedAt" to updatedAt),
-                    )
-                    usageDelta.addAndGet(meta.sizeBytes - (existing?.sizeBytes ?: 0L))
-                    upCount.incrementAndGet()
+                    var uploaded: DriveFileMeta? = null
+                    for (attempt in 1..2) {
+                        try {
+                            uploaded = driveClient.uploadMultipart(
+                                accessToken = accessToken,
+                                existingFileId = existing?.id,
+                                name = "$PREVIEW_PREFIX$key.webp",
+                                mimeType = "image/webp",
+                                bytes = bytes,
+                                appProperties = mapOf("updatedAt" to updatedAt),
+                            )
+                            break
+                        } catch (auth: DriveAuthExpiredException) {
+                            throw auth
+                        } catch (t: Throwable) {
+                            if (attempt == 1) delay(1_200L)
+                            else Log.w(TAG, "Preview upload skipped ($key): ${t.message}")
+                        }
+                    }
+                    if (uploaded != null) {
+                        usageDelta.addAndGet(uploaded.sizeBytes - (existing?.sizeBytes ?: 0L))
+                        upCount.incrementAndGet()
+                    }
                     val done = completed.incrementAndGet()
-                    refreshUi { it.copy(progressFraction = 0.45f + 0.35f * (done.toFloat() / totalOps)) }
+                    if (done % 5 == 0 || done == totalOps) {
+                        refreshUi {
+                            it.copy(
+                                statusText = "Ảnh xem trước ($done/$totalOps)…",
+                                progressFraction = 0.45f + 0.35f * (done.toFloat() / totalOps),
+                            )
+                        }
+                    }
                 }
             }
         }
         for (remote in toDownload) {
             jobs += async {
                 sem.withPermit {
-                    val bytes = driveClient.downloadBytes(accessToken, remote.id)
+                    var bytes: ByteArray? = null
+                    for (attempt in 1..2) {
+                        try {
+                            bytes = driveClient.downloadBytes(accessToken, remote.id)
+                            break
+                        } catch (auth: DriveAuthExpiredException) {
+                            throw auth
+                        } catch (t: Throwable) {
+                            if (attempt == 1) delay(1_200L)
+                            else Log.w(TAG, "Preview download skipped (${remote.name}): ${t.message}")
+                        }
+                    }
                     val key = remote.name.removePrefix(PREVIEW_PREFIX).removeSuffix(".webp")
-                    if (previewStore.importSavedPreviewBytes("$key.webp", bytes)) {
+                    if (bytes != null && previewStore.importSavedPreviewBytes("$key.webp", bytes)) {
                         downCount.incrementAndGet()
                     }
                     val done = completed.incrementAndGet()
-                    refreshUi { it.copy(progressFraction = 0.45f + 0.35f * (done.toFloat() / totalOps)) }
+                    if (done % 5 == 0 || done == totalOps) {
+                        refreshUi {
+                            it.copy(
+                                statusText = "Ảnh xem trước ($done/$totalOps)…",
+                                progressFraction = 0.45f + 0.35f * (done.toFloat() / totalOps),
+                            )
+                        }
+                    }
                 }
             }
         }

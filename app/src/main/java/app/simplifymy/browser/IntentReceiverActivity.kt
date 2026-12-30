@@ -15,6 +15,17 @@ class IntentReceiverActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val incoming = intent
+        if (incoming.data?.scheme == "prismbrowser") {
+            val back = Intent(this, MainActivity::class.java)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                )
+            startActivity(back)
+            finish()
+            return
+        }
         val forward = Intent(this, MainActivity::class.java)
             .setAction(incoming.action)
             .setDataAndType(incoming.data, incoming.type)

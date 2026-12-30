@@ -134,8 +134,15 @@ interface TabGroupDao {
     @Query("SELECT COALESCE(MAX(sortOrder) + 1, 0) FROM tab_groups")
     suspend fun nextGroupSortOrder(): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertGroup(group: TabGroupEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGroupIgnore(group: TabGroupEntity): Long
+
+    @Transaction
+    suspend fun upsertGroup(group: TabGroupEntity) {
+        if (insertGroupIgnore(group) == -1L) {
+            updateGroup(group)
+        }
+    }
 
     @Update
     suspend fun updateGroup(group: TabGroupEntity)
@@ -217,8 +224,15 @@ interface TabGroupDao {
     @Query("SELECT COALESCE(MAX(position) + 1, 0) FROM tab_group_memberships WHERE groupId = :groupId")
     suspend fun nextMemberPosition(groupId: String): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertSavedTab(tab: SavedTabEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSavedTabIgnore(tab: SavedTabEntity): Long
+
+    @Transaction
+    suspend fun upsertSavedTab(tab: SavedTabEntity) {
+        if (insertSavedTabIgnore(tab) == -1L) {
+            updateSavedTab(tab)
+        }
+    }
 
     @Update
     suspend fun updateSavedTab(tab: SavedTabEntity)
@@ -414,6 +428,34 @@ interface TabGroupDao {
     @Transaction
     suspend fun deleteGroupAndPrune(groupId: String) {
         deleteGroupById(groupId)
+        pruneOrphanedTabs()
+    }
+
+    @Transaction
+    suspend fun applySyncedBatch(
+        groupsToDelete: List<String>,
+        groupsToInsert: List<TabGroupEntity>,
+        groupsToUpdate: List<TabGroupEntity>,
+        tabsToInsert: List<SavedTabEntity>,
+        tabsToUpdate: List<SavedTabEntity>,
+        membershipDeletes: List<TabGroupMembershipEntity>,
+        membershipsToInsert: List<TabGroupMembershipEntity>,
+        membershipOrderUpdates: List<TabGroupMembershipEntity>,
+    ) {
+        for (gid in groupsToDelete) deleteGroupById(gid)
+        if (groupsToInsert.isNotEmpty()) insertGroupsBatch(groupsToInsert)
+        for (g in groupsToUpdate) updateGroup(g)
+        if (tabsToInsert.isNotEmpty()) insertSavedTabsBatch(tabsToInsert)
+        for (t in tabsToUpdate) updateSavedTab(t)
+        if (membershipDeletes.isNotEmpty()) {
+            membershipDeletes.groupBy { it.groupId }.forEach { (gid, rows) ->
+                rows.map { it.savedTabId }.chunked(500).forEach { chunk ->
+                    deleteMemberships(gid, chunk)
+                }
+            }
+        }
+        if (membershipsToInsert.isNotEmpty()) insertMembershipsBatch(membershipsToInsert)
+        for (m in membershipOrderUpdates) updateMembershipOrder(m.groupId, m.savedTabId, m.position, m.addedToGroupAt)
         pruneOrphanedTabs()
     }
 }

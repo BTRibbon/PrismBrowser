@@ -121,31 +121,37 @@ class TabGroupRepository(
         memberships: List<SyncMembership>,
     ) = withContext(Dispatchers.IO) {
         val localGroups = dao.getAllGroups()
+        val localGroupsById = localGroups.associateBy { it.id }
         val desiredGroupIds = groups.map { it.id }.toSet()
-        // Remove deleted groups
-        localGroups.filter { it.id !in desiredGroupIds }.forEach { g ->
-            dao.deleteGroupAndPrune(g.id)
-        }
-        // Upsert surviving groups
+        val groupsToDelete = localGroups.filter { it.id !in desiredGroupIds }.map { it.id }
+        val groupsToInsert = ArrayList<TabGroupEntity>()
+        val groupsToUpdate = ArrayList<TabGroupEntity>()
         for (g in groups) {
-            dao.upsertGroup(
-                TabGroupEntity(
-                    id = g.id,
-                    name = g.name,
-                    colorArgb = g.colorArgb,
-                    iconKey = g.iconKey,
-                    sortOrder = g.sortOrder,
-                    sortMode = g.sortMode,
-                    gridColumns = g.gridColumns,
-                    isPinned = g.isPinned,
-                    createdAt = g.createdAt,
-                    updatedAt = g.updatedAt,
-                ),
+            val desired = TabGroupEntity(
+                id = g.id,
+                name = g.name,
+                colorArgb = g.colorArgb,
+                iconKey = g.iconKey,
+                sortOrder = g.sortOrder,
+                sortMode = g.sortMode,
+                gridColumns = g.gridColumns,
+                isPinned = g.isPinned,
+                createdAt = g.createdAt,
+                updatedAt = g.updatedAt,
             )
+            val existing = localGroupsById[g.id]
+            if (existing == null) {
+                groupsToInsert += desired
+            } else if (existing != desired) {
+                groupsToUpdate += desired
+            }
         }
+
         // Upsert saved tabs by normalizedUrl (preserving existing local IDs to avoid breaking live tabs)
         val existingTabsByNorm = dao.getAllSavedTabs().associateBy { it.normalizedUrl }.toMutableMap()
         val resolvedIdByNorm = HashMap<String, String>()
+        val tabsToInsert = ArrayList<SavedTabEntity>()
+        val tabsToUpdate = ArrayList<SavedTabEntity>()
         for (t in tabs) {
             val existing = existingTabsByNorm[t.normalizedUrl]
             if (existing != null) {
@@ -161,7 +167,7 @@ class TabGroupRepository(
                     lastVisitedAt = maxOf(existing.lastVisitedAt, t.lastVisitedAt),
                     visitCount = maxOf(existing.visitCount, t.visitCount),
                 )
-                if (updated != existing) dao.updateSavedTab(updated)
+                if (updated != existing) tabsToUpdate += updated
                 resolvedIdByNorm[t.normalizedUrl] = existing.id
             } else {
                 val newId = t.id.ifBlank { "t_${UUID.randomUUID().toString().take(12)}" }
@@ -179,39 +185,46 @@ class TabGroupRepository(
                     lastVisitedAt = t.lastVisitedAt,
                     visitCount = t.visitCount.coerceAtLeast(1),
                 )
-                dao.upsertSavedTab(entity)
+                tabsToInsert += entity
                 existingTabsByNorm[t.normalizedUrl] = entity
                 resolvedIdByNorm[t.normalizedUrl] = newId
             }
         }
-        // Reconcile memberships per group
+
+        // Reconcile memberships per group inside a single atomic transaction
         val desiredByGroup = memberships.groupBy { it.groupId }
-        val localMemberships = dao.observeAllMemberships().first()
-        val idToNorm = existingTabsByNorm.entries.associate { (norm, tab) -> tab.id to norm }
-        val localByGroup = localMemberships.groupBy { it.groupId }
+        val localByGroup = dao.observeAllMemberships().first().groupBy { it.groupId }
+        val membershipDeletes = ArrayList<TabGroupMembershipEntity>()
+        val membershipsToInsert = ArrayList<TabGroupMembershipEntity>()
+        val membershipOrderUpdates = ArrayList<TabGroupMembershipEntity>()
 
         for (g in groups) {
             val desired = desiredByGroup[g.id].orEmpty()
             val desiredTabIds = desired.mapNotNull { resolvedIdByNorm[it.normalizedUrl] }.toSet()
             val current = localByGroup[g.id].orEmpty()
-            val toDeleteIds = current.map { it.savedTabId }.filter { it !in desiredTabIds }
-            if (toDeleteIds.isNotEmpty()) {
-                dao.deleteMemberships(g.id, toDeleteIds)
-            }
+            current.filter { it.savedTabId !in desiredTabIds }.forEach { membershipDeletes += it }
             val currentByTabId = current.associateBy { it.savedTabId }
             for (m in desired) {
                 val sid = resolvedIdByNorm[m.normalizedUrl] ?: continue
                 val cur = currentByTabId[sid]
                 if (cur == null) {
-                    dao.insertMembership(TabGroupMembershipEntity(g.id, sid, m.position, m.addedToGroupAt))
+                    membershipsToInsert += TabGroupMembershipEntity(g.id, sid, m.position, m.addedToGroupAt)
                 } else if (cur.position != m.position || cur.addedToGroupAt != m.addedToGroupAt) {
-                    dao.updateMembershipOrder(g.id, sid, m.position, m.addedToGroupAt)
+                    membershipOrderUpdates += TabGroupMembershipEntity(g.id, sid, m.position, m.addedToGroupAt)
                 }
             }
         }
-        dao.pruneOrphanedTabs()
-        // Keep compiler happy about idToNorm (unused check avoided if removed)
-        if (idToNorm.isEmpty() && tabs.isNotEmpty()) Unit
+
+        dao.applySyncedBatch(
+            groupsToDelete = groupsToDelete,
+            groupsToInsert = groupsToInsert,
+            groupsToUpdate = groupsToUpdate,
+            tabsToInsert = tabsToInsert,
+            tabsToUpdate = tabsToUpdate,
+            membershipDeletes = membershipDeletes,
+            membershipsToInsert = membershipsToInsert,
+            membershipOrderUpdates = membershipOrderUpdates,
+        )
     }
     val groupSummaries: Flow<List<TabGroupSummary>> = combine(
         dao.observeGroups(),
