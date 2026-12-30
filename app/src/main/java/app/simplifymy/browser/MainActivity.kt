@@ -342,6 +342,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         components.mangaTranslator.onAppForegrounded()
+        components.driveSyncManager.onAppForegrounded()
     }
 
     override fun onPause() {

@@ -18,6 +18,7 @@ orgJson = "20250517"
 mlkitTextJapanese = "16.0.1"
 mlkitTranslate = "17.0.3"
 onnxruntime = "1.24.3"
+work = "2.10.0"
 
 compileSdk = "36"
 minSdk = "29"
@@ -41,6 +42,7 @@ org-json = { module = "org.json:json", version.ref = "orgJson" }
 mlkit-text-japanese = { module = "com.google.mlkit:text-recognition-japanese", version.ref = "mlkitTextJapanese" }
 mlkit-translate = { module = "com.google.mlkit:translate", version.ref = "mlkitTranslate" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }

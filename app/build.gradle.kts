@@ -20,8 +20,8 @@ android {
         applicationId = "com.btr.prismbrowser"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 36
-        versionName = "3.1.1"
+        versionCode = 37
+        versionName = "3.2.0"
     }
 
     splits {
@@ -121,6 +121,7 @@ dependencies {
     implementation(libs.mlkit.text.japanese)
     implementation(libs.mlkit.translate)
     implementation(libs.onnxruntime.android)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
 
     testImplementation(libs.junit)

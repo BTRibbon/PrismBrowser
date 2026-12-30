@@ -125,6 +125,14 @@ class BrowserApp : Application() {
                 )
             }
             pcAiDiscovery.start()
+            scope.launch {
+                settings.settings
+                    .map { Triple(it.driveSyncEnabled, it.driveSyncIntervalMinutes, it.driveSyncWifiOnly) }
+                    .distinctUntilChanged()
+                    .collect { (enabled, intervalMin, wifiOnly) ->
+                        driveSyncManager.schedulePeriodicSync(enabled, intervalMin, wifiOnly)
+                    }
+            }
             scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch(Dispatchers.IO) { runCatching { feedbackEngine } }
             scope.launch { appIcons.request(settings.settings.first().appIcon) }

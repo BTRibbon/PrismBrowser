@@ -15,9 +15,13 @@ import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewOverwritePolicy
+import app.simplifymy.browser.core.sync.SyncGroup
+import app.simplifymy.browser.core.sync.SyncMembership
+import app.simplifymy.browser.core.sync.SyncSavedTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -61,6 +65,154 @@ class TabGroupRepository(
     )
 
     var onSavedTabsDeleted: ((List<SavedTabEntity>) -> Unit)? = null
+    var onLocalDataChanged: (() -> Unit)? = null
+    var onGroupDeleted: ((groupId: String) -> Unit)? = null
+    var onMembershipsRemoved: ((groupId: String, normalizedUrls: List<String>) -> Unit)? = null
+
+    suspend fun exportSyncSnapshot(): Triple<List<SyncGroup>, List<SyncSavedTab>, List<SyncMembership>> =
+        withContext(Dispatchers.IO) {
+            val groups = dao.getAllGroups().map { g ->
+                SyncGroup(
+                    id = g.id,
+                    name = g.name,
+                    colorArgb = g.colorArgb,
+                    iconKey = g.iconKey,
+                    sortOrder = g.sortOrder,
+                    sortMode = g.sortMode,
+                    gridColumns = g.gridColumns,
+                    isPinned = g.isPinned,
+                    createdAt = g.createdAt,
+                    updatedAt = g.updatedAt,
+                )
+            }
+            val tabs = dao.getAllSavedTabs()
+            val tabNormById = tabs.associate { it.id to it.normalizedUrl }
+            val syncTabs = tabs.map { t ->
+                SyncSavedTab(
+                    id = t.id,
+                    url = t.url,
+                    normalizedUrl = t.normalizedUrl,
+                    title = t.title,
+                    domain = t.domain,
+                    previewKey = t.previewKey,
+                    previewMode = t.previewMode,
+                    previewUpdatedAt = t.previewUpdatedAt,
+                    previewScrollY = t.previewScrollY,
+                    addedAt = t.addedAt,
+                    lastVisitedAt = t.lastVisitedAt,
+                    visitCount = t.visitCount,
+                )
+            }
+            val memberships = dao.observeAllMemberships().first().mapNotNull { m ->
+                val norm = tabNormById[m.savedTabId] ?: return@mapNotNull null
+                SyncMembership(
+                    groupId = m.groupId,
+                    normalizedUrl = norm,
+                    position = m.position,
+                    addedToGroupAt = m.addedToGroupAt,
+                )
+            }
+            Triple(groups, syncTabs, memberships)
+        }
+
+    suspend fun applySyncedSnapshot(
+        groups: List<SyncGroup>,
+        tabs: List<SyncSavedTab>,
+        memberships: List<SyncMembership>,
+    ) = withContext(Dispatchers.IO) {
+        val localGroups = dao.getAllGroups()
+        val desiredGroupIds = groups.map { it.id }.toSet()
+        // Remove deleted groups
+        localGroups.filter { it.id !in desiredGroupIds }.forEach { g ->
+            dao.deleteGroupAndPrune(g.id)
+        }
+        // Upsert surviving groups
+        for (g in groups) {
+            dao.upsertGroup(
+                TabGroupEntity(
+                    id = g.id,
+                    name = g.name,
+                    colorArgb = g.colorArgb,
+                    iconKey = g.iconKey,
+                    sortOrder = g.sortOrder,
+                    sortMode = g.sortMode,
+                    gridColumns = g.gridColumns,
+                    isPinned = g.isPinned,
+                    createdAt = g.createdAt,
+                    updatedAt = g.updatedAt,
+                ),
+            )
+        }
+        // Upsert saved tabs by normalizedUrl (preserving existing local IDs to avoid breaking live tabs)
+        val existingTabsByNorm = dao.getAllSavedTabs().associateBy { it.normalizedUrl }.toMutableMap()
+        val resolvedIdByNorm = HashMap<String, String>()
+        for (t in tabs) {
+            val existing = existingTabsByNorm[t.normalizedUrl]
+            if (existing != null) {
+                val updated = existing.copy(
+                    url = t.url,
+                    title = t.title,
+                    domain = t.domain,
+                    previewKey = t.previewKey.ifBlank { existing.previewKey },
+                    previewMode = t.previewMode,
+                    previewUpdatedAt = t.previewUpdatedAt,
+                    previewScrollY = t.previewScrollY,
+                    addedAt = if (t.addedAt > 0L) t.addedAt else existing.addedAt,
+                    lastVisitedAt = maxOf(existing.lastVisitedAt, t.lastVisitedAt),
+                    visitCount = maxOf(existing.visitCount, t.visitCount),
+                )
+                if (updated != existing) dao.updateSavedTab(updated)
+                resolvedIdByNorm[t.normalizedUrl] = existing.id
+            } else {
+                val newId = t.id.ifBlank { "t_${UUID.randomUUID().toString().take(12)}" }
+                val entity = SavedTabEntity(
+                    id = newId,
+                    url = t.url,
+                    normalizedUrl = t.normalizedUrl,
+                    title = t.title,
+                    domain = t.domain,
+                    previewKey = t.previewKey.ifBlank { PermanentPreviewStore.previewKeyFor(t.normalizedUrl) },
+                    previewMode = t.previewMode,
+                    previewUpdatedAt = t.previewUpdatedAt,
+                    previewScrollY = t.previewScrollY,
+                    addedAt = if (t.addedAt > 0L) t.addedAt else System.currentTimeMillis(),
+                    lastVisitedAt = t.lastVisitedAt,
+                    visitCount = t.visitCount.coerceAtLeast(1),
+                )
+                dao.upsertSavedTab(entity)
+                existingTabsByNorm[t.normalizedUrl] = entity
+                resolvedIdByNorm[t.normalizedUrl] = newId
+            }
+        }
+        // Reconcile memberships per group
+        val desiredByGroup = memberships.groupBy { it.groupId }
+        val localMemberships = dao.observeAllMemberships().first()
+        val idToNorm = existingTabsByNorm.entries.associate { (norm, tab) -> tab.id to norm }
+        val localByGroup = localMemberships.groupBy { it.groupId }
+
+        for (g in groups) {
+            val desired = desiredByGroup[g.id].orEmpty()
+            val desiredTabIds = desired.mapNotNull { resolvedIdByNorm[it.normalizedUrl] }.toSet()
+            val current = localByGroup[g.id].orEmpty()
+            val toDeleteIds = current.map { it.savedTabId }.filter { it !in desiredTabIds }
+            if (toDeleteIds.isNotEmpty()) {
+                dao.deleteMemberships(g.id, toDeleteIds)
+            }
+            val currentByTabId = current.associateBy { it.savedTabId }
+            for (m in desired) {
+                val sid = resolvedIdByNorm[m.normalizedUrl] ?: continue
+                val cur = currentByTabId[sid]
+                if (cur == null) {
+                    dao.insertMembership(TabGroupMembershipEntity(g.id, sid, m.position, m.addedToGroupAt))
+                } else if (cur.position != m.position || cur.addedToGroupAt != m.addedToGroupAt) {
+                    dao.updateMembershipOrder(g.id, sid, m.position, m.addedToGroupAt)
+                }
+            }
+        }
+        dao.pruneOrphanedTabs()
+        // Keep compiler happy about idToNorm (unused check avoided if removed)
+        if (idToNorm.isEmpty() && tabs.isNotEmpty()) Unit
+    }
     val groupSummaries: Flow<List<TabGroupSummary>> = combine(
         dao.observeGroups(),
         dao.observeAllMemberships(),
@@ -103,15 +255,18 @@ class TabGroupRepository(
             isPinned = isPinned,
         )
         dao.upsertGroup(group)
+        onLocalDataChanged?.invoke()
         return group
     }
 
     suspend fun updateGroupInfo(groupId: String, name: String, colorArgb: Long, isPinned: Boolean) {
         dao.updateGroupInfo(groupId, name.trim().ifBlank { "Untitled Group" }, colorArgb, isPinned)
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun setGroupSortMode(groupId: String, sortMode: TabGroupSortMode) {
         dao.updateGroupSortMode(groupId, sortMode.name)
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun setGroupGridColumns(groupId: String, columns: Int) {
@@ -123,6 +278,7 @@ class TabGroupRepository(
         dao.deleteGroupAndPrune(groupId)
         val deleted = candidates.filter { dao.findSavedTabById(it.id) == null }
         if (deleted.isNotEmpty()) onSavedTabsDeleted?.invoke(deleted)
+        onGroupDeleted?.invoke(groupId)
     }
 
     suspend fun ensureSavedTab(url: String, title: String, liveTabId: String? = null): SavedTabEntity {
@@ -187,6 +343,7 @@ class TabGroupRepository(
                 onSavedTabsDeleted?.invoke(listOf(saved))
             }
         }
+        onLocalDataChanged?.invoke()
         return dao.findSavedTabById(saved.id) ?: saved
     }
 
@@ -218,6 +375,7 @@ class TabGroupRepository(
         } else {
             dao.setTabGroups(saved.id, setOf(targetGroupId))
         }
+        onLocalDataChanged?.invoke()
         return dao.findSavedTabById(saved.id) ?: saved
     }
 
@@ -238,6 +396,7 @@ class TabGroupRepository(
         val ok = previewStore.saveTabPreview(saved.previewKey, bitmap)
         if (ok) {
             dao.updatePreviewMetadata(saved.id, PreviewMode.PINNED_VIEWPORT.name, System.currentTimeMillis(), scrollY)
+            onLocalDataChanged?.invoke()
         }
         return ok
     }
@@ -254,6 +413,7 @@ class TabGroupRepository(
         val ok = previewStore.saveCroppedPreview(saved.previewKey, source, leftNorm, topNorm, rightNorm, bottomNorm)
         if (ok) {
             dao.updatePreviewMetadata(saved.id, PreviewMode.CUSTOM_CROP.name, System.currentTimeMillis(), 0f)
+            onLocalDataChanged?.invoke()
         }
         return ok
     }
@@ -263,6 +423,7 @@ class TabGroupRepository(
         val ok = previewStore.saveCustomImageFromUri(saved.previewKey, uri)
         if (ok) {
             dao.updatePreviewMetadata(saved.id, PreviewMode.CUSTOM_IMAGE.name, System.currentTimeMillis(), 0f)
+            onLocalDataChanged?.invoke()
         }
         return ok
     }
@@ -274,7 +435,10 @@ class TabGroupRepository(
 
     suspend fun renameSavedTab(savedTabId: String, title: String) {
         val clean = title.trim()
-        if (clean.isNotEmpty()) dao.updateTabTitle(savedTabId, clean)
+        if (clean.isNotEmpty()) {
+            dao.updateTabTitle(savedTabId, clean)
+            onLocalDataChanged?.invoke()
+        }
     }
 
     suspend fun recordVisit(savedTabId: String, liveTabId: String?) {
@@ -283,11 +447,15 @@ class TabGroupRepository(
     }
 
     suspend fun moveTabs(savedTabIds: List<String>, fromGroupId: String, toGroupId: String) {
+        val movedNorms = savedTabIds.mapNotNull { dao.findSavedTabById(it)?.normalizedUrl }
         dao.moveTabs(savedTabIds, fromGroupId, toGroupId)
+        if (movedNorms.isNotEmpty()) onMembershipsRemoved?.invoke(fromGroupId, movedNorms)
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun addTabsToGroups(savedTabIds: List<String>, targetGroupIds: Collection<String>) {
         dao.addTabsToGroups(savedTabIds, targetGroupIds)
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun removeTabsFromGroup(groupId: String, savedTabIds: List<String>) {
@@ -295,12 +463,26 @@ class TabGroupRepository(
         dao.removeTabsFromGroup(groupId, savedTabIds)
         val deleted = candidates.filter { dao.findSavedTabById(it.id) == null }
         if (deleted.isNotEmpty()) onSavedTabsDeleted?.invoke(deleted)
+        val removedNorms = candidates.map { it.normalizedUrl }
+        if (removedNorms.isNotEmpty()) onMembershipsRemoved?.invoke(groupId, removedNorms)
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun deleteTabsEverywhere(savedTabIds: List<String>) {
         val candidates = savedTabIds.mapNotNull { dao.findSavedTabById(it) }
+        val membershipsByTab = candidates.associate { it.id to dao.getGroupIdsForTab(it.id) }
         dao.deleteTabsEverywhere(savedTabIds)
         if (candidates.isNotEmpty()) onSavedTabsDeleted?.invoke(candidates)
+        val removedByGroup = HashMap<String, MutableList<String>>()
+        for (tab in candidates) {
+            for (gid in membershipsByTab[tab.id].orEmpty()) {
+                removedByGroup.getOrPut(gid) { mutableListOf() }.add(tab.normalizedUrl)
+            }
+        }
+        for ((gid, norms) in removedByGroup) {
+            onMembershipsRemoved?.invoke(gid, norms)
+        }
+        onLocalDataChanged?.invoke()
     }
 
     suspend fun reorderTabsInGroup(groupId: String, orderedTabIds: List<String>) {
@@ -341,6 +523,7 @@ class TabGroupRepository(
         }
 
         dao.insertMembershipAdjacentTo(groupId, savedTabId, anchorId, sortMode)
+        onLocalDataChanged?.invoke()
         AlignSingleResult(AlignSingleStatus.MOVED, nonPositionalSort)
     }
 
@@ -421,6 +604,7 @@ class TabGroupRepository(
             movedCount += desiredAsc.size
         }
 
+        if (movedCount > 0) onLocalDataChanged?.invoke()
         AlignGroupResult(
             movedCount = movedCount,
             alreadyAlignedCount = alreadyAlignedCount,
@@ -508,6 +692,7 @@ class TabGroupRepository(
         if (unique.isNotEmpty()) {
             val batch = if (unique.size > 30) unique.take(12) else unique
             hydrator.hydrateMetadataAsync(batch)
+            onLocalDataChanged?.invoke()
         }
         unique
     }
@@ -610,6 +795,7 @@ class TabGroupRepository(
         }
         if (updated.isNotEmpty()) {
             dao.touchGroup(groupId, now)
+            onLocalDataChanged?.invoke()
         }
         updated
     }

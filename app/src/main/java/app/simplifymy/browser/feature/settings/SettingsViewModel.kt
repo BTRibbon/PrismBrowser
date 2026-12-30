@@ -16,6 +16,7 @@ import app.simplifymy.browser.core.search.selectedId
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.MangaOnDeviceModel
 import app.simplifymy.browser.core.settings.SettingsRepository
+import app.simplifymy.browser.core.sync.DriveSyncUiState
 import app.simplifymy.browser.ui.theme.AppIcon
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -87,6 +88,44 @@ class SettingsViewModel(private val components: Components) : ViewModel() {
 
     val mangaServerState: StateFlow<LocalLlamaServerManager.ServerRunState> =
         components.mangaTranslator.serverState
+
+    val driveSyncState: StateFlow<DriveSyncUiState> =
+        components.driveSyncManager.uiState
+
+    fun driveClientId(): String = components.driveSyncManager.tokenStore.getClientId()
+
+    fun driveClientSecret(): String = components.driveSyncManager.tokenStore.getClientSecret()
+
+    fun driveShareConfigJson(): String = components.driveSyncManager.getShareConfigJson()
+
+    fun saveDriveOAuthConfig(clientId: String, clientSecret: String) {
+        components.driveSyncManager.saveOAuthConfig(clientId, clientSecret)
+    }
+
+    fun importDriveOAuthJson(raw: String): Boolean =
+        components.driveSyncManager.importOAuthConfigJson(raw)
+
+    fun startDriveSignIn(onOpenAuthUrl: (String) -> Unit, onComplete: (Boolean, String) -> Unit) {
+        components.driveSyncManager.startSignIn(onOpenAuthUrl, onComplete)
+    }
+
+    fun cancelDriveSignIn() {
+        components.driveSyncManager.cancelSignIn()
+    }
+
+    fun triggerDriveSyncNow(onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = components.driveSyncManager.syncNow(reason = "manual_settings")
+            onDone(ok)
+        }
+    }
+
+    fun signOutDrive(onDone: () -> Unit) {
+        viewModelScope.launch {
+            components.driveSyncManager.signOut()
+            onDone()
+        }
+    }
 
     fun unloadMangaAi() {
         viewModelScope.launch {

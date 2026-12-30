@@ -52,7 +52,20 @@ import app.simplifymy.browser.core.settings.SettingsRepository
 import app.simplifymy.browser.core.settings.SpeedDialStyle
 import app.simplifymy.browser.core.settings.TabStripPosition
 import app.simplifymy.browser.core.settings.ToolbarPosition
+import app.simplifymy.browser.core.sync.DriveSyncUiState
 import app.simplifymy.browser.feature.library.HistoryPeriodSetting
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.text.format.DateUtils
+import android.text.format.Formatter
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.AppIconSetting
 import app.simplifymy.browser.ui.component.BindVerticalScrollFeedback
 import app.simplifymy.browser.ui.component.BrowserDialog
@@ -90,6 +103,7 @@ private const val BACKUP_HTML_MIME = "text/html"
 private val BACKUP_OPEN_TYPES = arrayOf("application/zip", "application/json", "text/html", "text/plain", "application/octet-stream")
 private val PREVIEW_DELAY_OPTIONS = listOf(0L, 1_000L, 2_000L, 3_000L, 5_000L, 10_000L)
 private val WARM_POOL_OPTIONS = listOf(5, 10, 15, 25)
+private val DRIVE_SYNC_INTERVAL_OPTIONS = listOf(15, 30, 60, 0)
 private const val CONTACT_URL = "https://www.simplifymy.app/contact/"
 private const val LICENSES_URL = "about:license"
 
@@ -101,6 +115,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
     val mangaDownload by viewModel.mangaDownloadProgress.collectAsStateWithLifecycle()
     val mangaModelsVersion by viewModel.mangaModelsVersion.collectAsStateWithLifecycle()
     val mangaServerState by viewModel.mangaServerState.collectAsStateWithLifecycle()
+    val driveSyncState by viewModel.driveSyncState.collectAsStateWithLifecycle()
     val exporterJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
         uri?.let(viewModel::export)
     }
@@ -114,6 +129,18 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         uri?.let(viewModel::import)
     }
     val context = LocalContext.current
+    var driveNotice by remember { mutableStateOf<String?>(null) }
+    val oauthJsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val raw = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull().orEmpty()
+        if (viewModel.importDriveOAuthJson(raw)) {
+            driveNotice = context.getString(R.string.drive_sync_oauth_saved)
+        } else {
+            driveNotice = context.getString(R.string.drive_sync_oauth_invalid)
+        }
+    }
     var isDefaultBrowser by remember { mutableStateOf(DefaultBrowser.isDefault(context)) }
     val defaultBrowserRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         isDefaultBrowser = DefaultBrowser.isDefault(context)
@@ -152,6 +179,41 @@ fun SettingsScreen(viewModel: SettingsViewModel, onOpenUrl: (String) -> Unit, on
         onDeleteMangaModels = viewModel::deleteMangaModels,
         mangaServerState = mangaServerState,
         onUnloadMangaAi = viewModel::unloadMangaAi,
+        driveSyncState = driveSyncState,
+        driveClientId = remember(driveSyncState.clientId) { viewModel.driveClientId() },
+        driveClientSecret = remember(driveSyncState.clientId, driveSyncState.configured) { viewModel.driveClientSecret() },
+        driveExternalNotice = driveNotice,
+        onDriveExternalNoticeShown = { driveNotice = null },
+        onPickDriveOAuthJson = { oauthJsonPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+        onSaveDriveOAuth = { cid, csec ->
+            viewModel.saveDriveOAuthConfig(cid, csec)
+            driveNotice = context.getString(R.string.drive_sync_oauth_saved)
+        },
+        onImportDriveOAuthRaw = { raw ->
+            val ok = viewModel.importDriveOAuthJson(raw)
+            driveNotice = context.getString(if (ok) R.string.drive_sync_oauth_saved else R.string.drive_sync_oauth_invalid)
+            ok
+        },
+        onCopyDriveConfig = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("PrismBrowser Drive OAuth", viewModel.driveShareConfigJson()))
+            driveNotice = context.getString(R.string.drive_sync_config_copied)
+        },
+        onStartDriveSignIn = {
+            viewModel.startDriveSignIn(
+                onOpenAuthUrl = { authUrl -> openOAuthBrowserOrTab(context, authUrl, onOpenUrl) },
+                onComplete = { _, msg -> driveNotice = msg },
+            )
+        },
+        onCancelDriveSignIn = viewModel::cancelDriveSignIn,
+        onSyncDriveNow = {
+            viewModel.triggerDriveSyncNow { ok ->
+                driveNotice = context.getString(if (ok) R.string.drive_sync_done_toast else R.string.drive_sync_failed_toast)
+            }
+        },
+        onSignOutDrive = {
+            viewModel.signOutDrive { driveNotice = context.getString(R.string.drive_sync_not_connected) }
+        },
         onOpenUrl = onOpenUrl,
         onOpenImport = onOpenImport,
         onBack = onBack,
@@ -185,6 +247,19 @@ fun SettingsContent(
     onDeleteMangaModels: () -> Unit = {},
     mangaServerState: LocalLlamaServerManager.ServerRunState = LocalLlamaServerManager.ServerRunState.Stopped,
     onUnloadMangaAi: () -> Unit = {},
+    driveSyncState: DriveSyncUiState = DriveSyncUiState(),
+    driveClientId: String = "",
+    driveClientSecret: String = "",
+    driveExternalNotice: String? = null,
+    onDriveExternalNoticeShown: () -> Unit = {},
+    onPickDriveOAuthJson: () -> Unit = {},
+    onSaveDriveOAuth: (String, String) -> Unit = { _, _ -> },
+    onImportDriveOAuthRaw: (String) -> Boolean = { false },
+    onCopyDriveConfig: () -> Unit = {},
+    onStartDriveSignIn: () -> Unit = {},
+    onCancelDriveSignIn: () -> Unit = {},
+    onSyncDriveNow: () -> Unit = {},
+    onSignOutDrive: () -> Unit = {},
     onOpenUrl: (String) -> Unit,
     onOpenImport: () -> Unit = {},
     onBack: () -> Unit,
@@ -196,6 +271,8 @@ fun SettingsContent(
     var editingMangaKey by remember { mutableStateOf(false) }
     var editingMangaEndpoint by remember { mutableStateOf(false) }
     var editingMangaCustomPrompt by remember { mutableStateOf(false) }
+    var editingDriveOAuth by remember { mutableStateOf(false) }
+    var confirmingDriveSignOut by remember { mutableStateOf(false) }
     var localNotice by remember { mutableStateOf<String?>(null) }
     val rateConfig = remember(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson) {
         PreviewRateLimitConfig.fromJson(settings.previewDefaultDelayMs, settings.previewDomainDelaysJson)
@@ -656,6 +733,93 @@ fun SettingsContent(
                     ) { count -> stringResource(R.string.warm_pool_count, count) }
                 }
 
+                SettingsSection(stringResource(R.string.section_drive_sync)) {
+                    DriveSyncStatusCard(driveSyncState)
+                    ValueSetting(
+                        label = stringResource(R.string.drive_sync_oauth_config),
+                        value = if (driveSyncState.configured) {
+                            stringResource(R.string.drive_sync_oauth_configured, driveSyncState.clientId.take(10))
+                        } else {
+                            stringResource(R.string.drive_sync_not_configured)
+                        },
+                        hint = stringResource(R.string.drive_sync_oauth_hint),
+                        onClick = { editingDriveOAuth = true },
+                    )
+                    if (!driveSyncState.signedIn) {
+                        if (driveSyncState.authInProgress) {
+                            LinkSetting(
+                                label = stringResource(R.string.drive_sync_cancel_sign_in),
+                                onClick = onCancelDriveSignIn,
+                                hint = driveSyncState.statusText,
+                            )
+                        } else {
+                            LinkSetting(
+                                label = stringResource(R.string.drive_sync_sign_in),
+                                onClick = {
+                                    if (!driveSyncState.configured) {
+                                        editingDriveOAuth = true
+                                    } else {
+                                        onStartDriveSignIn()
+                                    }
+                                },
+                                hint = stringResource(R.string.drive_sync_sign_in_hint),
+                            )
+                        }
+                    } else {
+                        LinkSetting(
+                            label = stringResource(R.string.drive_sync_now),
+                            onClick = { if (!driveSyncState.syncing) onSyncDriveNow() },
+                            hint = stringResource(R.string.drive_sync_now_hint),
+                        )
+                        ToggleSetting(
+                            label = stringResource(R.string.drive_sync_auto),
+                            checked = settings.driveSyncEnabled,
+                            onChange = { update { setDriveSyncEnabled(it) } },
+                            hint = stringResource(R.string.drive_sync_auto_hint),
+                        )
+                        DropdownSetting(
+                            label = stringResource(R.string.drive_sync_interval),
+                            options = DRIVE_SYNC_INTERVAL_OPTIONS,
+                            selected = settings.driveSyncIntervalMinutes,
+                            onSelect = { update { setDriveSyncIntervalMinutes(it) } },
+                        ) { min ->
+                            when (min) {
+                                15 -> stringResource(R.string.drive_sync_interval_15m)
+                                30 -> stringResource(R.string.drive_sync_interval_30m)
+                                60 -> stringResource(R.string.drive_sync_interval_60m)
+                                else -> stringResource(R.string.drive_sync_interval_manual)
+                            }
+                        }
+                        ToggleSetting(
+                            label = stringResource(R.string.drive_sync_wifi_only),
+                            checked = settings.driveSyncWifiOnly,
+                            onChange = { update { setDriveSyncWifiOnly(it) } },
+                            hint = stringResource(R.string.drive_sync_wifi_only_hint),
+                        )
+                        ToggleSetting(
+                            label = stringResource(R.string.drive_sync_previews),
+                            checked = settings.driveSyncPreviews,
+                            onChange = { update { setDriveSyncPreviews(it) } },
+                            hint = stringResource(R.string.drive_sync_previews_hint),
+                        )
+                        ToggleSetting(
+                            label = stringResource(R.string.drive_sync_manga),
+                            checked = settings.driveSyncMangaChapters,
+                            onChange = { update { setDriveSyncMangaChapters(it) } },
+                            hint = stringResource(R.string.drive_sync_manga_hint),
+                        )
+                        LinkSetting(
+                            label = stringResource(R.string.drive_sync_copy_config),
+                            onClick = onCopyDriveConfig,
+                            hint = stringResource(R.string.drive_sync_copy_config_hint),
+                        )
+                        LinkSetting(
+                            label = stringResource(R.string.drive_sync_sign_out),
+                            onClick = { confirmingDriveSignOut = true },
+                        )
+                    }
+                }
+
                 SettingsSection(stringResource(R.string.section_backup)) {
                     LinkSetting(stringResource(R.string.import_settings_row), onOpenImport, stringResource(R.string.import_settings_hint))
                     LinkSetting(stringResource(R.string.backup_export_zip), onExportZip, stringResource(R.string.backup_export_zip_hint))
@@ -679,11 +843,15 @@ fun SettingsContent(
             }
         }
 
-        (backupMessage ?: localNotice)?.let {
+        (backupMessage ?: driveExternalNotice ?: localNotice)?.let {
             Snackbar(
                 it,
                 {
-                    if (backupMessage != null) onBackupShown() else localNotice = null
+                    when {
+                        backupMessage != null -> onBackupShown()
+                        driveExternalNotice != null -> onDriveExternalNoticeShown()
+                        else -> localNotice = null
+                    }
                 },
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
             )
@@ -743,6 +911,231 @@ fun SettingsContent(
             },
         )
     }
+
+    if (editingDriveOAuth) {
+        DriveOAuthConfigDialog(
+            initialClientId = driveClientId,
+            initialClientSecret = driveClientSecret,
+            onPickJsonFile = {
+                editingDriveOAuth = false
+                onPickDriveOAuthJson()
+            },
+            onPasteJson = { raw ->
+                if (onImportDriveOAuthRaw(raw)) editingDriveOAuth = false
+            },
+            onSave = { cid, csec ->
+                onSaveDriveOAuth(cid, csec)
+                editingDriveOAuth = false
+            },
+            onDismiss = { editingDriveOAuth = false },
+        )
+    }
+
+    if (confirmingDriveSignOut) {
+        BrowserDialog(
+            title = stringResource(R.string.drive_sync_sign_out_title),
+            onDismiss = { confirmingDriveSignOut = false },
+            confirmLabel = stringResource(R.string.drive_sync_sign_out),
+            onConfirm = {
+                confirmingDriveSignOut = false
+                onSignOutDrive()
+            },
+            dismissLabel = stringResource(R.string.action_cancel),
+            destructiveConfirm = true,
+        ) {
+            Text(
+                stringResource(R.string.drive_sync_sign_out_msg),
+                style = BrowserTheme.type.body,
+                color = BrowserTheme.colors.textMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DriveSyncStatusCard(state: DriveSyncUiState) {
+    val context = LocalContext.current
+    val colors = BrowserTheme.colors
+    val dotColor = when {
+        state.lastError.isNotBlank() -> Color(0xFFFF453A)
+        state.syncing || state.authInProgress -> colors.accent
+        state.signedIn -> Color(0xFF34C759)
+        else -> colors.textFaint
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.screen, vertical = 6.dp)
+            .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = false, useBackdropBlur = false)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
+            Text(
+                text = when {
+                    state.signedIn && state.accountEmail.isNotBlank() -> state.accountEmail
+                    state.signedIn -> "Google Drive"
+                    else -> stringResource(R.string.drive_sync_not_connected)
+                },
+                style = BrowserTheme.type.label,
+                color = colors.text,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (state.appDataUsageBytes > 0L) {
+                Text(
+                    Formatter.formatShortFileSize(context, state.appDataUsageBytes),
+                    style = BrowserTheme.type.meta,
+                    color = colors.textMuted,
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.drive_sync_appdata_badge),
+            style = BrowserTheme.type.meta,
+            color = colors.accent,
+        )
+        val detailLine = when {
+            state.statusText.isNotBlank() -> state.statusText
+            state.lastSyncAtMs > 0L -> {
+                val rel = DateUtils.getRelativeTimeSpanString(
+                    state.lastSyncAtMs,
+                    System.currentTimeMillis(),
+                    DateUtils.MINUTE_IN_MILLIS,
+                ).toString()
+                val base = stringResource(R.string.drive_sync_last, rel)
+                if (state.lastSyncSummary.isNotBlank()) "$base · ${state.lastSyncSummary}" else base
+            }
+            else -> stringResource(R.string.drive_sync_never)
+        }
+        Text(
+            detailLine,
+            style = BrowserTheme.type.meta,
+            color = colors.textMuted,
+        )
+        if (state.syncing) {
+            LinearProgressIndicator(
+                progress = { state.progressFraction.coerceIn(0.05f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(99.dp)),
+                color = colors.accent,
+                trackColor = colors.background,
+            )
+        }
+        if (state.lastError.isNotBlank()) {
+            Text(
+                state.lastError,
+                style = BrowserTheme.type.meta,
+                color = Color(0xFFFF453A),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DriveOAuthConfigDialog(
+    initialClientId: String,
+    initialClientSecret: String,
+    onPickJsonFile: () -> Unit,
+    onPasteJson: (String) -> Unit,
+    onSave: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = BrowserTheme.colors
+    var clientId by remember { mutableStateOf(initialClientId) }
+    var clientSecret by remember { mutableStateOf(initialClientSecret) }
+    BrowserDialog(
+        title = stringResource(R.string.drive_sync_oauth_config),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.action_save),
+        onConfirm = { onSave(clientId.trim(), clientSecret.trim()) },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        Text(
+            stringResource(R.string.drive_sync_oauth_guide),
+            style = BrowserTheme.type.meta,
+            color = colors.textMuted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .liquidGlass(shape = RoundedCornerShape(12.dp), elevated = false, accentTint = colors.accent, useBackdropBlur = false)
+                    .tactilePress(scaleDown = 0.96f, onClick = onPickJsonFile)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.drive_sync_pick_json),
+                    style = BrowserTheme.type.meta,
+                    color = colors.accent,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .liquidGlass(shape = RoundedCornerShape(12.dp), elevated = false, useBackdropBlur = false)
+                    .tactilePress(scaleDown = 0.96f) {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        if (clipText.isNotBlank()) onPasteJson(clipText)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.drive_sync_paste_json),
+                    style = BrowserTheme.type.meta,
+                    color = colors.text,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+        }
+        InputField(
+            value = clientId,
+            onValueChange = { clientId = it },
+            placeholder = stringResource(R.string.drive_sync_client_id_hint),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        InputField(
+            value = clientSecret,
+            onValueChange = { clientSecret = it },
+            placeholder = stringResource(R.string.drive_sync_client_secret_hint),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private fun openOAuthBrowserOrTab(
+    context: Context,
+    authUrl: String,
+    fallbackInAppTab: (String) -> Unit,
+) {
+    val candidates = listOf("com.android.chrome", "com.sec.android.app.sbrowser", "com.microsoft.emmx")
+    for (pkg in candidates) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
+            setPackage(pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) != null) {
+            runCatching {
+                context.startActivity(intent)
+                return
+            }
+        }
+    }
+    fallbackInAppTab(authUrl)
 }
 
 @Composable

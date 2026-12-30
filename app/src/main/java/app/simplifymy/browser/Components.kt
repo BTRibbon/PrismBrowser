@@ -27,6 +27,7 @@ import app.simplifymy.browser.core.settings.AppIconManager
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.DefaultBrowser
 import app.simplifymy.browser.core.settings.SettingsRepository
+import app.simplifymy.browser.core.sync.GoogleDriveSyncManager
 import app.simplifymy.browser.core.tabgroups.AppSessionStateStore
 import app.simplifymy.browser.core.tabgroups.GroupSessionTracker
 import app.simplifymy.browser.core.tabgroups.ScrollPositionStore
@@ -206,8 +207,30 @@ class Components(private val context: Context) {
     val tabGroupRepository by lazy {
         TabGroupRepository(database.tabGroups(), previewStore, previewHydrator).also { repo ->
             repo.onSavedTabsDeleted = { deleted ->
+                val chIds = deleted.mapNotNull { TranslatedChapterStore.extractChapterId(it.url) }
                 translatedChapterStore.deleteChaptersForUrls(deleted.map { it.url })
+                if (chIds.isNotEmpty()) driveSyncManager.recordChaptersDeleted(chIds)
             }
+            repo.onLocalDataChanged = { driveSyncManager.recordLocalChange() }
+            repo.onGroupDeleted = { gid -> driveSyncManager.recordGroupDeleted(gid) }
+            repo.onMembershipsRemoved = { gid, norms -> driveSyncManager.recordMembershipsRemoved(gid, norms) }
+        }
+    }
+
+    val driveSyncManager: GoogleDriveSyncManager by lazy {
+        GoogleDriveSyncManager(
+            context = context,
+            scope = scope,
+            tabGroupRepository = tabGroupRepository,
+            previewStore = previewStore,
+            chapterStore = translatedChapterStore,
+            speedDialDao = database.speedDial(),
+            bookmarks = bookmarks,
+            history = history,
+            settings = settings,
+            settingsProvider = { currentSettings.value },
+        ).also { mgr ->
+            settings.onSettingsChanged = { mgr.recordLocalSettingsChange() }
         }
     }
 

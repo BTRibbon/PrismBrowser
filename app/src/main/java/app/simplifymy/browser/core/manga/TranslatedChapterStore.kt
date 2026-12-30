@@ -317,6 +317,69 @@ class TranslatedChapterStore(private val rootDir: File) {
         dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
+    fun listChapterIds(): List<String> = synchronized(lock) {
+        if (!rootDir.exists()) return@synchronized emptyList()
+        rootDir.listFiles { f -> f.isDirectory && File(f, "meta.json").exists() }
+            ?.map { it.name }
+            .orEmpty()
+    }
+
+    fun exportChapterZipBytes(chapterId: String): ByteArray? = synchronized(lock) {
+        val dir = chapterDir(chapterId)
+        if (!dir.exists() || !File(dir, "meta.json").exists()) return@synchronized null
+        return runCatching {
+            val baos = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(baos.buffered()).use { zos ->
+                dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }?.forEach { file ->
+                    zos.putNextEntry(java.util.zip.ZipEntry(file.name))
+                    file.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            baos.toByteArray()
+        }.getOrNull()
+    }
+
+    fun importChapterZipBytes(chapterId: String, zipBytes: ByteArray): Boolean = synchronized(lock) {
+        if (zipBytes.isEmpty()) return@synchronized false
+        val targetDir = chapterDir(chapterId)
+        val tmpDir = File(rootDir, "${sanitizeId(chapterId)}.tmp_import")
+        return runCatching {
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            tmpDir.mkdirs()
+            val tmpCanonical = tmpDir.canonicalPath
+            java.util.zip.ZipInputStream(zipBytes.inputStream()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory) {
+                        val safeName = entry.name.substringAfterLast('/').substringAfterLast('\\')
+                        if (safeName.isNotEmpty() && !safeName.contains("..")) {
+                            val outFile = File(tmpDir, safeName)
+                            if (outFile.canonicalPath.startsWith(tmpCanonical + File.separator)) {
+                                outFile.outputStream().use { zis.copyTo(it) }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+            if (!File(tmpDir, "meta.json").exists()) {
+                tmpDir.deleteRecursively()
+                return@synchronized false
+            }
+            if (targetDir.exists()) targetDir.deleteRecursively()
+            if (!tmpDir.renameTo(targetDir)) {
+                tmpDir.copyRecursively(targetDir, overwrite = true)
+                tmpDir.deleteRecursively()
+            }
+            _version.value++
+            true
+        }.getOrElse {
+            tmpDir.deleteRecursively()
+            false
+        }
+    }
+
     private fun readMetaLocked(chapterId: String): TranslatedChapterMeta? {
         val f = metaFile(chapterId)
         if (!f.exists()) return null

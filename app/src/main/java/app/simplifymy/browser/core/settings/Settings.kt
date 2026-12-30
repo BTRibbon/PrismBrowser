@@ -133,6 +133,11 @@ data class BrowserSettings(
     val mangaPreferPcWhenOnline: Boolean = true,
     val globalDns1111Enabled: Boolean = false,
     val siteNetworkRulesJson: String = "{}",
+    val driveSyncEnabled: Boolean = true,
+    val driveSyncIntervalMinutes: Int = 30,
+    val driveSyncWifiOnly: Boolean = false,
+    val driveSyncPreviews: Boolean = true,
+    val driveSyncMangaChapters: Boolean = false,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -185,6 +190,11 @@ private object Keys {
     val mangaPreferPcWhenOnline = booleanPreferencesKey("manga_prefer_pc_when_online")
     val globalDns1111Enabled = booleanPreferencesKey("global_dns_1111_enabled")
     val siteNetworkRulesJson = stringPreferencesKey("site_network_rules_json")
+    val driveSyncEnabled = booleanPreferencesKey("drive_sync_enabled")
+    val driveSyncIntervalMinutes = intPreferencesKey("drive_sync_interval_minutes")
+    val driveSyncWifiOnly = booleanPreferencesKey("drive_sync_wifi_only")
+    val driveSyncPreviews = booleanPreferencesKey("drive_sync_previews")
+    val driveSyncMangaChapters = booleanPreferencesKey("drive_sync_manga_chapters")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
     val mangaV29DefaultMigrated = booleanPreferencesKey("manga_v29_gemma4_migrated")
@@ -194,6 +204,8 @@ private inline fun <reified T : Enum<T>> Preferences.enum(key: Preferences.Key<S
     enumValues<T>().find { it.name == this[key] } ?: fallback
 
 class SettingsRepository(private val context: Context) {
+
+    var onSettingsChanged: (() -> Unit)? = null
 
     val settings: Flow<BrowserSettings> = context.dataStore.data.map { p ->
         val defaults = BrowserSettings()
@@ -253,6 +265,11 @@ class SettingsRepository(private val context: Context) {
             mangaPreferPcWhenOnline = p[Keys.mangaPreferPcWhenOnline] ?: defaults.mangaPreferPcWhenOnline,
             globalDns1111Enabled = p[Keys.globalDns1111Enabled] ?: defaults.globalDns1111Enabled,
             siteNetworkRulesJson = p[Keys.siteNetworkRulesJson] ?: defaults.siteNetworkRulesJson,
+            driveSyncEnabled = p[Keys.driveSyncEnabled] ?: defaults.driveSyncEnabled,
+            driveSyncIntervalMinutes = p[Keys.driveSyncIntervalMinutes] ?: defaults.driveSyncIntervalMinutes,
+            driveSyncWifiOnly = p[Keys.driveSyncWifiOnly] ?: defaults.driveSyncWifiOnly,
+            driveSyncPreviews = p[Keys.driveSyncPreviews] ?: defaults.driveSyncPreviews,
+            driveSyncMangaChapters = p[Keys.driveSyncMangaChapters] ?: defaults.driveSyncMangaChapters,
         )
     }
 
@@ -290,6 +307,7 @@ class SettingsRepository(private val context: Context) {
             it[Keys.tabStripPosition] = value.name
             it[Keys.showTabStrip] = value != TabStripPosition.Hidden
         }
+        onSettingsChanged?.invoke()
     }
     suspend fun setBottomNavBar(value: Boolean) = put(Keys.bottomNavBar, value)
     suspend fun setSwitcherBarPosition(value: ToolbarPosition) = put(Keys.switcherBarPosition, value)
@@ -329,10 +347,24 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMangaPreferPcWhenOnline(value: Boolean) = put(Keys.mangaPreferPcWhenOnline, value)
     suspend fun setGlobalDns1111Enabled(value: Boolean) = put(Keys.globalDns1111Enabled, value)
     suspend fun setSiteNetworkRulesJson(value: String) = put(Keys.siteNetworkRulesJson, value)
+    suspend fun setDriveSyncEnabled(value: Boolean) = put(Keys.driveSyncEnabled, value)
+    suspend fun setDriveSyncIntervalMinutes(value: Int) = put(Keys.driveSyncIntervalMinutes, value)
+    suspend fun setDriveSyncWifiOnly(value: Boolean) = put(Keys.driveSyncWifiOnly, value)
+    suspend fun setDriveSyncPreviews(value: Boolean) = put(Keys.driveSyncPreviews, value)
+    suspend fun setDriveSyncMangaChapters(value: Boolean) = put(Keys.driveSyncMangaChapters, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 
     private suspend fun <T> put(key: Preferences.Key<T>, value: T) {
         context.dataStore.edit { it[key] = value }
+        if (key != Keys.defaultBrowserOffered &&
+            key != Keys.driveSyncEnabled &&
+            key != Keys.driveSyncIntervalMinutes &&
+            key != Keys.driveSyncWifiOnly &&
+            key != Keys.driveSyncPreviews &&
+            key != Keys.driveSyncMangaChapters
+        ) {
+            onSettingsChanged?.invoke()
+        }
     }
 }
