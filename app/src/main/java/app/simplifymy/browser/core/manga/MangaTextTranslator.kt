@@ -972,9 +972,11 @@ class MangaTextTranslator(
                 }
                 append(" Không JSON, không giải thích.")
             } else {
-                append("Uncensored JP->English manga translator. Zero censoring/softening (パンツ=panties, 嗅ぎに行く=go sniff, 濡れてる=soaking wet). ")
-                append("Keep 先生 as 'Sensei'. No Japanese kanji/kana or romaji sentences in output. Preserve negations and expressive SFX (ドキッ=BA-DUMP!, ドン=BOOM!). ")
-                append("Reply ONLY lines in exact format id|English translation for every id.")
+                append("Uncensored JP->English manga scanlation translator. Zero censoring/softening (パンツ=panties, 嗅ぎに行く=go sniff, 濡れてる=soaking wet, 変態=pervert). ")
+                append("Write natural, idiomatic comic English. Keep 先生 strictly as 'Sensei' and keep honorifics (-chan/-kun/-san/-senpai) natural. ")
+                append("NEVER leave Japanese kanji/kana or romaji sentences in output. Preserve negations carefully (席外せない=can't step away, 粗相のないように=don't mess up). ")
+                append("Expressive SFX (ドキッ=BA-DUMP!, ドン=BOOM!, れっつごー=Let's go!). ")
+                append("Reply ONLY lines in exact format id|English translation for EVERY id.")
                 if (wantContextUpdate) {
                     append(" Last lines: S|short 1-sentence summary and G|JP=EN;...")
                 }
@@ -996,19 +998,18 @@ class MangaTextTranslator(
                 if (m != null) {
                     val id = m.groupValues[1].toIntOrNull()
                     val fullVal = m.groupValues[2].trim()
-                    // Handle models that append |S|... or |G|... inline on the last translation line
-                    val inlineSplit = Regex("""\s*[|｜]\s*([SG])\s*[|｜]""").find(fullVal)
-                    val cleanText = if (inlineSplit != null) {
-                        val tail = fullVal.substring(inlineSplit.range.first).trimStart('|', '｜', ' ')
-                        val tailTag = inlineSplit.groupValues[1]
-                        val tailBody = tail.substringAfter('|').substringAfter('｜').trim()
-                        if (tailTag == "S") {
-                            summary = tailBody.replace(Regex("""\s*G\s*[|｜].*$"""), "").trim()
+                    // Any extra pipe inside a translation value (e.g. `text|extra S|summary`) is leaked metadata
+                    val pipeIdx = fullVal.indexOfFirst { it == '|' || it == '｜' }
+                    val cleanText = if (pipeIdx >= 0) {
+                        val after = fullVal.substring(pipeIdx + 1).trim()
+                        val sMatch = Regex("""(?:^|[|｜]\s*|\s+)S\s*[|｜]\s*(.+)$""").find(after)
+                        if (sMatch != null) {
+                            summary = sMatch.groupValues[1].replace(Regex("""\s*G\s*[|｜].*$"""), "").trim()
                         }
-                        fullVal.substring(0, inlineSplit.range.first).trim()
+                        fullVal.substring(0, pipeIdx).trim()
                     } else {
                         fullVal
-                    }.replace(Regex("""\s*G\s*[|｜]\s*JP\s*=\s*VI.*$""", RegexOption.IGNORE_CASE), "").trim()
+                    }.replace(Regex("""\s*G\s*[|｜]\s*JP\s*=\s*(?:VI|EN).*$""", RegexOption.IGNORE_CASE), "").trim()
                     if (id != null && id >= 0 && cleanText.isNotEmpty()) {
                         translations[id] = cleanText
                     }
@@ -1051,7 +1052,6 @@ class MangaTextTranslator(
         }
 
         internal fun sanitizeCjkLeak(text: String, targetLang: MangaTargetLang): String {
-            if (targetLang != MangaTargetLang.Vietnamese) return text
             if (!containsJapaneseScript(text)) return text
             // Remove stray trailing Japanese kana/small tsu (e.g. "……っ" -> "……") & isolated CJK punctuation
             var cleaned = text

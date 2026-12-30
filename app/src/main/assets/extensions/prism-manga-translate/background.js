@@ -61,6 +61,18 @@
       }).catch(() => {});
       return;
     }
+    if (msg.type === "inspect_chapter") {
+      browser.tabs.query({ active: true }).then((tabs) => {
+        const target = tabs[0];
+        if (target && target.id != null) {
+          browser.tabs.sendMessage(target.id, {
+            type: "inspect_chapter",
+            requestId: msg.requestId || "",
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+      return;
+    }
     if (
       msg.type === "translated_image" ||
       msg.type === "no_text" ||
@@ -80,6 +92,21 @@
     if (msg.type === "get_config") {
       ensurePort();
       sendResponse({ config });
+      return false;
+    }
+    if (msg.type === "chapter_info") {
+      const p = ensurePort();
+      if (p) {
+        try {
+          p.postMessage(msg);
+          sendResponse({ ok: true });
+        } catch (e) {
+          port = null;
+          sendResponse({ ok: false, error: String(e) });
+        }
+      } else {
+        sendResponse({ ok: false, error: "Native port unavailable" });
+      }
       return false;
     }
     if (msg.type === "translate_image") {

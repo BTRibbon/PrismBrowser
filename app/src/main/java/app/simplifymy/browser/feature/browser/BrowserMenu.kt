@@ -40,6 +40,7 @@ class MenuActions(
     val pinPreview: () -> Unit,
     val toggleAdBlock: (Boolean) -> Unit,
     val toggleMangaTranslate: (Boolean) -> Unit = {},
+    val openBatchMangaTranslate: () -> Unit = {},
     val unloadMangaAi: () -> Unit = {},
     val forward: () -> Unit,
     val savePage: () -> Unit,
@@ -118,6 +119,12 @@ fun BrowserMenu(
                 icon = BrowserIcons.Translate,
                 enabled = page,
                 checked = mangaTranslateEnabled,
+            )
+            MenuRow(
+                label = stringResource(R.string.menu_manga_batch_translate),
+                onClick = run(actions.openBatchMangaTranslate),
+                icon = BrowserIcons.Download,
+                enabled = page,
             )
             if (mangaServerState != LocalLlamaServerManager.ServerRunState.Stopped) {
                 MenuRow(

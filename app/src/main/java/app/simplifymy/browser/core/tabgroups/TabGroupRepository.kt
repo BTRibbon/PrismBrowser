@@ -39,6 +39,7 @@ class TabGroupRepository(
     val previewStore: PermanentPreviewStore,
     val hydrator: PreviewHydrator,
 ) {
+    var onSavedTabsDeleted: ((List<SavedTabEntity>) -> Unit)? = null
     val groupSummaries: Flow<List<TabGroupSummary>> = combine(
         dao.observeGroups(),
         dao.observeAllMemberships(),
@@ -97,7 +98,10 @@ class TabGroupRepository(
     }
 
     suspend fun deleteGroup(groupId: String) {
+        val candidates = dao.getTabsInGroup(groupId).map { it.tab }
         dao.deleteGroupAndPrune(groupId)
+        val deleted = candidates.filter { dao.findSavedTabById(it.id) == null }
+        if (deleted.isNotEmpty()) onSavedTabsDeleted?.invoke(deleted)
     }
 
     suspend fun ensureSavedTab(url: String, title: String, liveTabId: String? = null): SavedTabEntity {
@@ -158,6 +162,9 @@ class TabGroupRepository(
         dao.setTabGroups(saved.id, selectedGroupIds)
         if (selectedGroupIds.isEmpty()) {
             dao.pruneOrphanedTabs()
+            if (dao.findSavedTabById(saved.id) == null) {
+                onSavedTabsDeleted?.invoke(listOf(saved))
+            }
         }
         return dao.findSavedTabById(saved.id) ?: saved
     }
@@ -232,11 +239,16 @@ class TabGroupRepository(
     }
 
     suspend fun removeTabsFromGroup(groupId: String, savedTabIds: List<String>) {
+        val candidates = savedTabIds.mapNotNull { dao.findSavedTabById(it) }
         dao.removeTabsFromGroup(groupId, savedTabIds)
+        val deleted = candidates.filter { dao.findSavedTabById(it.id) == null }
+        if (deleted.isNotEmpty()) onSavedTabsDeleted?.invoke(deleted)
     }
 
     suspend fun deleteTabsEverywhere(savedTabIds: List<String>) {
+        val candidates = savedTabIds.mapNotNull { dao.findSavedTabById(it) }
         dao.deleteTabsEverywhere(savedTabIds)
+        if (candidates.isNotEmpty()) onSavedTabsDeleted?.invoke(candidates)
     }
 
     suspend fun reorderTabsInGroup(groupId: String, orderedTabIds: List<String>) {

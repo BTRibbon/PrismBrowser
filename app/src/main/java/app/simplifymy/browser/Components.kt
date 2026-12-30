@@ -13,7 +13,9 @@ import app.simplifymy.browser.core.database.speedDialSnapshots
 import app.simplifymy.browser.core.errors.PageErrors
 import app.simplifymy.browser.core.intent.AppRequestInterceptor
 import app.simplifymy.browser.core.icons.DeclaredIcons
+import app.simplifymy.browser.core.manga.MangaBatchTranslateManager
 import app.simplifymy.browser.core.manga.MangaTranslatorController
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
@@ -94,6 +96,8 @@ class Components(private val context: Context) {
     val pendingImportPayload = MutableStateFlow<String?>(null)
 
     val pendingImportFilePath = MutableStateFlow<String?>(null)
+
+    val pendingOpenMangaChapterId = MutableStateFlow<String?>(null)
 
     fun isDefaultBrowser() = DefaultBrowser.isDefault(context)
 
@@ -194,11 +198,32 @@ class Components(private val context: Context) {
         )
     }
 
-    val tabGroupRepository by lazy { TabGroupRepository(database.tabGroups(), previewStore, previewHydrator) }
+    val translatedChapterStore by lazy { TranslatedChapterStore(context) }
+
+    val tabGroupRepository by lazy {
+        TabGroupRepository(database.tabGroups(), previewStore, previewHydrator).also { repo ->
+            repo.onSavedTabsDeleted = { deleted ->
+                translatedChapterStore.deleteChaptersForUrls(deleted.map { it.url })
+            }
+        }
+    }
 
     val tabThumbnails by lazy { TabThumbnails(thumbnails, scope, previewStore, tabGroupRepository) }
 
     val mangaTranslator by lazy { MangaTranslatorController(context, scope, client, settings) }
+
+    val mangaBatchTranslator by lazy {
+        MangaBatchTranslateManager(
+            context = context,
+            scope = scope,
+            translatorController = mangaTranslator,
+            chapterStore = translatedChapterStore,
+            tabGroupRepository = tabGroupRepository,
+            settingsProvider = { currentSettings.value },
+        ).also {
+            mangaTranslator.isBatchRunning = { it.isActive() }
+        }
+    }
 
     private val declaredIcons by lazy { DeclaredIcons(client) }
 

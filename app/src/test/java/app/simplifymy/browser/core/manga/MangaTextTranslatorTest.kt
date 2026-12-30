@@ -207,4 +207,31 @@ class MangaTextTranslatorTest {
         )
         assertTrue(emAnh.contains("em/anh"))
     }
+
+    @Test
+    fun englishFastPipePromptAndCjkSanitizerWorkCleanly() {
+        val enPrompt = MangaTextTranslator.buildFastPipeSystemPrompt(
+            app.simplifymy.browser.core.settings.MangaTargetLang.English,
+            wantContextUpdate = true,
+        )
+        assertTrue(enPrompt.contains("Sensei"))
+        assertTrue(enPrompt.contains("panties"))
+        assertTrue(enPrompt.contains("Uncensored"))
+
+        val cleaned = MangaTextTranslator.sanitizeCjkLeak(
+            "Thanks 先生, you are greatっ",
+            app.simplifymy.browser.core.settings.MangaTargetLang.English,
+        )
+        assertEquals("Thanks Sensei, you are great", cleaned)
+
+        val enPipe = """
+            0|Good morning, Sensei!
+            1|You haven't washed yesterday's panties, have you?
+            S|Saki visits Sensei after training.
+        """.trimIndent()
+        val parsed = MangaTextTranslator.parsePipeOrJsonPayload(enPipe)
+        assertEquals("Good morning, Sensei!", parsed.translations[0])
+        assertEquals("You haven't washed yesterday's panties, have you?", parsed.translations[1])
+        assertEquals("Saki visits Sensei after training.", parsed.contextUpdate?.summary)
+    }
 }

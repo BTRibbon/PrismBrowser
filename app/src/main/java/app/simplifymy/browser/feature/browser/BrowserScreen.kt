@@ -92,8 +92,14 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.SPEED_DIAL_URL
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.adblock.AdBlocker
+import app.simplifymy.browser.core.manga.BatchTranslateRequest
 import app.simplifymy.browser.core.manga.LocalLlamaServerManager
+import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.manga.MangaTranslatorStatus
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
+import app.simplifymy.browser.core.previews.PreviewHydrator
+import app.simplifymy.browser.feature.manga.BatchMangaTranslateSheet
+import app.simplifymy.browser.feature.manga.TranslatedMangaReaderScreen
 import app.simplifymy.browser.core.database.SavedTabEntity
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.settings.DefaultBrowser
@@ -182,6 +188,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val context = LocalContext.current
     val mangaStatus by context.components.mangaTranslator.status.collectAsStateWithLifecycle()
     val mangaServerState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
+    val batchProgress by context.components.mangaBatchTranslator.progress.collectAsStateWithLifecycle()
+    val pendingOpenChapter by context.components.pendingOpenMangaChapterId.collectAsStateWithLifecycle()
+    var activeMangaChapterId by remember { mutableStateOf<String?>(null) }
+    var batchSheetInfo by remember { mutableStateOf<MangaTranslatorController.ChapterInspectInfo?>(null) }
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     val groups by groupsViewModel.groups.collectAsStateWithLifecycle()
@@ -389,7 +399,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         close()
     }
 
-    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit = { group, saved, _, cardRect, liveBmp ->
+    val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit = openGroupTab@{ group, saved, _, cardRect, liveBmp ->
+        val chapterId = TranslatedChapterStore.extractChapterId(saved.url)
+        if (chapterId != null) {
+            activeMangaChapterId = chapterId
+            overlay = Overlay.None
+            return@openGroupTab
+        }
         if (cardRect != null) {
             lastCardRect = cardRect
             cardRectsByKey[saved.id] = cardRect
@@ -592,6 +608,17 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             }
             notice = Notice(context.getString(R.string.manga_toast_ai_unloaded))
         },
+        openBatchMangaTranslate = {
+            Haptics.click(context)
+            scope.launch {
+                val info = context.components.mangaTranslator.inspectActiveChapter()
+                if (info != null && info.pageUrl.isNotBlank()) {
+                    batchSheetInfo = info
+                } else {
+                    notice = Notice(context.getString(R.string.manga_batch_inspect_failed))
+                }
+            }
+        },
         forward = viewModel::goForward,
         savePage = viewModel::savePage,
         mobileView = viewModel::setMobileView,
@@ -617,6 +644,17 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         }
     }
     LaunchedEffect(viewModel) { viewModel.linkOpened.collect { overlay = Overlay.None } }
+    LaunchedEffect(pendingOpenChapter) {
+        val chId = pendingOpenChapter ?: return@LaunchedEffect
+        context.components.pendingOpenMangaChapterId.value = null
+        activeMangaChapterId = chId
+        overlay = Overlay.None
+    }
+    LaunchedEffect(Unit) {
+        context.components.mangaBatchTranslator.completionNotice.collect { ev ->
+            notice = Notice(context.getString(R.string.manga_batch_done_toast, ev.completedPages, ev.groupName))
+        }
+    }
     LaunchedEffect(prompt != null || popup != null) { viewModel.setDialogVisible(prompt != null || popup != null) }
     LaunchedEffect(offerDefaultBrowser) {
         if (offerDefaultBrowser) {
@@ -1027,6 +1065,89 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     },
                 )
             }
+            batchSheetInfo?.let { info ->
+                BatchMangaTranslateSheet(
+                    chapterInfo = info,
+                    groups = groups,
+                    onStart = { fromP, toP, existingGroupId, newGroupName ->
+                        batchSheetInfo = null
+                        val count = (toP - fromP + 1).coerceAtLeast(1)
+                        if (existingGroupId != null) {
+                            val gName = groups.find { it.group.id == existingGroupId }?.group?.name ?: "Manga"
+                            context.components.mangaBatchTranslator.startBatch(
+                                BatchTranslateRequest(
+                                    title = info.title.ifBlank { state.title },
+                                    sourceUrl = info.pageUrl.ifBlank { state.url },
+                                    chapterInfo = info,
+                                    fromPage = fromP,
+                                    toPage = toP,
+                                    targetGroupId = existingGroupId,
+                                    targetGroupName = gName,
+                                ),
+                            )
+                            notice = Notice(context.getString(R.string.manga_batch_started_toast, count, gName))
+                        } else if (!newGroupName.isNullOrBlank()) {
+                            groupsViewModel.createGroup(newGroupName, 0xFF6E8BFFL) { created ->
+                                context.components.mangaBatchTranslator.startBatch(
+                                    BatchTranslateRequest(
+                                        title = info.title.ifBlank { state.title },
+                                        sourceUrl = info.pageUrl.ifBlank { state.url },
+                                        chapterInfo = info,
+                                        fromPage = fromP,
+                                        toPage = toP,
+                                        targetGroupId = created.id,
+                                        targetGroupName = created.name,
+                                    ),
+                                )
+                                notice = Notice(context.getString(R.string.manga_batch_started_toast, count, created.name))
+                            }
+                        }
+                    },
+                    onDismiss = { batchSheetInfo = null },
+                )
+            }
+
+            if (batchProgress.active && activeMangaChapterId == null && overlay == Overlay.None) {
+                val isVi = java.util.Locale.getDefault().language == "vi"
+                val eta = PreviewHydrator.formatEta(batchProgress.estimatedRemainingMs, isVi).ifEmpty { "…" }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 56.dp, end = 12.dp)
+                        .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.88f, useBackdropBlur = false)
+                        .tactilePress(scaleDown = 0.94f) {
+                            if (batchProgress.chapterId.isNotEmpty()) {
+                                activeMangaChapterId = batchProgress.chapterId
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.manga_batch_pill_progress,
+                            batchProgress.completed,
+                            batchProgress.total,
+                            eta,
+                        ),
+                        style = BrowserTheme.type.meta,
+                        color = BrowserTheme.colors.text,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            activeMangaChapterId?.let { chId ->
+                TranslatedMangaReaderScreen(
+                    chapterId = chId,
+                    onBack = {
+                        activeMangaChapterId = null
+                        overlay = Overlay.Groups
+                    },
+                )
+            }
+
             if (offeringDefaultBrowser) {
                 DefaultBrowserOffer(
                     onMakeDefault = {

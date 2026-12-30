@@ -9,10 +9,12 @@ import android.util.Log
 import android.util.LruCache
 import app.simplifymy.browser.core.settings.BrowserSettings
 import app.simplifymy.browser.core.settings.SettingsRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +67,10 @@ class MangaTranslatorController(
     private val prefetchGate = Semaphore(1)
     private val inFlight = ConcurrentHashMap<String, Deferred<TranslatedPayload?>>()
     private val promotedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val pendingInspects = ConcurrentHashMap<String, CompletableDeferred<ChapterInspectInfo>>()
+    private val inspectSeq = AtomicInteger(0)
+
+    var isBatchRunning: () -> Boolean = { false }
 
     // ~36 MB byte-sized LRU cache (up to ~30–40 WebP manga pages)
     private val pageCache = object : LruCache<String, ByteArray>(36 * 1024 * 1024) {
@@ -163,10 +169,15 @@ class MangaTranslatorController(
     }
 
     fun onAppBackgrounded() {
+        if (isBatchRunning()) {
+            Log.i(TAG, "Skipping 45s auto-unload because batch manga translation is active")
+            return
+        }
         if (localLlama.runState.value == LocalLlamaServerManager.ServerRunState.Stopped) return
         bgUnloadJob?.cancel()
         bgUnloadJob = scope.launch {
             kotlinx.coroutines.delay(45_000L)
+            if (isBatchRunning()) return@launch
             Log.i(TAG, "Auto-unloading on-device manga AI after 45s in background")
             unloadAiNow()
         }
@@ -199,9 +210,241 @@ class MangaTranslatorController(
         }
     }
 
+    data class ChapterInspectInfo(
+        val title: String,
+        val pageUrl: String,
+        val mode: String,
+        val currentPage: Int,
+        val totalPages: Int,
+        val images: List<String>,
+        val nextUrl: String,
+        val prevUrl: String,
+    )
+
+    data class DirectTranslationResult(
+        val originalWebp: ByteArray,
+        val translatedWebp: ByteArray?,
+        val width: Int,
+        val height: Int,
+        val clusterCount: Int,
+        val elapsedMs: Long,
+    )
+
+    suspend fun inspectActiveChapter(): ChapterInspectInfo? {
+        val port = connectedPort ?: return null
+        val reqId = "insp_${inspectSeq.incrementAndGet()}_${System.currentTimeMillis()}"
+        val def = CompletableDeferred<ChapterInspectInfo>()
+        pendingInspects[reqId] = def
+        try {
+            val msg = JSONObject()
+                .put("type", "inspect_chapter")
+                .put("requestId", reqId)
+            withContext(Dispatchers.Main) {
+                runCatching { port.postMessage(msg) }
+                    .onFailure { def.cancel() }
+            }
+            return withTimeoutOrNull(3_500L) { def.await() }
+        } finally {
+            pendingInspects.remove(reqId)
+        }
+    }
+
+    suspend fun fetchHtml(url: String, referer: String? = null): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val headers = MutableHeaders()
+            if (!referer.isNullOrEmpty()) headers.set("Referer", referer)
+            client.fetch(Request(url = url, headers = headers)).use { resp ->
+                if (resp.status in 200..299) {
+                    resp.body.useStream { it.bufferedReader(Charsets.UTF_8).readText() }
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    suspend fun fetchImageBitmap(imageUrl: String, referer: String? = null): Bitmap? =
+        decodeSourceBitmap(dataUrl = null, imageUrl = imageUrl, referer = referer)
+
+    suspend fun translateBitmapDirect(
+        bitmap: Bitmap,
+        imageKey: String,
+        referer: String?,
+        s: BrowserSettings,
+    ): DirectTranslationResult = withContext(Dispatchers.Default) {
+        val t0 = System.currentTimeMillis()
+        val origWebp = encodeWebp(bitmap)
+        val width = bitmap.width
+        val height = bitmap.height
+
+        val (ocrPage, pixels, sampler) = runOcrAndSampler(bitmap, s)
+        val clusters = buildClusters(ocrPage, sampler, s)
+        if (clusters.isEmpty()) {
+            return@withContext DirectTranslationResult(origWebp, null, width, height, 0, System.currentTimeMillis() - t0)
+        }
+
+        val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
+        val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
+        val batch = translator.translateBatch(
+            clusters = clusters,
+            targetLang = s.mangaTargetLang,
+            engineMode = s.mangaEngineMode,
+            geminiApiKey = s.mangaGeminiApiKey,
+            geminiModel = s.mangaGeminiModel,
+            customEndpoint = s.mangaCustomEndpoint,
+            customModel = s.mangaCustomModel,
+            pageBitmap = bitmap,
+            storyContextPrompt = ctxPrompt,
+            useVisionContext = s.mangaVisionContext,
+            onDeviceModel = s.mangaOnDeviceModel,
+            onDeviceUseVision = s.mangaOnDeviceVision,
+            pronounStyle = s.mangaPronounStyle,
+            wantContextUpdate = s.mangaCrossPageContext,
+        )
+        if (s.mangaCrossPageContext && batch.contextUpdate != null) {
+            storyContext.recordUpdate(seriesKey, batch.contextUpdate)
+        }
+        val translatedItems = clusters.mapNotNull { c ->
+            val rawTr = batch.translations[c.id]?.trim()
+            if (rawTr.isNullOrEmpty()) null
+            else TranslatedCluster(c, MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang))
+        }
+        if (translatedItems.isEmpty()) {
+            return@withContext DirectTranslationResult(origWebp, null, width, height, 0, System.currentTimeMillis() - t0)
+        }
+        val rendered = cleanerAndTypesetter.render(bitmap, translatedItems, ocrPage.segMask)
+        val transWebp = encodeWebp(rendered)
+        rendered.recycle()
+        DirectTranslationResult(
+            originalWebp = origWebp,
+            translatedWebp = transWebp,
+            width = width,
+            height = height,
+            clusterCount = translatedItems.size,
+            elapsedMs = System.currentTimeMillis() - t0,
+        )
+    }
+
+    private suspend fun runOcrAndSampler(bitmap: Bitmap, s: BrowserSettings): Triple<OcrPageResult, IntArray, PixelSampler> {
+        val ocrPage = if (onnxOcrEngine.isAvailable()) {
+            runCatching {
+                val (ctdDet, mlLines) = kotlinx.coroutines.coroutineScope {
+                    val ctdDeferred = async(Dispatchers.Default) { onnxOcrEngine.detectOnly(bitmap) }
+                    val mlDeferred = async(Dispatchers.Default) {
+                        runCatching { mlkitOcrEngine.recognize(bitmap) }.getOrDefault(emptyList())
+                    }
+                    ctdDeferred.await() to mlDeferred.await()
+                }
+                val (rawCtdBoxes, segMask) = ctdDet
+                val pixelsTemp = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixelsTemp, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val tmpSampler = object : PixelSampler {
+                    override val width: Int = bitmap.width
+                    override val height: Int = bitmap.height
+                    override fun pixelAt(x: Int, y: Int): Int = pixelsTemp[y * width + x]
+                }
+                val mlClusters = if (mlLines.isNotEmpty()) {
+                    clusterer.cluster(mlLines, tmpSampler, includeNoBubble = s.mangaTranslateNoBubble)
+                } else emptyList()
+                val refinedBoxes = OnnxMangaOcrEngine.refineCtdBoxesWithMlKit(
+                    rawCtdBoxes,
+                    mlClusters.map { it.box },
+                    segMask,
+                )
+                val horizFromCtd = mutableListOf<OcrLine>()
+                val verticalToOcr = mutableListOf<BoxRect>()
+                for (box in refinedBoxes) {
+                    if (box.width > box.height * 2.3f) {
+                        val matchingMl = mlClusters.firstOrNull { mc ->
+                            mc.box.iou(box) > 0.25f || mc.box.contains(box.centerX.toInt(), box.centerY.toInt())
+                        }
+                        if (matchingMl != null) {
+                            horizFromCtd += OcrLine(
+                                text = matchingMl.text,
+                                box = box,
+                                vertical = false,
+                                elementBoxes = matchingMl.elementBoxes,
+                                extraEraseBoxes = matchingMl.eraseBoxes,
+                            )
+                            continue
+                        }
+                    }
+                    verticalToOcr += box
+                }
+                val ctdLines = onnxOcrEngine.recognizeCrops(bitmap, verticalToOcr) + horizFromCtd
+                val missedClusters = mlClusters.filter { mc ->
+                    ctdLines.none { existing ->
+                        existing.box.iou(mc.box) > 0.14f ||
+                            existing.box.contains(mc.box.centerX.toInt(), mc.box.centerY.toInt()) ||
+                            mc.box.contains(existing.box.centerX.toInt(), existing.box.centerY.toInt())
+                    }
+                }
+                val recovered = if (missedClusters.isNotEmpty()) {
+                    val horizLines = missedClusters.filter { it.box.width > it.box.height * 2.1f }.map { mc ->
+                        OcrLine(mc.text, mc.box, false, mc.elementBoxes, mc.eraseBoxes)
+                    }
+                    val vertBoxes = missedClusters.filter { it.box.width <= it.box.height * 2.1f }.map { it.box }
+                    val vertLines = if (vertBoxes.isNotEmpty()) onnxOcrEngine.recognizeCrops(bitmap, vertBoxes) else emptyList()
+                    horizLines + vertLines
+                } else emptyList()
+                OcrPageResult(deduplicateOcrLines(ctdLines + recovered), segMask, "CTD+MangaOCR")
+            }.getOrElse {
+                OcrPageResult(mlkitOcrEngine.recognize(bitmap), null, "ML Kit")
+            }
+        } else {
+            OcrPageResult(mlkitOcrEngine.recognize(bitmap), null, "ML Kit")
+        }
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val sampler = object : PixelSampler {
+            override val width: Int = bitmap.width
+            override val height: Int = bitmap.height
+            override fun pixelAt(x: Int, y: Int): Int = pixels[y * width + x]
+        }
+        return Triple(ocrPage, pixels, sampler)
+    }
+
+    private fun buildClusters(ocrPage: OcrPageResult, sampler: PixelSampler, s: BrowserSettings): List<TextCluster> {
+        return if (ocrPage.engineName == "CTD+MangaOCR") {
+            val filtered = if (s.mangaTranslateNoBubble) ocrPage.lines else ocrPage.lines.filter { line ->
+                clusterer.classifySingleBox(0, line.box, line.text, sampler).backgroundStyle != BackgroundStyle.ON_ARTWORK
+            }
+            val bandH = (sampler.height * 0.14f).coerceAtLeast(100f)
+            filtered.sortedWith(
+                compareBy<OcrLine> { (it.box.top / bandH).toInt() }
+                    .thenByDescending { it.box.centerX }
+                    .thenBy { it.box.top },
+            ).mapIndexed { idx, line ->
+                clusterer.classifySingleBox(idx, line.box, line.text, sampler)
+            }
+        } else {
+            clusterer.cluster(ocrPage.lines, sampler, includeNoBubble = s.mangaTranslateNoBubble)
+        }
+    }
+
     private fun handleIncomingMessage(json: JSONObject) {
         when (json.optString("type")) {
             "hello" -> pushConfigToPort()
+            "chapter_info" -> {
+                val reqId = json.optString("requestId")
+                val imgArr = json.optJSONArray("images")
+                val images = mutableListOf<String>()
+                if (imgArr != null) {
+                    for (i in 0 until imgArr.length()) {
+                        val u = imgArr.optString(i, "").trim()
+                        if (u.isNotEmpty()) images += u
+                    }
+                }
+                val info = ChapterInspectInfo(
+                    title = json.optString("title", "").trim(),
+                    pageUrl = json.optString("pageUrl", "").trim(),
+                    mode = json.optString("mode", "single_page"),
+                    currentPage = json.optInt("currentPage", 1).coerceAtLeast(1),
+                    totalPages = json.optInt("totalPages", 0).coerceAtLeast(0),
+                    images = images,
+                    nextUrl = json.optString("nextUrl", "").trim(),
+                    prevUrl = json.optString("prevUrl", "").trim(),
+                )
+                pendingInspects[reqId]?.complete(info)
+            }
             "translate_image" -> {
                 val requestId = json.optString("requestId")
                 val tabId = json.optInt("tabId", -1)

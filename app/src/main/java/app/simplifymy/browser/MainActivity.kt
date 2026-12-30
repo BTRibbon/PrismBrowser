@@ -262,6 +262,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun takeLink(intent: Intent): IncomingLink? {
         setIntent(Intent())
+        val openChapter = intent.getStringExtra(MangaBatchTranslateService.EXTRA_OPEN_MANGA_CHAPTER)
+        if (!openChapter.isNullOrBlank()) {
+            components.pendingOpenMangaChapterId.value = openChapter
+            return null
+        }
         // Support direct ADB/local full-migration file path (e.g. /sdcard/Download/prism_full_migration.json)
         val importFile = intent.getStringExtra(EXTRA_PRISM_IMPORT_FILE)
         if (!importFile.isNullOrBlank()) {

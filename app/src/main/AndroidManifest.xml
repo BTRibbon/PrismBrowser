@@ -203,6 +203,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".MangaBatchTranslateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".MediaSessionService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
