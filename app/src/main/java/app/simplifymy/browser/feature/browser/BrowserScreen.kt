@@ -1255,6 +1255,26 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     onCropPreviewBitmap = { bmp ->
                         cropTarget = CropTarget(activeMangaSavedTab?.id, chTitle, chUrl, bmp)
                     },
+                    onAlignToSource = activeMangaGroupId?.let { gid ->
+                        {
+                            groupsViewModel.alignChapterToSourceInGroup(gid, chId) { res ->
+                                val sortHint = if (res.nonPositionalSort) context.getString(R.string.align_sort_mode_hint) else ""
+                                val msg = when (res.status) {
+                                    app.simplifymy.browser.core.tabgroups.TabGroupRepository.AlignSingleStatus.MOVED -> {
+                                        Haptics.success(context)
+                                        context.getString(R.string.align_single_moved) + sortHint
+                                    }
+                                    app.simplifymy.browser.core.tabgroups.TabGroupRepository.AlignSingleStatus.ALREADY_ADJACENT ->
+                                        context.getString(R.string.align_single_already)
+                                    app.simplifymy.browser.core.tabgroups.TabGroupRepository.AlignSingleStatus.SOURCE_NOT_FOUND ->
+                                        context.getString(R.string.align_single_not_found)
+                                    app.simplifymy.browser.core.tabgroups.TabGroupRepository.AlignSingleStatus.NOT_TRANSLATED ->
+                                        context.getString(R.string.align_single_not_found)
+                                }
+                                notice = Notice(msg)
+                            }
+                        }
+                    },
                     onBack = { exitBmp ->
                         readerControlsVisible = true
                         val saved = activeMangaSavedTab

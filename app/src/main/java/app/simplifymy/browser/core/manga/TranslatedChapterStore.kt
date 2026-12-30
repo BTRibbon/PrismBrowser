@@ -40,6 +40,7 @@ data class TranslatedChapterMeta(
     val availableLayers: List<String> = emptyList(),
     val primaryLayer: String = targetLang,
     val secondaryLayer: String = TranslatedChapterStore.LAYER_ORIG,
+    val sourceSavedTabId: String = "",
 )
 
 /**
@@ -89,6 +90,7 @@ class TranslatedChapterStore(private val rootDir: File) {
         totalSourcePages: Int = 0,
         sourceImageUrls: List<String> = emptyList(),
         initialLayers: List<String> = listOf(targetLang),
+        sourceSavedTabId: String = "",
     ): TranslatedChapterMeta = synchronized(lock) {
         val dir = chapterDir(chapterId)
         dir.mkdirs()
@@ -112,6 +114,7 @@ class TranslatedChapterStore(private val rootDir: File) {
             availableLayers = mergeAvailableLayers(emptyList(), normInitial),
             primaryLayer = primary,
             secondaryLayer = LAYER_ORIG,
+            sourceSavedTabId = sourceSavedTabId,
         )
         writeMetaLocked(meta)
         _version.value++
@@ -383,6 +386,7 @@ class TranslatedChapterStore(private val rootDir: File) {
                 availableLayers = avail,
                 primaryLayer = primaryLayer,
                 secondaryLayer = secondaryLayer,
+                sourceSavedTabId = obj.optString("sourceSavedTabId", ""),
             )
         }.getOrNull()
     }
@@ -422,6 +426,7 @@ class TranslatedChapterStore(private val rootDir: File) {
             .put("availableLayers", availArr)
             .put("primaryLayer", meta.primaryLayer)
             .put("secondaryLayer", meta.secondaryLayer)
+            .put("sourceSavedTabId", meta.sourceSavedTabId)
             .put("pages", pagesArr)
         val target = metaFile(meta.chapterId)
         writeAtomic(target, obj.toString().toByteArray(Charsets.UTF_8))

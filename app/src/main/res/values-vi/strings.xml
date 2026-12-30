@@ -438,6 +438,17 @@
     <string name="manga_reader_crop_preview">Cắt ảnh xem trước từ trang này…</string>
     <string name="manga_batch_place_next_to_source">Đặt ngay cạnh thẻ nguồn</string>
     <string name="manga_batch_place_next_to_source_hint">Xuất hiện cạnh thẻ gốc kể cả khi nhóm xếp theo Cũ nhất</string>
+    <string name="align_single_translated_menu">Đưa về cạnh thẻ gốc</string>
+    <string name="align_all_translated_menu">Xếp thẻ đã dịch cạnh thẻ gốc</string>
+    <string name="align_selected_translated_menu">Đưa thẻ đã dịch về cạnh thẻ gốc</string>
+    <string name="align_single_moved">Đã đưa thẻ về ngay cạnh thẻ gốc</string>
+    <string name="align_single_already">Thẻ này đã ở ngay cạnh thẻ gốc</string>
+    <string name="align_single_not_found">Không tìm thấy thẻ gốc trong nhóm này</string>
+    <string name="align_group_moved">Đã xếp %1$d thẻ đã dịch về ngay cạnh thẻ gốc</string>
+    <string name="align_group_moved_partial">Đã xếp %1$d thẻ · %2$d thẻ không tìm thấy thẻ gốc</string>
+    <string name="align_group_already">Tất cả thẻ đã dịch đã ở ngay cạnh thẻ gốc</string>
+    <string name="align_group_none_found">Không tìm thấy thẻ gốc tương ứng trong nhóm này</string>
+    <string name="align_sort_mode_hint"> (đổi sang Cũ nhất / Mới nhất / Thủ công để thấy vị trí mới)</string>
     <!-- Đổi đầu URL / tên miền -->
     <string name="rewrite_url_menu">Đổi tên miền / đầu URL…</string>
     <string name="rewrite_url_title">Đổi tên miền / đầu URL</string>

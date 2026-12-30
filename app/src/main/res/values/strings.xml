@@ -438,6 +438,17 @@
     <string name="manga_reader_crop_preview">Crop preview from this page…</string>
     <string name="manga_batch_place_next_to_source">Place next to source tab</string>
     <string name="manga_batch_place_next_to_source_hint">Appears right beside the source tab even when sorted Oldest first</string>
+    <string name="align_single_translated_menu">Move next to source tab</string>
+    <string name="align_all_translated_menu">Align translated tabs to sources</string>
+    <string name="align_selected_translated_menu">Align selected next to source</string>
+    <string name="align_single_moved">Moved right next to source tab</string>
+    <string name="align_single_already">Already right next to source tab</string>
+    <string name="align_single_not_found">Source tab not found in this group</string>
+    <string name="align_group_moved">Aligned %1$d translated tabs next to their sources</string>
+    <string name="align_group_moved_partial">Aligned %1$d tabs · %2$d without matching source</string>
+    <string name="align_group_already">All translated tabs are already next to their sources</string>
+    <string name="align_group_none_found">No matching source tabs found in this group</string>
+    <string name="align_sort_mode_hint"> (switch to Oldest / Newest / Manual to see order)</string>
     <!-- Domain / URL prefix rewrite -->
     <string name="rewrite_url_menu">Change domain / URL prefix…</string>
     <string name="rewrite_url_title">Rewrite domain / URL prefix</string>

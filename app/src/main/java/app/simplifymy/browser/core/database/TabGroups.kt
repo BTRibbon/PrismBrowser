@@ -264,40 +264,27 @@ interface TabGroupDao {
         sortMode: TabGroupSortMode,
     ) {
         val members = getTabsInGroup(groupId)
-        val anchor = members.firstOrNull { it.tab.id == anchorSavedTabId }
         val now = System.currentTimeMillis()
-        if (anchor == null) {
-            insertMembership(TabGroupMembershipEntity(groupId, newSavedTabId, nextMemberPosition(groupId), now))
-            touchGroup(groupId, now)
+        val updates = app.simplifymy.browser.core.tabgroups.TabGroupAdjacentPlanner.plan(
+            members = members,
+            newSavedTabId = newSavedTabId,
+            anchorSavedTabId = anchorSavedTabId,
+            sortMode = sortMode,
+        )
+        if (updates.isEmpty()) {
+            val alreadyIn = members.any { it.tab.id == newSavedTabId }
+            if (!alreadyIn) {
+                insertMembership(TabGroupMembershipEntity(groupId, newSavedTabId, nextMemberPosition(groupId), now))
+                touchGroup(groupId, now)
+            }
             return
         }
-
-        val targetPos = anchor.position + 1
-        shiftPositionsAfter(groupId, anchor.position)
-
-        val targetAddedAt = if (sortMode == TabGroupSortMode.ADDED_ASC) {
-            val nextAfter = members
-                .filter { it.tab.id != newSavedTabId && it.addedToGroupAt > anchor.addedToGroupAt }
-                .minByOrNull { it.addedToGroupAt }
-            if (nextAfter != null && nextAfter.addedToGroupAt - anchor.addedToGroupAt <= 1L) {
-                shiftAddedAtAfter(groupId, anchor.addedToGroupAt, 1000L)
+        for (u in updates) {
+            if (u.isNew) {
+                insertMembership(TabGroupMembershipEntity(groupId, u.savedTabId, u.position, u.addedToGroupAt))
+            } else {
+                updateMembershipOrder(groupId, u.savedTabId, u.position, u.addedToGroupAt)
             }
-            anchor.addedToGroupAt + 1L
-        } else {
-            val nextBelow = members
-                .filter { it.tab.id != newSavedTabId && it.addedToGroupAt < anchor.addedToGroupAt }
-                .maxByOrNull { it.addedToGroupAt }
-            if (nextBelow != null && anchor.addedToGroupAt - nextBelow.addedToGroupAt <= 1L) {
-                shiftAddedAtBefore(groupId, anchor.addedToGroupAt, 1000L)
-            }
-            anchor.addedToGroupAt - 1L
-        }
-
-        val alreadyIn = members.any { it.tab.id == newSavedTabId }
-        if (alreadyIn) {
-            updateMembershipOrder(groupId, newSavedTabId, targetPos, targetAddedAt)
-        } else {
-            insertMembership(TabGroupMembershipEntity(groupId, newSavedTabId, targetPos, targetAddedAt))
         }
         touchGroup(groupId, now)
     }
@@ -370,8 +357,8 @@ interface TabGroupDao {
         val now = System.currentTimeMillis()
         targetGroupIds.distinct().forEach { groupId ->
             var pos = nextMemberPosition(groupId)
-            savedTabIds.forEach { tabId ->
-                insertMembership(TabGroupMembershipEntity(groupId, tabId, pos++, now))
+            savedTabIds.forEachIndexed { idx, tabId ->
+                insertMembership(TabGroupMembershipEntity(groupId, tabId, pos++, now + idx * 10L))
             }
             touchGroup(groupId, now)
         }
@@ -383,8 +370,8 @@ interface TabGroupDao {
         val now = System.currentTimeMillis()
         deleteMemberships(fromGroupId, savedTabIds)
         var pos = nextMemberPosition(toGroupId)
-        savedTabIds.forEach { tabId ->
-            insertMembership(TabGroupMembershipEntity(toGroupId, tabId, pos++, now))
+        savedTabIds.forEachIndexed { idx, tabId ->
+            insertMembership(TabGroupMembershipEntity(toGroupId, tabId, pos++, now + idx * 10L))
         }
         touchGroup(fromGroupId, now)
         touchGroup(toGroupId, now)

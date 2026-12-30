@@ -96,10 +96,12 @@ import app.simplifymy.browser.core.database.SavedTabInGroup
 import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.PinchGridMath
+import app.simplifymy.browser.core.tabgroups.TabGroupRepository
 import app.simplifymy.browser.ui.component.BindGridScrollFeedback
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.BrowserIcons
@@ -154,6 +156,7 @@ fun TabGroupsHub(
     val activeTabs by viewModel.activeTabs.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val hydration by viewModel.hydrationProgress.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
@@ -284,6 +287,24 @@ fun TabGroupsHub(
                                     onNotice("Đã đổi URL cho $count thẻ" + if (rehydrate && count > 0) " · đang tải preview mới" else "")
                                 }
                             },
+                            onAlignSingleTranslated = { savedId ->
+                                viewModel.alignTranslatedTabToSource(currentGroup.id, savedId) { res ->
+                                    if (res.status == TabGroupRepository.AlignSingleStatus.MOVED) Haptics.success(context)
+                                    onNotice(formatAlignSingleNotice(context, res))
+                                }
+                            },
+                            onAlignSelectedTranslated = { savedIds ->
+                                viewModel.alignTranslatedTabsToSources(currentGroup.id, savedIds) { res ->
+                                    if (res.movedCount > 0) Haptics.success(context)
+                                    onNotice(formatAlignGroupNotice(context, res))
+                                }
+                            },
+                            onAlignAllTranslated = {
+                                viewModel.alignAllTranslatedTabsInGroup(currentGroup.id) { res ->
+                                    if (res.movedCount > 0) Haptics.success(context)
+                                    onNotice(formatAlignGroupNotice(context, res))
+                                }
+                            },
                             onNotice = onNotice,
                         )
                     } else {
@@ -370,6 +391,24 @@ fun TabGroupsHub(
                     onRewriteUrls = { selIds, oldP, newP, rehydrate ->
                         viewModel.rewriteTabsUrlPrefix(currentGroup.id, selIds, oldP, newP, rehydrate) { count ->
                             onNotice("Đã đổi URL cho $count thẻ" + if (rehydrate && count > 0) " · đang tải preview mới" else "")
+                        }
+                    },
+                    onAlignSingleTranslated = { savedId ->
+                        viewModel.alignTranslatedTabToSource(currentGroup.id, savedId) { res ->
+                            if (res.status == TabGroupRepository.AlignSingleStatus.MOVED) Haptics.success(context)
+                            onNotice(formatAlignSingleNotice(context, res))
+                        }
+                    },
+                    onAlignSelectedTranslated = { savedIds ->
+                        viewModel.alignTranslatedTabsToSources(currentGroup.id, savedIds) { res ->
+                            if (res.movedCount > 0) Haptics.success(context)
+                            onNotice(formatAlignGroupNotice(context, res))
+                        }
+                    },
+                    onAlignAllTranslated = {
+                        viewModel.alignAllTranslatedTabsInGroup(currentGroup.id) { res ->
+                            if (res.movedCount > 0) Haptics.success(context)
+                            onNotice(formatAlignGroupNotice(context, res))
                         }
                     },
                     onNotice = onNotice,
@@ -768,6 +807,9 @@ private fun TabGroupDetailContent(
     onRefreshSinglePreview: (SavedTabEntity) -> Unit,
     onResetAutoPreview: (String) -> Unit,
     onRewriteUrls: (Set<String>?, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onAlignSingleTranslated: (String) -> Unit = {},
+    onAlignSelectedTranslated: (List<String>) -> Unit = {},
+    onAlignAllTranslated: () -> Unit = {},
     onNotice: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -913,6 +955,13 @@ private fun TabGroupDetailContent(
                             onDismissRequest = { showOverflow = false },
                         ) {
                             MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
+                            if (tabs.any { TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
+                                MenuRow(stringResource(R.string.align_all_translated_menu), {
+                                    showOverflow = false
+                                    Haptics.tick(context)
+                                    onAlignAllTranslated()
+                                }, icon = BrowserIcons.Move)
+                            }
                             if (tabs.isNotEmpty()) {
                                 MenuRow(stringResource(R.string.rewrite_url_menu), {
                                     showOverflow = false
@@ -1290,6 +1339,15 @@ private fun TabGroupDetailContent(
                                     rewriteTargetIds = ids
                                     showRewriteDialog = true
                                 }, icon = BrowserIcons.Edit)
+                                if (tabs.any { it.tab.id in selectedIds && TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
+                                    MenuRow(stringResource(R.string.align_selected_translated_menu), {
+                                        val ids = selectedIds.toList()
+                                        showBulkMore = false
+                                        selectedIds = emptySet()
+                                        Haptics.tick(context)
+                                        onAlignSelectedTranslated(ids)
+                                    }, icon = BrowserIcons.Move)
+                                }
                                 if (selectedIds.size == 1) {
                                     val single = tabs.firstOrNull { it.tab.id == selectedIds.first() }
                                     if (single != null) {
@@ -1324,9 +1382,18 @@ private fun TabGroupDetailContent(
     activeTabMenu?.let { item ->
         val isCurrentLive = currentLiveUrl.isNotBlank() &&
             item.tab.normalizedUrl == app.simplifymy.browser.core.tabgroups.UrlNormalizer.normalize(currentLiveUrl)
+        val isTranslatedChapter = TranslatedChapterStore.extractChapterId(item.tab.url) != null
         SingleTabActionSheet(
             item = item,
             isCurrentLive = isCurrentLive,
+            isTranslatedChapter = isTranslatedChapter,
+            onAlignToSource = if (isTranslatedChapter) {
+                {
+                    activeTabMenu = null
+                    Haptics.tick(context)
+                    onAlignSingleTranslated(item.tab.id)
+                }
+            } else null,
             onDismiss = { activeTabMenu = null },
             onOpen = { activeTabMenu = null; onOpenTab(item.tab, false, null, null) },
             onOpenNewTab = { activeTabMenu = null; onOpenTab(item.tab, true, null, null) },
@@ -2122,6 +2189,8 @@ internal fun GroupPickerSheet(
 private fun SingleTabActionSheet(
     item: SavedTabInGroup,
     isCurrentLive: Boolean,
+    isTranslatedChapter: Boolean = false,
+    onAlignToSource: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onOpenNewTab: () -> Unit,
@@ -2162,6 +2231,9 @@ private fun SingleTabActionSheet(
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                 item { MenuRow(stringResource(R.string.tab_groups_open), onOpen, icon = BrowserIcons.Forward) }
                 item { MenuRow(stringResource(R.string.tab_groups_open_new_tab), onOpenNewTab, icon = BrowserIcons.Plus) }
+                if (isTranslatedChapter && onAlignToSource != null) {
+                    item { MenuRow(stringResource(R.string.align_single_translated_menu), onAlignToSource, icon = BrowserIcons.Move) }
+                }
                 item { MenuRow(stringResource(R.string.tab_groups_select_multiple), onSelectMultiple, icon = BrowserIcons.Check) }
                 item { MenuRow(stringResource(R.string.tab_groups_move_ellipsis), onMove, icon = BrowserIcons.Move) }
                 item { MenuRow(stringResource(R.string.tab_groups_add_more_ellipsis), onAddToGroups, icon = BrowserIcons.Layers) }
@@ -2184,5 +2256,34 @@ private fun SingleTabActionSheet(
                 item { MenuRow(stringResource(R.string.tab_groups_delete_all), onDeleteEverywhere, icon = BrowserIcons.Delete, destructive = true) }
             }
         }
+    }
+}
+
+private fun formatAlignSingleNotice(context: Context, res: TabGroupRepository.AlignSingleResult): String {
+    val sortHint = if (res.nonPositionalSort) context.getString(R.string.align_sort_mode_hint) else ""
+    return when (res.status) {
+        TabGroupRepository.AlignSingleStatus.MOVED ->
+            context.getString(R.string.align_single_moved) + sortHint
+        TabGroupRepository.AlignSingleStatus.ALREADY_ADJACENT ->
+            context.getString(R.string.align_single_already)
+        TabGroupRepository.AlignSingleStatus.SOURCE_NOT_FOUND,
+        TabGroupRepository.AlignSingleStatus.NOT_TRANSLATED,
+        -> context.getString(R.string.align_single_not_found)
+    }
+}
+
+private fun formatAlignGroupNotice(context: Context, res: TabGroupRepository.AlignGroupResult): String {
+    val sortHint = if (res.nonPositionalSort) context.getString(R.string.align_sort_mode_hint) else ""
+    return when {
+        res.movedCount > 0 && res.unmatchedCount > 0 ->
+            context.getString(R.string.align_group_moved_partial, res.movedCount, res.unmatchedCount) + sortHint
+        res.movedCount > 0 ->
+            context.getString(R.string.align_group_moved, res.movedCount) + sortHint
+        res.alreadyAlignedCount > 0 && res.unmatchedCount == 0 ->
+            context.getString(R.string.align_group_already)
+        res.unmatchedCount > 0 ->
+            context.getString(R.string.align_group_none_found)
+        else ->
+            context.getString(R.string.align_group_already)
     }
 }

@@ -14,6 +14,7 @@ import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.importexport.ImportedTabGroup
 import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
+import app.simplifymy.browser.core.tabgroups.TabGroupRepository
 import app.simplifymy.browser.core.tabgroups.TabGroupSorter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -226,6 +227,54 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
 
     fun deleteTabsEverywhere(savedTabIds: List<String>) {
         viewModelScope.launch { repo.deleteTabsEverywhere(savedTabIds) }
+    }
+
+    fun alignTranslatedTabToSource(
+        groupId: String,
+        savedTabId: String,
+        onDone: (TabGroupRepository.AlignSingleResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = repo.alignTranslatedTabToSource(groupId, savedTabId, components.translatedChapterStore)
+            onDone(result)
+        }
+    }
+
+    fun alignTranslatedTabsToSources(
+        groupId: String,
+        savedTabIds: List<String>,
+        onDone: (TabGroupRepository.AlignGroupResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = repo.alignTranslatedTabsToSources(groupId, savedTabIds, components.translatedChapterStore)
+            onDone(result)
+        }
+    }
+
+    fun alignAllTranslatedTabsInGroup(
+        groupId: String,
+        onDone: (TabGroupRepository.AlignGroupResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = repo.alignAllTranslatedTabsInGroup(groupId, components.translatedChapterStore)
+            onDone(result)
+        }
+    }
+
+    fun alignChapterToSourceInGroup(
+        groupId: String,
+        chapterId: String,
+        onDone: (TabGroupRepository.AlignSingleResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val savedId = repo.findSavedTabIdByChapterId(groupId, chapterId)
+            if (savedId == null) {
+                onDone(TabGroupRepository.AlignSingleResult(TabGroupRepository.AlignSingleStatus.NOT_TRANSLATED, false))
+                return@launch
+            }
+            val result = repo.alignTranslatedTabToSource(groupId, savedId, components.translatedChapterStore)
+            onDone(result)
+        }
     }
 
     fun startHydrateGroup(groupId: String, onlyMissing: Boolean = true) {

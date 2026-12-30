@@ -11,6 +11,7 @@ import app.simplifymy.browser.core.database.TabGroupMembershipEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.importexport.ImportedTabGroup
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewOverwritePolicy
@@ -39,6 +40,26 @@ class TabGroupRepository(
     val previewStore: PermanentPreviewStore,
     val hydrator: PreviewHydrator,
 ) {
+    enum class AlignSingleStatus {
+        MOVED,
+        ALREADY_ADJACENT,
+        SOURCE_NOT_FOUND,
+        NOT_TRANSLATED,
+    }
+
+    data class AlignSingleResult(
+        val status: AlignSingleStatus,
+        val nonPositionalSort: Boolean,
+    )
+
+    data class AlignGroupResult(
+        val movedCount: Int,
+        val alreadyAlignedCount: Int,
+        val unmatchedCount: Int,
+        val totalTranslated: Int,
+        val nonPositionalSort: Boolean,
+    )
+
     var onSavedTabsDeleted: ((List<SavedTabEntity>) -> Unit)? = null
     val groupSummaries: Flow<List<TabGroupSummary>> = combine(
         dao.observeGroups(),
@@ -183,19 +204,13 @@ class TabGroupRepository(
     ): SavedTabEntity {
         val saved = ensureSavedTab(url, title, null)
         val groupTabs = dao.getTabsInGroup(targetGroupId)
-        val anchorId = sourceSavedTabId?.takeIf { sid -> groupTabs.any { it.tab.id == sid } }
-            ?: sourceUrl?.takeIf { it.isNotBlank() }?.let { src ->
-                val norm = UrlNormalizer.normalize(src)
-                groupTabs.firstOrNull { it.tab.normalizedUrl == norm }?.tab?.id
-                    ?: run {
-                        val seriesKey = app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(src, src)
-                        if (seriesKey.isNotBlank()) {
-                            groupTabs.firstOrNull {
-                                app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(it.tab.url, it.tab.url) == seriesKey
-                            }?.tab?.id
-                        } else null
-                    }
-            }
+        val anchorId = TabGroupAdjacentPlanner.findAnchorTabId(
+            groupTabs = groupTabs,
+            excludeSavedTabId = saved.id,
+            sourceSavedTabId = sourceSavedTabId,
+            sourceUrl = sourceUrl,
+            translatedTitle = title,
+        )
         if (anchorId != null) {
             val group = dao.getGroup(targetGroupId)
             val sortMode = TabGroupSortMode.entries.find { it.name == group?.sortMode } ?: TabGroupSortMode.ADDED_DESC
@@ -292,6 +307,134 @@ class TabGroupRepository(
         dao.reorderTabsInGroup(groupId, orderedTabIds)
     }
 
+    suspend fun findSavedTabIdByChapterId(groupId: String, chapterId: String): String? = withContext(Dispatchers.IO) {
+        val norm = UrlNormalizer.normalize(TranslatedChapterStore.chapterUrl(chapterId))
+        dao.getTabsInGroup(groupId).firstOrNull { it.tab.normalizedUrl == norm }?.tab?.id
+    }
+
+    suspend fun alignTranslatedTabToSource(
+        groupId: String,
+        savedTabId: String,
+        chapterStore: TranslatedChapterStore,
+    ): AlignSingleResult = withContext(Dispatchers.IO) {
+        val members = dao.getTabsInGroup(groupId)
+        val group = dao.getGroup(groupId)
+        val sortMode = TabGroupSortMode.entries.find { it.name == group?.sortMode } ?: TabGroupSortMode.ADDED_DESC
+        val nonPositionalSort = !TabGroupAdjacentPlanner.isPositionalSort(sortMode)
+
+        val target = members.firstOrNull { it.tab.id == savedTabId }
+            ?: return@withContext AlignSingleResult(AlignSingleStatus.NOT_TRANSLATED, nonPositionalSort)
+        val chapterId = TranslatedChapterStore.extractChapterId(target.tab.url)
+            ?: return@withContext AlignSingleResult(AlignSingleStatus.NOT_TRANSLATED, nonPositionalSort)
+
+        val meta = chapterStore.loadMeta(chapterId)
+        val anchorId = TabGroupAdjacentPlanner.findAnchorTabId(
+            groupTabs = members,
+            excludeSavedTabId = savedTabId,
+            sourceSavedTabId = meta?.sourceSavedTabId?.takeIf { it.isNotBlank() },
+            sourceUrl = meta?.sourceUrl,
+            translatedTitle = meta?.title?.ifBlank { target.tab.title } ?: target.tab.title,
+        ) ?: return@withContext AlignSingleResult(AlignSingleStatus.SOURCE_NOT_FOUND, nonPositionalSort)
+
+        if (!nonPositionalSort && TabGroupAdjacentPlanner.isAlreadyImmediatelyAdjacent(members, savedTabId, anchorId, sortMode)) {
+            return@withContext AlignSingleResult(AlignSingleStatus.ALREADY_ADJACENT, false)
+        }
+
+        dao.insertMembershipAdjacentTo(groupId, savedTabId, anchorId, sortMode)
+        AlignSingleResult(AlignSingleStatus.MOVED, nonPositionalSort)
+    }
+
+    suspend fun alignTranslatedTabsToSources(
+        groupId: String,
+        savedTabIds: Collection<String>?,
+        chapterStore: TranslatedChapterStore,
+    ): AlignGroupResult = withContext(Dispatchers.IO) {
+        val initialMembers = dao.getTabsInGroup(groupId)
+        val group = dao.getGroup(groupId)
+        val sortMode = TabGroupSortMode.entries.find { it.name == group?.sortMode } ?: TabGroupSortMode.ADDED_DESC
+        val nonPositionalSort = !TabGroupAdjacentPlanner.isPositionalSort(sortMode)
+        val filterSet = savedTabIds?.toSet()
+
+        data class TranslatedCandidate(
+            val savedTabId: String,
+            val anchorId: String,
+            val fromPage: Int,
+            val createdAt: Long,
+        )
+
+        val translatedItems = initialMembers.filter { item ->
+            (filterSet == null || item.tab.id in filterSet) &&
+                TranslatedChapterStore.extractChapterId(item.tab.url) != null
+        }
+        if (translatedItems.isEmpty()) {
+            return@withContext AlignGroupResult(0, 0, 0, 0, nonPositionalSort)
+        }
+
+        val byAnchor = LinkedHashMap<String, MutableList<TranslatedCandidate>>()
+        var unmatchedCount = 0
+        for (item in translatedItems) {
+            val chapterId = TranslatedChapterStore.extractChapterId(item.tab.url) ?: continue
+            val meta = chapterStore.loadMeta(chapterId)
+            val anchorId = TabGroupAdjacentPlanner.findAnchorTabId(
+                groupTabs = initialMembers,
+                excludeSavedTabId = item.tab.id,
+                sourceSavedTabId = meta?.sourceSavedTabId?.takeIf { it.isNotBlank() },
+                sourceUrl = meta?.sourceUrl,
+                translatedTitle = meta?.title?.ifBlank { item.tab.title } ?: item.tab.title,
+            )
+            if (anchorId == null) {
+                unmatchedCount++
+            } else {
+                byAnchor.getOrPut(anchorId) { mutableListOf() }.add(
+                    TranslatedCandidate(
+                        savedTabId = item.tab.id,
+                        anchorId = anchorId,
+                        fromPage = meta?.fromPage ?: Int.MAX_VALUE,
+                        createdAt = meta?.createdAt ?: item.tab.addedAt,
+                    ),
+                )
+            }
+        }
+
+        var movedCount = 0
+        var alreadyAlignedCount = 0
+        for ((anchorId, candidates) in byAnchor) {
+            // Desired visual order after anchor: lower fromPage first, then earlier createdAt.
+            val desiredAsc = candidates.sortedWith(
+                compareBy<TranslatedCandidate> { it.fromPage }.thenBy { it.createdAt },
+            )
+            val beforeMembers = dao.getTabsInGroup(groupId)
+            val beforeVisual = if (nonPositionalSort) null else TabGroupSorter.sort(beforeMembers, sortMode)
+            val anchorIdx = beforeVisual?.indexOfFirst { it.tab.id == anchorId } ?: -1
+            val allConsecutive = beforeVisual != null && anchorIdx >= 0 &&
+                desiredAsc.indices.all { offset ->
+                    beforeVisual.getOrNull(anchorIdx + 1 + offset)?.tab?.id == desiredAsc[offset].savedTabId
+                }
+            if (allConsecutive) {
+                alreadyAlignedCount += desiredAsc.size
+                continue
+            }
+            // Insert in reverse order right after anchor so desiredAsc[0] ends up at anchorIdx + 1.
+            for (c in desiredAsc.asReversed()) {
+                dao.insertMembershipAdjacentTo(groupId, c.savedTabId, anchorId, sortMode)
+            }
+            movedCount += desiredAsc.size
+        }
+
+        AlignGroupResult(
+            movedCount = movedCount,
+            alreadyAlignedCount = alreadyAlignedCount,
+            unmatchedCount = unmatchedCount,
+            totalTranslated = translatedItems.size,
+            nonPositionalSort = nonPositionalSort,
+        )
+    }
+
+    suspend fun alignAllTranslatedTabsInGroup(
+        groupId: String,
+        chapterStore: TranslatedChapterStore,
+    ): AlignGroupResult = alignTranslatedTabsToSources(groupId, null, chapterStore)
+
     suspend fun importGroups(groups: List<ImportedTabGroup>): List<SavedTabEntity> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val existingGroups = dao.getAllGroups().associateBy { it.name.lowercase() }.toMutableMap()
@@ -350,7 +493,7 @@ class TabGroupRepository(
                         groupId = targetGroup.id,
                         savedTabId = saved.id,
                         position = pos,
-                        addedToGroupAt = now,
+                        addedToGroupAt = now + pos * 10L,
                     ),
                 )
                 importedSaved.add(saved)

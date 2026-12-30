@@ -109,6 +109,7 @@ fun TranslatedMangaReaderScreen(
     onOpenSourceUrl: (String) -> Unit = {},
     onPinPreviewBitmap: ((Bitmap) -> Unit)? = null,
     onCropPreviewBitmap: ((Bitmap) -> Unit)? = null,
+    onAlignToSource: (() -> Unit)? = null,
     onBack: (exitSnapshot: Bitmap?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -529,6 +530,17 @@ fun TranslatedMangaReaderScreen(
                                         }
                                     },
                                     icon = BrowserIcons.Crop,
+                                )
+                            }
+                            if (onAlignToSource != null) {
+                                MenuRow(
+                                    label = stringResource(R.string.align_single_translated_menu),
+                                    onClick = {
+                                        Haptics.tick(context)
+                                        showReaderMenu = false
+                                        onAlignToSource()
+                                    },
+                                    icon = BrowserIcons.Move,
                                 )
                             }
                             if (pages.isNotEmpty()) {

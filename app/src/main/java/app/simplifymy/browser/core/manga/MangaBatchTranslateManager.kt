@@ -205,6 +205,7 @@ class MangaBatchTranslateManager(
                     totalSourcePages = request.chapterInfo.totalPages.coerceAtLeast(toP),
                     sourceImageUrls = request.chapterInfo.images.filter { it.isNotBlank() },
                     initialLayers = initialLayerList,
+                    sourceSavedTabId = request.sourceSavedTabId.orEmpty(),
                 )
 
                 val chapterUrl = TranslatedChapterStore.chapterUrl(chapterId)
