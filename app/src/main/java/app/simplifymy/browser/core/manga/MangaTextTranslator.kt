@@ -124,7 +124,7 @@ class MangaTextTranslator(
         }
 
         // Priority 1: External OpenAI-compatible Vision AI server (LM Studio / Ollama: Qwen3.5, Gemma 4, SakuraLLM)
-        val cleanEndpoint = customEndpoint.trim()
+        val cleanEndpoint = customEndpoint.replace(" ", "").trim()
         if (cleanEndpoint.isNotEmpty() && engineMode != MangaEngineMode.Offline) {
             val localResult = runCatching {
                 translateWithOpenAiCompatible(
@@ -714,7 +714,7 @@ class MangaTextTranslator(
         private const val MODEL_DOWNLOAD_TIMEOUT_MS = 20_000L
 
         internal fun resolveChatCompletionsUrl(raw: String): String {
-            val trimmed = raw.trim().trimEnd('/')
+            val trimmed = raw.replace(" ", "").trim().trimEnd('/')
             return when {
                 trimmed.endsWith("/chat/completions") -> trimmed
                 trimmed.endsWith("/v1") -> "$trimmed/chat/completions"
@@ -1036,6 +1036,33 @@ class MangaTextTranslator(
                                 glossary[k] = v
                             }
                         }
+                    }
+                }
+            }
+
+            if (translations.isEmpty()) {
+                val leadingPipePattern = Regex("""^\s*[|｜]\s*(.+?)\s*$""")
+                for (rawLine in stripped.lineSequence()) {
+                    if (sumPattern.matches(rawLine) || glossPattern.matches(rawLine)) continue
+                    val lm = leadingPipePattern.matchEntire(rawLine) ?: continue
+                    val fullVal = lm.groupValues[1].trim()
+                    val pipeIdx = fullVal.indexOfFirst { it == '|' || it == '｜' }
+                    val cleanText = if (pipeIdx >= 0) {
+                        val after = fullVal.substring(pipeIdx + 1).trim()
+                        val sMatch = Regex("""(?:^|[|｜]\s*|\s+)S\s*[|｜]\s*(.+)$""").find(after)
+                        if (sMatch != null) {
+                            summary = sMatch.groupValues[1].replace(Regex("""\s*G\s*[|｜].*$"""), "").trim()
+                        }
+                        fullVal.substring(0, pipeIdx).trim()
+                    } else {
+                        fullVal
+                    }.replace(Regex("""\s*G\s*[|｜]\s*JP\s*=\s*(?:VI|EN).*$""", RegexOption.IGNORE_CASE), "").trim()
+                    if (cleanText.isNotEmpty() &&
+                        !cleanText.equals("JP=VI", ignoreCase = true) &&
+                        !cleanText.equals("JP=EN", ignoreCase = true)
+                    ) {
+                        translations[0] = cleanText
+                        break
                     }
                 }
             }

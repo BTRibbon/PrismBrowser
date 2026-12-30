@@ -101,6 +101,7 @@ class LocalLlamaServerManager(private val context: Context) {
 
         Log.i(TAG, "Starting on-device llama-server: ${cmd.joinToString(" ")}")
         lastError = ""
+        lastUsedMs = System.currentTimeMillis()
         _runState.value = ServerRunState.Starting
 
         val pb = ProcessBuilder(cmd)
@@ -171,11 +172,11 @@ class LocalLlamaServerManager(private val context: Context) {
     }
 
     suspend fun stopIfIdle(idleMs: Long = IDLE_STOP_MS) {
-        if (process == null) return
+        if (process == null || _runState.value == ServerRunState.Starting) return
         val elapsed = System.currentTimeMillis() - lastUsedMs
         if (elapsed >= idleMs) {
             mutex.withLock {
-                if (process != null && System.currentTimeMillis() - lastUsedMs >= idleMs) {
+                if (process != null && _runState.value != ServerRunState.Starting && System.currentTimeMillis() - lastUsedMs >= idleMs) {
                     Log.i(TAG, "Auto-stopping idle on-device llama-server (${elapsed / 1000}s idle)")
                     stopLocked()
                 }

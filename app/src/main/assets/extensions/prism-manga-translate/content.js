@@ -166,8 +166,89 @@
     }
   }
 
+  function resolveImgEffectiveSrc(img) {
+    if (!img) return "";
+    let raw = "";
+    if (img.currentSrc && !img.currentSrc.startsWith("data:")) {
+      raw = img.currentSrc;
+    } else {
+      if (img.parentElement && img.parentElement.tagName === "PICTURE") {
+        const avif = img.parentElement.querySelector('source[type="image/avif"]');
+        const webp = img.parentElement.querySelector('source[type="image/webp"]');
+        const srcset = (avif && avif.getAttribute("srcset")) || (webp && webp.getAttribute("srcset")) || "";
+        if (srcset) {
+          raw = srcset.split(",")[0].trim().split(/\s+/)[0] || "";
+        }
+      }
+      if (!raw) {
+        raw = img.getAttribute("src") || img.getAttribute("data-src") || img.getAttribute("data-original") || img.getAttribute("data-lazy-src") || "";
+      }
+    }
+    if (!raw || raw.startsWith("data:")) return "";
+    try {
+      return new URL(raw, location.href).href;
+    } catch (e) {
+      return raw;
+    }
+  }
+
+  function isInsideHiddenPreloadContainer(el) {
+    if (!el) return true;
+    try {
+      if (el.closest && el.closest("#preload, #postload, .hidden, [hidden]")) return true;
+      const st = window.getComputedStyle(el);
+      if (st && st.display === "none") return true;
+      if (el.parentElement && el.parentElement.tagName === "PICTURE") {
+        const pst = window.getComputedStyle(el.parentElement);
+        if (pst && pst.display === "none") return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function getHitomiGalleryContext() {
+    try {
+      const w = window.wrappedJSObject || window;
+      const gi = w && w.galleryinfo;
+      const files = (w && w.our_galleryinfo && w.our_galleryinfo.length)
+        ? w.our_galleryinfo
+        : (gi && gi.files && gi.files.length ? gi.files : null);
+      const fn = w && w.url_from_url_from_hash;
+      const pathMatch = location.pathname.match(/\/reader\/(\d+)\.html/);
+      const gid = (gi && gi.id) || (pathMatch && pathMatch[1]) || "";
+      if (!files || !files.length || typeof fn !== "function" || !gid) return null;
+
+      let curPanel = parseInt(w.curPanel, 10);
+      if (isNaN(curPanel) || curPanel < 1) {
+        const hm = location.hash.match(/^#(\d+)/);
+        curPanel = hm ? Math.max(1, parseInt(hm[1], 10)) : 1;
+      }
+      const showOriginal = !!(w && w.show_original);
+      const title = (gi && (gi.japanese_title || gi.title)) || document.title || location.hostname;
+
+      const resolveUrl = (file, preferWebp) => {
+        if (!file) return "";
+        try {
+          const ext = preferWebp
+            ? ((file.haswebp === 0 && file.hasavif) ? "avif" : "webp")
+            : ((file.hasavif && !showOriginal) ? "avif" : "webp");
+          const raw = fn(gid, file, ext);
+          if (!raw) return "";
+          return new URL(String(raw), location.href).href;
+        } catch (e) {
+          return "";
+        }
+      };
+
+      return { gid, files, curPanel, title, resolveUrl };
+    } catch (e) {
+      return null;
+    }
+  }
+
   function isEligibleImage(el) {
     if (!el || el.classList.contains("prism-manga-overlay")) return false;
+    if (isInsideHiddenPreloadContainer(el)) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 180 || rect.height < 180) return false;
     if (el.tagName === "IMG") {
@@ -482,7 +563,33 @@
   function discoverPrefetchTargets() {
     if (!config.enabled || !config.pretranslateNext) return;
 
-    // 1. Pre-translate both upcoming & nearby previous lazy images in vertical strip readers
+    // 1. Priority 1: DOM #preload (next FIRST) / #postload (prev) containers (e.g. hitomi.la)
+    document.querySelectorAll("#preload img").forEach((img) => {
+      if (img.classList.contains("prism-manga-overlay")) return;
+      const u = resolveImgEffectiveSrc(img);
+      if (u) prefetchImageUrl(u);
+    });
+    document.querySelectorAll("#postload img").forEach((img) => {
+      if (img.classList.contains("prism-manga-overlay")) return;
+      const u = resolveImgEffectiveSrc(img);
+      if (u) prefetchImageUrl(u);
+    });
+
+    // 2. Priority 2: hitomi.la JS gallery fallback (matches GeckoView's .avif currentSrc 100%)
+    const hitomi = getHitomiGalleryContext();
+    if (hitomi && hitomi.files.length > 0) {
+      const curIdx = Math.max(0, Math.min(hitomi.files.length - 1, (hitomi.curPanel || 1) - 1));
+      if (curIdx + 1 < hitomi.files.length) {
+        const nextImgUrl = hitomi.resolveUrl(hitomi.files[curIdx + 1], false);
+        if (nextImgUrl) prefetchImageUrl(nextImgUrl);
+      }
+      if (curIdx - 1 >= 0) {
+        const prevImgUrl = hitomi.resolveUrl(hitomi.files[curIdx - 1], false);
+        if (prevImgUrl) prefetchImageUrl(prevImgUrl);
+      }
+    }
+
+    // 3. Pre-translate upcoming lazy images in vertical strip readers
     const imgs = Array.from(document.querySelectorAll("img")).filter((img) => !img.classList.contains("prism-manga-overlay"));
     let prefetchedDom = 0;
     for (const img of imgs) {
@@ -493,13 +600,13 @@
       }
     }
 
-    // 2. Discover BOTH next and previous HTML pages and prefetch main manga images (next first!)
+    // 4. Discover BOTH next and previous HTML pages and prefetch main manga images (next first!)
     const { nextUrls, prevUrls } = findAdjacentPageUrls();
     const adjacent = [...nextUrls, ...prevUrls];
     for (const pageUrl of adjacent) {
       if (prefetchedPages.has(pageUrl)) continue;
       prefetchedPages.add(pageUrl);
-      // Skip same-document hash URLs unless separate HTML
+      // Skip same-document hash URLs (handled by Priority 1 & 2 above)
       const noHashSelf = location.href.split("#")[0];
       const noHashTarget = pageUrl.split("#")[0];
       if (noHashTarget === noHashSelf && pageUrl.includes("#")) continue;
@@ -517,37 +624,18 @@
   }
 
   function inspectChapterInfo(requestId) {
-    const domImages = [];
-    const seenImgs = new Set();
-    for (const img of document.querySelectorAll("img")) {
-      if (img.classList.contains("prism-manga-overlay")) continue;
-      const rawSrc = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src") || img.getAttribute("data-original") || "";
-      if (!rawSrc || rawSrc.startsWith("data:")) continue;
-      const nw = img.naturalWidth || parseInt(img.getAttribute("width") || "0", 10);
-      const nh = img.naturalHeight || parseInt(img.getAttribute("height") || "0", 10);
-      const hasLazy = !!(img.getAttribute("data-src") || img.getAttribute("data-original"));
-      if (!hasLazy && img.complete && (nw < 260 || nh < 260)) continue;
-      try {
-        const abs = new URL(rawSrc, location.href).href;
-        if (!seenImgs.has(abs)) {
-          seenImgs.add(abs);
-          domImages.push(abs);
-        }
-      } catch (e) {}
-    }
-
     let currentPage = 1;
     let totalPages = 0;
 
     // Infer from hash (#42)
-    const hm = location.hash.match(/^#(\d+)$/);
+    const hm = location.hash.match(/^#(\d+)/);
     if (hm) currentPage = Math.max(1, parseInt(hm[1], 10));
     else {
       const pm = location.pathname.match(/(?:\/page\/|\/p\/|page[-_]?)(\d+)(?:\.(?:html?|php|aspx)|\/)?$/i);
       if (pm) currentPage = Math.max(1, parseInt(pm[1], 10));
     }
 
-    // Infer total pages from numeric <select> dropdown (e.g. hitomi.la #single-page-select)
+    // Infer total pages from numeric <select> dropdown (e.g. hitomi.la #single-page-select / #mobile-single-page-select)
     for (const sel of document.querySelectorAll("select")) {
       const opts = sel.querySelectorAll("option");
       if (opts.length >= 2) {
@@ -563,13 +651,50 @@
       }
     }
 
-    // Infer from hitomi.la galleryinfo if exposed
-    try {
-      const gi = window.wrappedJSObject && window.wrappedJSObject.galleryinfo;
-      if (gi && gi.files && gi.files.length > 0) {
-        totalPages = Math.max(totalPages, gi.files.length);
+    // Priority: hitomi.la full JS gallery (resolves ALL 40+ pages via url_from_url_from_hash)
+    const hitomi = getHitomiGalleryContext();
+    if (hitomi && hitomi.files && hitomi.files.length > 0) {
+      const resolved = [];
+      for (let i = 0; i < hitomi.files.length; i++) {
+        const u = hitomi.resolveUrl(hitomi.files[i], true);
+        if (u) resolved.push(u);
       }
-    } catch (e) {}
+      if (resolved.length > 0) {
+        const { nextUrls, prevUrls } = findAdjacentPageUrls();
+        browser.runtime.sendMessage({
+          type: "chapter_info",
+          requestId,
+          title: hitomi.title || document.title || location.hostname,
+          pageUrl: location.href,
+          mode: "multi_img",
+          currentPage: Math.max(1, Math.min(resolved.length, hitomi.curPanel || currentPage)),
+          totalPages: resolved.length,
+          images: resolved,
+          nextUrl: nextUrls[0] || "",
+          prevUrl: prevUrls[0] || "",
+        }).catch(() => {});
+        return;
+      }
+      totalPages = Math.max(totalPages, hitomi.files.length);
+    }
+
+    // Non-hitomi pages: collect visible / lazy manga images (skip hidden #preload/#postload)
+    const domImages = [];
+    const seenImgs = new Set();
+    for (const img of document.querySelectorAll("img")) {
+      if (img.classList.contains("prism-manga-overlay")) continue;
+      const hasLazy = !!(img.getAttribute("data-src") || img.getAttribute("data-original") || img.getAttribute("data-lazy-src"));
+      if (!hasLazy && isInsideHiddenPreloadContainer(img)) continue;
+      const abs = resolveImgEffectiveSrc(img);
+      if (!abs) continue;
+      const nw = img.naturalWidth || parseInt(img.getAttribute("width") || "0", 10);
+      const nh = img.naturalHeight || parseInt(img.getAttribute("height") || "0", 10);
+      if (!hasLazy && img.complete && (nw < 260 || nh < 260)) continue;
+      if (!seenImgs.has(abs)) {
+        seenImgs.add(abs);
+        domImages.push(abs);
+      }
+    }
 
     // Infer from text counter like "3 / 24"
     if (totalPages === 0) {
@@ -586,10 +711,13 @@
     }
 
     const { nextUrls, prevUrls } = findAdjacentPageUrls();
-    const mode = domImages.length >= 2 ? "multi_img" : "single_page";
-    if (mode === "multi_img") {
-      currentPage = 1;
-      totalPages = domImages.length;
+    const isMultiImg = domImages.length >= 2 && (totalPages === 0 || domImages.length >= totalPages);
+    const mode = isMultiImg ? "multi_img" : "single_page";
+    if (isMultiImg) {
+      totalPages = Math.max(totalPages, domImages.length);
+      if (!(currentPage > 1 && currentPage <= domImages.length)) {
+        currentPage = 1;
+      }
     }
 
     browser.runtime.sendMessage({
@@ -608,12 +736,15 @@
 
   function scanPage(force) {
     if (!config.enabled) return;
-    // Drop entries whose element was removed or changed src
+    // Drop entries whose element was removed, moved into hidden #preload/#postload, or changed src
+    let removedAny = false;
     for (const [el, entry] of Array.from(tracked.entries())) {
-      if (!el.isConnected || (force && el) || makeImageKey(el) !== entry.key) {
+      if (!el.isConnected || !isEligibleImage(el) || force || makeImageKey(el) !== entry.key) {
         removeEntry(el);
+        removedAny = true;
       }
     }
+    if (removedAny) updateOrigToggleButton();
     const elements = document.querySelectorAll("img, canvas");
     let found = 0;
     for (const el of elements) {

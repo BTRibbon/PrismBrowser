@@ -234,4 +234,16 @@ class MangaTextTranslatorTest {
         assertEquals("You haven't washed yesterday's panties, have you?", parsed.translations[1])
         assertEquals("Saki visits Sensei after training.", parsed.contextUpdate?.summary)
     }
+
+    @Test
+    fun parsesSingleBubbleLeadingPipeFallbackAndSanitizesEndpointSpaces() {
+        val leadingPipe = "|Tôi cảnh báo về sự nguy hiểm và đề nghị dừng lại.|S|Nhân vật cảnh báo về sự nguy hiểm. G|JP=VI"
+        val parsed = MangaTextTranslator.parsePipeOrJsonPayload(leadingPipe)
+        assertEquals("Tôi cảnh báo về sự nguy hiểm và đề nghị dừng lại.", parsed.translations[0])
+        assertEquals("Nhân vật cảnh báo về sự nguy hiểm.", parsed.contextUpdate?.summary)
+        assertEquals(
+            "http://192.168.100.189:1234/v1/chat/completions",
+            MangaTextTranslator.resolveChatCompletionsUrl("http:// 192.168.100.189:1234/v1/chat/completions"),
+        )
+    }
 }

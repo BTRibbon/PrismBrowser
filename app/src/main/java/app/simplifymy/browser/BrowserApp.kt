@@ -128,7 +128,7 @@ class BrowserApp : Application() {
                         protectedTabId = protected,
                     )
                     evicted.forEach { components.tabsUseCases.removeTab(it) }
-                    components.mangaTranslator.releaseOnLowMemory()
+                    components.mangaTranslator.releaseOnLowMemory(level)
                 }
             }
         }

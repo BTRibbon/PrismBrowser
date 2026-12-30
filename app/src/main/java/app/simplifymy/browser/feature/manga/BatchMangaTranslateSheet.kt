@@ -120,7 +120,8 @@ fun BatchMangaTranslateSheet(
                 }
                 RangeChip("+10") {
                     fromText = chapterInfo.currentPage.toString()
-                    toText = (chapterInfo.currentPage + 9).toString()
+                    val rawTo = chapterInfo.currentPage + 9
+                    toText = (if (detectedTotal > 0) rawTo.coerceAtMost(detectedTotal) else rawTo).toString()
                 }
             }
 

@@ -1,5 +1,6 @@
 package app.simplifymy.browser.core.manga
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -30,6 +31,8 @@ import mozilla.components.concept.fetch.MutableHeaders
 import mozilla.components.concept.fetch.Request
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -155,7 +158,18 @@ class MangaTranslatorController(
         return count
     }
 
-    fun releaseOnLowMemory() {
+    fun releaseOnLowMemory(level: Int = ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+        @Suppress("DEPRECATION")
+        val isCritical = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+        val busy = isBatchRunning() ||
+            activeHighCount.get() > 0 ||
+            localLlama.runState.value == LocalLlamaServerManager.ServerRunState.Starting
+        if (!isCritical || busy) {
+            Log.i(TAG, "Skipping AI unload on onTrimMemory(level=$level, busy=$busy)")
+            return
+        }
+        Log.w(TAG, "Releasing AI on critical memory pressure (level=$level)")
         localLlama.stopAsync()
         scope.launch { onnxOcrEngine.release() }
     }
@@ -250,10 +264,12 @@ class MangaTranslatorController(
     }
 
     suspend fun fetchHtml(url: String, referer: String? = null): String? = withContext(Dispatchers.IO) {
+        val cleanRef = referer?.substringBefore('#')
         runCatching {
             val headers = MutableHeaders()
-            if (!referer.isNullOrEmpty()) headers.set("Referer", referer)
-            client.fetch(Request(url = url, headers = headers)).use { resp ->
+            if (!cleanRef.isNullOrEmpty()) headers.set("Referer", cleanRef)
+            val req = Request(url = url, headers = headers, referrerUrl = cleanRef)
+            client.fetch(req).use { resp ->
                 if (resp.status in 200..299) {
                     resp.body.useStream { it.bufferedReader(Charsets.UTF_8).readText() }
                 } else null
@@ -869,17 +885,24 @@ class MangaTranslatorController(
                 runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
             }
             !imageUrl.isNullOrEmpty() -> {
-                runCatching {
+                val cleanRef = referer?.substringBefore('#')
+                val viaGecko = runCatching {
                     val headers = MutableHeaders()
-                    if (!referer.isNullOrEmpty()) headers.set("Referer", referer)
-                    client.fetch(Request(url = imageUrl, headers = headers)).use { resp ->
+                    if (!cleanRef.isNullOrEmpty()) headers.set("Referer", cleanRef)
+                    val req = Request(url = imageUrl, headers = headers, referrerUrl = cleanRef)
+                    client.fetch(req).use { resp ->
                         if (resp.status in 200..299) {
                             resp.body.useStream { it.readBytes() }
                         } else {
+                            Log.w(TAG, "Image fetch HTTP ${resp.status} for $imageUrl (ref=$cleanRef)")
                             null
                         }
                     }
+                }.onFailure { err ->
+                    Log.w(TAG, "Image fetch error for $imageUrl: ${err.message}")
                 }.getOrNull()
+
+                viaGecko ?: fetchBytesDirectWithReferer(imageUrl, cleanRef)
             }
             else -> null
         } ?: return@withContext null
@@ -894,8 +917,39 @@ class MangaTranslatorController(
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+        if (decoded == null) {
+            Log.w(TAG, "BitmapFactory failed decoding ${rawBytes.size}B from ${imageUrl ?: "dataUrl"} (${bounds.outWidth}x${bounds.outHeight} ${bounds.outMimeType})")
+        }
+        decoded
     }
+
+    private fun fetchBytesDirectWithReferer(imageUrl: String, referer: String?): ByteArray? =
+        runCatching {
+            val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 15; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0")
+                setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8")
+                if (!referer.isNullOrEmpty()) {
+                    setRequestProperty("Referer", referer)
+                }
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    conn.inputStream.use { it.readBytes() }
+                } else {
+                    Log.w(TAG, "Direct HTTP $code for $imageUrl (ref=$referer)")
+                    null
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Direct fetch error for $imageUrl: ${err.message}")
+        }.getOrNull()
 
     private fun encodeWebp(bitmap: Bitmap): ByteArray {
         val out = ByteArrayOutputStream(bitmap.width * bitmap.height / 6)
