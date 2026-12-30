@@ -107,6 +107,23 @@ class BrowserApp : Application() {
                     onError = { _ -> },
                 )
             }
+            // Built-in native per-site Cloudflare WARP 1.1.1.1 (MASQUE) & DoH 1.1.1.1 router (no VpnService!)
+            runCatching {
+                engine.installBuiltInWebExtension(
+                    id = PRISM_WARP_ROUTER_ID,
+                    url = "resource://android/assets/extensions/prism-warp-router/",
+                    onSuccess = { ext ->
+                        perSiteNetworkRouter.attachExtension(ext)
+                        engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                        scope.launch {
+                            settings.settings.map { it.siteNetworkRulesJson }.distinctUntilChanged().collect { rulesJson ->
+                                perSiteNetworkRouter.syncRules(rulesJson)
+                            }
+                        }
+                    },
+                    onError = { _ -> },
+                )
+            }
             pcAiDiscovery.start()
             scope.launch { settings.ensureV13LayoutDefaults() }
             scope.launch(Dispatchers.IO) { runCatching { feedbackEngine } }
@@ -152,5 +169,6 @@ class BrowserApp : Application() {
         const val PRISM_SCROLL_RESTORE_ID = "prism-scroll-restore@btr.com"
         const val PRISM_MANGA_TRANSLATE_ID = "prism-manga-translate@btr.com"
         const val PRISM_IMAGE_MENU_ID = "prism-image-menu@btr.com"
+        const val PRISM_WARP_ROUTER_ID = "prism-warp-router@btr.com"
     }
 }

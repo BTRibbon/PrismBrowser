@@ -87,19 +87,32 @@ object SiteDnsWarpManager {
         return serializeRules(map)
     }
 
+    fun isLocalOrPrivate(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty() || h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "[::1]") return true
+        if (h.startsWith("127.") || h.startsWith("10.") || h.startsWith("192.168.")) return true
+        if (h.startsWith("172.")) {
+            val second = h.removePrefix("172.").substringBefore('.').toIntOrNull()
+            if (second != null && second in 16..31) return true
+        }
+        return h.endsWith(".local") || h.endsWith(".lan")
+    }
+
     @Volatile
     private var lastAppliedTrrMode: Int = -1
 
+    /**
+     * Applies global GeckoView DoH 1.1.1.1 ONLY from [globalDns1111].
+     * Per-site `Dns1111`, `Warp1111`, and `AutoFastest` rules are enforced strictly per-tab
+     * by `PerSiteNetworkRouter` + `prism-warp-router@btr.com` without affecting other tabs!
+     */
     fun applyRuntimeDns(runtime: GeckoRuntime, activeUrl: String, globalDns1111: Boolean, rulesJson: String): SiteNetworkMode {
         val rules = parseRules(rulesJson)
         val siteMode = modeForUrl(activeUrl, rules)
-        val targetMode = when {
-            siteMode == SiteNetworkMode.Dns1111 || siteMode == SiteNetworkMode.Warp1111 ->
-                GeckoRuntimeSettings.TRR_MODE_ONLY
-            globalDns1111 ->
-                GeckoRuntimeSettings.TRR_MODE_FIRST
-            else ->
-                GeckoRuntimeSettings.TRR_MODE_OFF
+        val targetMode = if (globalDns1111) {
+            GeckoRuntimeSettings.TRR_MODE_FIRST
+        } else {
+            GeckoRuntimeSettings.TRR_MODE_OFF
         }
         if (lastAppliedTrrMode != targetMode) {
             lastAppliedTrrMode = targetMode
@@ -107,7 +120,7 @@ object SiteDnsWarpManager {
                 runtime.settings.setDohAutoselectEnabled(false)
                 runtime.settings.setTrustedRecursiveResolverUri(CLOUDFLARE_DOH_URI)
                 runtime.settings.setTrustedRecursiveResolverMode(targetMode)
-                Log.i(TAG, "Applied GeckoView DoH 1.1.1.1 mode=$targetMode (site=$siteMode, global=$globalDns1111, host=${normalizeHost(activeUrl)})")
+                Log.i(TAG, "Applied global GeckoView DoH 1.1.1.1 mode=$targetMode (global=$globalDns1111)")
             }.onFailure { err ->
                 Log.w(TAG, "Failed applying TRR settings: ${err.message}")
             }

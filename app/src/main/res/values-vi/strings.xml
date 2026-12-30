@@ -426,8 +426,18 @@
     <string name="manga_reader_page_subrange">Trang %1$d (%2$d/%3$d)</string>
     <!-- DNS / WARP 1.1.1.1 -->
     <string name="dns_mode_default">Mặc định</string>
-    <string name="dns_mode_1111">DNS 1.1.1.1</string>
-    <string name="dns_mode_warp">WARP 1.1.1.1</string>
+    <string name="dns_mode_auto_fastest">Tự động nhanh nhất (DNS → WARP)</string>
+    <string name="dns_mode_1111">DNS 1.1.1.1 (Riêng trang này)</string>
+    <string name="dns_mode_warp">WARP 1.1.1.1 Native (Riêng trang này)</string>
+    <string name="dns_site_isolation_hint">Tách riêng theo tab — không ảnh hưởng tab khác hay điện thoại.</string>
+    <string name="warp_native_connecting">Đang kết nối WARP 1.1.1.1 Native…</string>
+    <string name="warp_native_registering">Đang kích hoạt WARP 1.1.1.1 Native…</string>
+    <string name="warp_native_running">WARP Native đang chạy (%1$s)</string>
+    <string name="warp_native_error">Lỗi WARP: %1$s</string>
+    <string name="manga_reader_pin_preview">Đặt ảnh xem trước (vị trí này)</string>
+    <string name="manga_reader_crop_preview">Cắt ảnh xem trước từ trang này…</string>
+    <string name="manga_batch_place_next_to_source">Đặt ngay cạnh thẻ nguồn</string>
+    <string name="manga_batch_place_next_to_source_hint">Xuất hiện cạnh thẻ gốc kể cả khi nhóm xếp theo Cũ nhất</string>
     <!-- Đổi đầu URL / tên miền -->
     <string name="rewrite_url_menu">Đổi tên miền / đầu URL…</string>
     <string name="rewrite_url_title">Đổi tên miền / đầu URL</string>

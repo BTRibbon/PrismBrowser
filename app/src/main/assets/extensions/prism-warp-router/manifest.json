@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Prism Per-Site WARP Router",
+  "version": "1.0.0",
+  "description": "Routes selected websites through embedded Cloudflare 1.1.1.1 DoH or WARP MASQUE per tab without affecting the device or other tabs.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "prism-warp-router@btr.com",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "proxy",
+    "nativeMessaging",
+    "geckoViewAddons",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

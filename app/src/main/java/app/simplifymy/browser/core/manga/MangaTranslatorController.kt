@@ -44,6 +44,7 @@ class MangaTranslatorController(
     private val client: Client,
     private val settingsRepo: SettingsRepository,
     val pcAiDiscovery: PcAiDiscoveryManager = PcAiDiscoveryManager(scope, customEndpointProvider = { "" }),
+    var proxyProvider: (url: String, referer: String?) -> java.net.Proxy = { _, _ -> java.net.Proxy.NO_PROXY },
 ) {
     val modelManager = OnDeviceMangaModelManager(context)
     val localLlama = LocalLlamaServerManager(context)
@@ -1141,7 +1142,8 @@ class MangaTranslatorController(
 
     private fun fetchBytesDirectWithReferer(imageUrl: String, referer: String?): ByteArray? =
         runCatching {
-            val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+            val proxy = proxyProvider(imageUrl, referer)
+            val conn = (URL(imageUrl).openConnection(proxy) as HttpURLConnection).apply {
                 instanceFollowRedirects = true
                 connectTimeout = 10_000
                 readTimeout = 20_000

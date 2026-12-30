@@ -53,6 +53,8 @@ fun BatchMangaTranslateSheet(
     groups: List<TabGroupSummary>,
     initialTargetLang: MangaTargetLang = MangaTargetLang.Vietnamese,
     liveTranslatedPages: Map<Int, LiveVaultPage> = emptyMap(),
+    sourceGroupId: String? = null,
+    sourceSavedTabId: String? = null,
     onStart: (
         fromPage: Int,
         toPage: Int,
@@ -60,6 +62,7 @@ fun BatchMangaTranslateSheet(
         newGroupName: String?,
         targetLangs: List<MangaTargetLang>,
         saveMode: BatchSaveMode,
+        placeNextToSource: Boolean,
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -88,9 +91,19 @@ fun BatchMangaTranslateSheet(
     var toText by remember(chapterInfo) { mutableStateOf(defaultTo.toString()) }
     var selectedLang by remember(initialTargetLang) { mutableStateOf(initialTargetLang) }
     var includeRomaji by remember { mutableStateOf(false) }
-    var selectedGroupId by remember(groups) { mutableStateOf(groups.firstOrNull()?.group?.id) }
+    var selectedGroupId by remember(groups, sourceGroupId) {
+        mutableStateOf(
+            sourceGroupId?.takeIf { gid -> groups.any { it.group.id == gid } }
+                ?: groups.firstOrNull()?.group?.id,
+        )
+    }
     var creatingNewGroup by remember(groups) { mutableStateOf(groups.isEmpty()) }
     var newGroupName by remember { mutableStateOf("") }
+    var placeNextToSource by remember(sourceGroupId, sourceSavedTabId, selectedGroupId) {
+        mutableStateOf(
+            !sourceSavedTabId.isNullOrBlank() || (sourceGroupId != null && selectedGroupId == sourceGroupId),
+        )
+    }
 
     val targetLangs = remember(selectedLang, includeRomaji) {
         if (selectedLang != MangaTargetLang.Romaji && includeRomaji) {
@@ -137,6 +150,7 @@ fun BatchMangaTranslateSheet(
                     if (creatingNewGroup) newGroupName.trim() else null,
                     targetLangs,
                     saveMode,
+                    !creatingNewGroup && placeNextToSource,
                 )
             }
         },
@@ -395,6 +409,41 @@ fun BatchMangaTranslateSheet(
                     placeholder = stringResource(R.string.manga_batch_new_group_hint),
                     modifier = Modifier.fillMaxWidth(),
                 )
+            } else if (selectedGroupId != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface)
+                        .tactilePress(scaleDown = 0.98f, hapticOnClick = false) {
+                            Haptics.tick(context)
+                            placeNextToSource = !placeNextToSource
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.manga_batch_place_next_to_source),
+                            style = BrowserTheme.type.label,
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.manga_batch_place_next_to_source_hint),
+                            style = BrowserTheme.type.meta,
+                            color = colors.textMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Toggle(
+                        checked = placeNextToSource,
+                        onCheckedChange = { placeNextToSource = it },
+                    )
+                }
             }
         }
     }

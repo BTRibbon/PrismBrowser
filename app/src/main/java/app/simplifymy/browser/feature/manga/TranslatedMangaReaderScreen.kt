@@ -107,7 +107,9 @@ fun TranslatedMangaReaderScreen(
     onControlsVisibleChanged: (Boolean) -> Unit = {},
     onOpenQuickSettings: () -> Unit = {},
     onOpenSourceUrl: (String) -> Unit = {},
-    onBack: () -> Unit,
+    onPinPreviewBitmap: ((Bitmap) -> Unit)? = null,
+    onCropPreviewBitmap: ((Bitmap) -> Unit)? = null,
+    onBack: (exitSnapshot: Bitmap?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -175,8 +177,6 @@ fun TranslatedMangaReaderScreen(
         onDispose { scrollStore.save(scrollKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
     }
 
-    BackHandler(onBack = onBack)
-
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val isWideScreen = configuration.screenWidthDp >= 720
@@ -192,6 +192,55 @@ fun TranslatedMangaReaderScreen(
     }
 
     val pages = meta?.pages.orEmpty()
+
+    suspend fun captureViewportBitmap(maxOutWidthPx: Int = 720): Bitmap? {
+        val info = listState.layoutInfo
+        val visible = info.visibleItemsInfo.filter { it.key is Int }
+        if (pages.isEmpty() || visible.isEmpty()) return null
+        val vpW = info.viewportSize.width.coerceAtLeast(1)
+        val vpH = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+        val snapshotItems = visible.map { Triple(it.key as Int, it.offset, it.size) }
+        val pageByNum = pages.associateBy { it.pageNumber }
+        val curHolding = holdingPage
+        val curShowTransFirst = showTranslatedFirst
+        val curPrimary = primaryLayer
+        val curSecondary = secondaryLayer
+        val startOff = info.viewportStartOffset
+        return withContext(Dispatchers.Default) {
+            val scale = (maxOutWidthPx.toFloat() / vpW.toFloat()).coerceAtMost(1f)
+            val outW = (vpW * scale).toInt().coerceAtLeast(64)
+            val outH = (vpH * scale).toInt().coerceIn(64, 1600)
+            val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(out)
+            canvas.drawColor(android.graphics.Color.rgb(9, 9, 11))
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            for ((pageNum, itemOffset, itemSize) in snapshotItems) {
+                val page = pageByNum[pageNum] ?: continue
+                val showingPrimary = if (curHolding == pageNum) !curShowTransFirst else curShowTransFirst
+                val activeLayer = if (showingPrimary) curPrimary else curSecondary
+                val fileName = page.fileForLayer(activeLayer) ?: page.fileForLayer(curPrimary) ?: page.origFile
+                val file = chapterStore.pageFile(chapterId, fileName)
+                val cacheKey = "${file.absolutePath}@$maxDecodeWidthPx@$storeVersion@${file.lastModified()}"
+                val bmp = bmpCache.get(cacheKey) ?: decodeSampledBitmap(file, maxDecodeWidthPx)?.also {
+                    bmpCache.put(cacheKey, it)
+                } ?: continue
+                val dstTop = (itemOffset - startOff) * scale
+                val dstBottom = (itemOffset + itemSize - startOff) * scale
+                val srcRect: android.graphics.Rect? = null
+                canvas.drawBitmap(bmp, srcRect, android.graphics.RectF(0f, dstTop, outW.toFloat(), dstBottom), paint)
+            }
+            out
+        }
+    }
+
+    val exitWithSnapshot: () -> Unit = {
+        scope.launch {
+            val snap = runCatching { captureViewportBitmap(720) }.getOrNull()
+            onBack(snap)
+        }
+    }
+
+    BackHandler(onBack = exitWithSnapshot)
     val visiblePos by remember(pages) {
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pages.size.coerceAtLeast(1)) }
     }
@@ -345,7 +394,7 @@ fun TranslatedMangaReaderScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.22f, useBackdropBlur = false)
-                            .tactilePress(scaleDown = 0.88f, onClick = onBack),
+                            .tactilePress(scaleDown = 0.88f, onClick = exitWithSnapshot),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -453,6 +502,37 @@ fun TranslatedMangaReaderScreen(
                                     },
                                     icon = BrowserIcons.Folder,
                                 )
+                            }
+                            if (pages.isNotEmpty() && onPinPreviewBitmap != null) {
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_pin_preview),
+                                    onClick = {
+                                        Haptics.tick(context)
+                                        showReaderMenu = false
+                                        scope.launch {
+                                            val snap = captureViewportBitmap(720)
+                                            if (snap != null) onPinPreviewBitmap(snap)
+                                        }
+                                    },
+                                    icon = BrowserIcons.Pin,
+                                )
+                            }
+                            if (pages.isNotEmpty() && onCropPreviewBitmap != null) {
+                                MenuRow(
+                                    label = stringResource(R.string.manga_reader_crop_preview),
+                                    onClick = {
+                                        Haptics.tick(context)
+                                        showReaderMenu = false
+                                        scope.launch {
+                                            val snap = captureViewportBitmap(1080)
+                                            if (snap != null) onCropPreviewBitmap(snap)
+                                        }
+                                    },
+                                    icon = BrowserIcons.Crop,
+                                )
+                            }
+                            if (pages.isNotEmpty()) {
+                                MenuDivider()
                             }
                             if (pages.isNotEmpty()) {
                                 MenuRow(

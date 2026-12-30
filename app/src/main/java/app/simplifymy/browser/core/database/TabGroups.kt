@@ -244,6 +244,64 @@ interface TabGroupDao {
     @Query("UPDATE tab_group_memberships SET position = :position WHERE groupId = :groupId AND savedTabId = :savedTabId")
     suspend fun updateMembershipPosition(groupId: String, savedTabId: String, position: Int)
 
+    @Query("UPDATE tab_group_memberships SET position = position + 1 WHERE groupId = :groupId AND position > :afterPosition")
+    suspend fun shiftPositionsAfter(groupId: String, afterPosition: Int)
+
+    @Query("UPDATE tab_group_memberships SET addedToGroupAt = addedToGroupAt + :deltaMs WHERE groupId = :groupId AND addedToGroupAt > :afterAddedAt")
+    suspend fun shiftAddedAtAfter(groupId: String, afterAddedAt: Long, deltaMs: Long)
+
+    @Query("UPDATE tab_group_memberships SET addedToGroupAt = addedToGroupAt - :deltaMs WHERE groupId = :groupId AND addedToGroupAt < :beforeAddedAt")
+    suspend fun shiftAddedAtBefore(groupId: String, beforeAddedAt: Long, deltaMs: Long)
+
+    @Query("UPDATE tab_group_memberships SET position = :position, addedToGroupAt = :addedAt WHERE groupId = :groupId AND savedTabId = :savedTabId")
+    suspend fun updateMembershipOrder(groupId: String, savedTabId: String, position: Int, addedAt: Long)
+
+    @Transaction
+    suspend fun insertMembershipAdjacentTo(
+        groupId: String,
+        newSavedTabId: String,
+        anchorSavedTabId: String,
+        sortMode: TabGroupSortMode,
+    ) {
+        val members = getTabsInGroup(groupId)
+        val anchor = members.firstOrNull { it.tab.id == anchorSavedTabId }
+        val now = System.currentTimeMillis()
+        if (anchor == null) {
+            insertMembership(TabGroupMembershipEntity(groupId, newSavedTabId, nextMemberPosition(groupId), now))
+            touchGroup(groupId, now)
+            return
+        }
+
+        val targetPos = anchor.position + 1
+        shiftPositionsAfter(groupId, anchor.position)
+
+        val targetAddedAt = if (sortMode == TabGroupSortMode.ADDED_ASC) {
+            val nextAfter = members
+                .filter { it.tab.id != newSavedTabId && it.addedToGroupAt > anchor.addedToGroupAt }
+                .minByOrNull { it.addedToGroupAt }
+            if (nextAfter != null && nextAfter.addedToGroupAt - anchor.addedToGroupAt <= 1L) {
+                shiftAddedAtAfter(groupId, anchor.addedToGroupAt, 1000L)
+            }
+            anchor.addedToGroupAt + 1L
+        } else {
+            val nextBelow = members
+                .filter { it.tab.id != newSavedTabId && it.addedToGroupAt < anchor.addedToGroupAt }
+                .maxByOrNull { it.addedToGroupAt }
+            if (nextBelow != null && anchor.addedToGroupAt - nextBelow.addedToGroupAt <= 1L) {
+                shiftAddedAtBefore(groupId, anchor.addedToGroupAt, 1000L)
+            }
+            anchor.addedToGroupAt - 1L
+        }
+
+        val alreadyIn = members.any { it.tab.id == newSavedTabId }
+        if (alreadyIn) {
+            updateMembershipOrder(groupId, newSavedTabId, targetPos, targetAddedAt)
+        } else {
+            insertMembership(TabGroupMembershipEntity(groupId, newSavedTabId, targetPos, targetAddedAt))
+        }
+        touchGroup(groupId, now)
+    }
+
     @Query(
         """
         UPDATE saved_tabs

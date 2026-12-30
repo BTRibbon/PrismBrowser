@@ -18,6 +18,7 @@ import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.manga.PcAiDiscoveryManager
 import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.media.ImageContextMenuController
+import app.simplifymy.browser.core.network.PerSiteNetworkRouter
 import app.simplifymy.browser.core.previews.PermanentPreviewStore
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.previews.PreviewRateLimitConfig
@@ -231,11 +232,17 @@ class Components(private val context: Context) {
     }
 
     val mangaTranslator by lazy {
-        MangaTranslatorController(context, scope, client, settings, pcAiDiscovery)
+        MangaTranslatorController(context, scope, client, settings, pcAiDiscovery).also { ctrl ->
+            ctrl.proxyProvider = { url, referer -> perSiteNetworkRouter.javaProxyForUrl(url, referer) }
+        }
     }
 
     val imageContextMenu by lazy {
         ImageContextMenuController(context, scope, client, previewStore)
+    }
+
+    val perSiteNetworkRouter by lazy {
+        PerSiteNetworkRouter(context, scope)
     }
 
     val mangaBatchTranslator by lazy {

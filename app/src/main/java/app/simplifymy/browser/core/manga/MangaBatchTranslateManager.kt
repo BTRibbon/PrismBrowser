@@ -41,6 +41,8 @@ data class BatchTranslateRequest(
     val targetLangOverride: MangaTargetLang? = null,
     val targetLangs: List<MangaTargetLang> = emptyList(),
     val saveMode: BatchSaveMode = BatchSaveMode.NORMAL,
+    val placeNextToSource: Boolean = false,
+    val sourceSavedTabId: String? = null,
 )
 
 data class BatchTranslateProgress(
@@ -206,14 +208,24 @@ class MangaBatchTranslateManager(
                 )
 
                 val chapterUrl = TranslatedChapterStore.chapterUrl(chapterId)
-                val savedTab = tabGroupRepository.savePageToGroups(
-                    url = chapterUrl,
-                    title = tabTitle,
-                    liveTabId = null,
-                    selectedGroupIds = setOf(request.targetGroupId),
-                    liveBitmap = null,
-                    pinCurrentView = false,
-                )
+                val savedTab = if (request.placeNextToSource) {
+                    tabGroupRepository.savePageAdjacentToSource(
+                        url = chapterUrl,
+                        title = tabTitle,
+                        targetGroupId = request.targetGroupId,
+                        sourceSavedTabId = request.sourceSavedTabId,
+                        sourceUrl = request.sourceUrl,
+                    )
+                } else {
+                    tabGroupRepository.savePageToGroups(
+                        url = chapterUrl,
+                        title = tabTitle,
+                        liveTabId = null,
+                        selectedGroupIds = setOf(request.targetGroupId),
+                        liveBitmap = null,
+                        pinCurrentView = false,
+                    )
+                }
 
                 var firstCoverSaved = false
                 fun pinCoverIfNeeded(coverBytes: ByteArray) {

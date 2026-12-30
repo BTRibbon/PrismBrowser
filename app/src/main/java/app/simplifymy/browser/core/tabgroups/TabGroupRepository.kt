@@ -169,6 +169,43 @@ class TabGroupRepository(
         return dao.findSavedTabById(saved.id) ?: saved
     }
 
+    /**
+     * Saves a tab into [targetGroupId] positioned IMMEDIATELY adjacent to the source tab
+     * (by explicit [sourceSavedTabId], matching normalized URL, or matching manga series key)
+     * across `ADDED_ASC` (Oldest), `ADDED_DESC` (Newest), and `MANUAL` sort modes.
+     */
+    suspend fun savePageAdjacentToSource(
+        url: String,
+        title: String,
+        targetGroupId: String,
+        sourceSavedTabId: String?,
+        sourceUrl: String?,
+    ): SavedTabEntity {
+        val saved = ensureSavedTab(url, title, null)
+        val groupTabs = dao.getTabsInGroup(targetGroupId)
+        val anchorId = sourceSavedTabId?.takeIf { sid -> groupTabs.any { it.tab.id == sid } }
+            ?: sourceUrl?.takeIf { it.isNotBlank() }?.let { src ->
+                val norm = UrlNormalizer.normalize(src)
+                groupTabs.firstOrNull { it.tab.normalizedUrl == norm }?.tab?.id
+                    ?: run {
+                        val seriesKey = app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(src, src)
+                        if (seriesKey.isNotBlank()) {
+                            groupTabs.firstOrNull {
+                                app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(it.tab.url, it.tab.url) == seriesKey
+                            }?.tab?.id
+                        } else null
+                    }
+            }
+        if (anchorId != null) {
+            val group = dao.getGroup(targetGroupId)
+            val sortMode = TabGroupSortMode.entries.find { it.name == group?.sortMode } ?: TabGroupSortMode.ADDED_DESC
+            dao.insertMembershipAdjacentTo(targetGroupId, saved.id, anchorId, sortMode)
+        } else {
+            dao.setTabGroups(saved.id, setOf(targetGroupId))
+        }
+        return dao.findSavedTabById(saved.id) ?: saved
+    }
+
     suspend fun handleAutoCapturedThumbnail(url: String, liveTabId: String, bitmap: Bitmap) {
         // Always persist live tab preview permanently (so even ungrouped open tabs keep previews across restarts).
         previewStore.saveLivePreview(liveTabId, bitmap)

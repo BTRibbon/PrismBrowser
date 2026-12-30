@@ -199,11 +199,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val batchProgress by context.components.mangaBatchTranslator.progress.collectAsStateWithLifecycle()
     val pendingOpenChapter by context.components.pendingOpenMangaChapterId.collectAsStateWithLifecycle()
     var activeMangaChapterId by remember { mutableStateOf<String?>(null) }
+    var activeMangaSavedTab by remember { mutableStateOf<SavedTabEntity?>(null) }
+    var activeMangaGroupId by remember { mutableStateOf<String?>(null) }
+    var pendingCloseMangaForZoomId by remember { mutableStateOf<Long?>(null) }
     var readerControlsVisible by remember { mutableStateOf(true) }
     var showMangaQuickSheet by remember { mutableStateOf(false) }
     var showSiteDnsPicker by remember { mutableStateOf(false) }
     var dismissedWarpPillHost by remember { mutableStateOf<String?>(null) }
     var batchSheetInfo by remember { mutableStateOf<MangaTranslatorController.ChapterInspectInfo?>(null) }
+    val nativeWarpState by context.components.perSiteNetworkRouter.warpState.collectAsStateWithLifecycle()
+    val probeResults by context.components.perSiteNetworkRouter.probeResults.collectAsStateWithLifecycle()
 
     val activeSiteNetworkMode = remember(state.url, settings.globalDns1111Enabled, settings.siteNetworkRulesJson) {
         SiteDnsWarpManager.applyRuntimeDns(
@@ -443,8 +448,32 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit = openGroupTab@{ group, saved, _, cardRect, liveBmp ->
         val chapterId = TranslatedChapterStore.extractChapterId(saved.url)
         if (chapterId != null) {
+            activeMangaSavedTab = saved
+            activeMangaGroupId = group.id
+            val morphRect = cardRect ?: cardRectsByKey[saved.id]
+            if (morphRect != null) {
+                lastCardRect = morphRect
+                cardRectsByKey[saved.id] = morphRect
+                val cachedBmp = liveBmp?.takeUnless { it.isRecycled }
+                    ?: context.components.previewStore.peekCachedSavedBitmap(saved.previewKey)
+                zoomProgress = 0f
+                suppressOverlayAnim = true
+                val req = TabZoomRequest(
+                    bitmap = cachedBmp,
+                    cardRect = morphRect,
+                    expanding = true,
+                    targetRect = pageBoundsRef[0],
+                    morphKey = saved.id,
+                    resolveCardRect = { cardRectsByKey[saved.id] ?: morphRect },
+                    fallbackTitle = saved.title.ifBlank { "Manga" },
+                    surfaceColor = Color(0xFF09090B),
+                )
+                pendingCloseOverlayForZoomId = req.id
+                zoomRequest = req
+            } else {
+                overlay = Overlay.None
+            }
             activeMangaChapterId = chapterId
-            overlay = Overlay.None
             return@openGroupTab
         }
         if (cardRect != null) {
@@ -1076,29 +1105,6 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 )
             }
 
-            cropTarget?.let { target ->
-                CustomPreviewCropOverlay(
-                    bitmap = target.bitmap,
-                    title = target.title,
-                    onSave = { l, t, r, b ->
-                        val savedId = target.savedTabId
-                        if (savedId != null) {
-                            groupsViewModel.saveCroppedPreview(savedId, target.bitmap, l, t, r, b) { ok ->
-                                notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
-                            }
-                        } else {
-                            groupsViewModel.ensureSavedTab(target.url, target.title, state.selectedTabId) { saved ->
-                                groupsViewModel.saveCroppedPreview(saved.id, target.bitmap, l, t, r, b) { ok ->
-                                    notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
-                                }
-                            }
-                        }
-                        cropTarget = null
-                    },
-                    onCancel = { cropTarget = null },
-                )
-            }
-
             prompt?.let { ExtensionPrompt(it, addons) { text -> notice = Notice(text) } }
             notice?.let { current ->
                 Snackbar(
@@ -1109,29 +1115,6 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 )
             }
             popup?.let { extension -> ExtensionPopup(extension) { addons.closePopup(extension) } }
-            zoomRequest?.let { req ->
-                TabZoomOverlay(
-                    request = req,
-                    onProgressChanged = { p ->
-                        zoomProgress = p
-                        if (req.expanding && p >= 0.85f && pendingCloseOverlayForZoomId == req.id) {
-                            pendingCloseOverlayForZoomId = null
-                            overlay = Overlay.None
-                        }
-                    },
-                    onFinished = {
-                        if (pendingCloseOverlayForZoomId == req.id) {
-                            pendingCloseOverlayForZoomId = null
-                            overlay = Overlay.None
-                        }
-                        if (zoomRequest?.id == req.id) {
-                            zoomRequest = null
-                            zoomProgress = 0f
-                            suppressOverlayAnim = false
-                        }
-                    },
-                )
-            }
             batchSheetInfo?.let { info ->
                 val liveMatches = remember(info) {
                     val sKey = app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(info.pageUrl, info.pageUrl)
@@ -1142,7 +1125,9 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     groups = groups,
                     initialTargetLang = context.components.currentSettings.value.mangaTargetLang,
                     liveTranslatedPages = liveMatches,
-                    onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs, saveMode ->
+                    sourceGroupId = activeGroupContext?.groupId,
+                    sourceSavedTabId = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() },
+                    onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs, saveMode, placeNextToSource ->
                         batchSheetInfo = null
                         val count = if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
                             liveMatches.size.coerceAtLeast(1)
@@ -1162,6 +1147,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     targetGroupName = gName,
                                     targetLangs = targetLangs,
                                     saveMode = saveMode,
+                                    placeNextToSource = placeNextToSource,
+                                    sourceSavedTabId = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() },
                                 ),
                             )
                             notice = Notice(
@@ -1184,6 +1171,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         targetGroupName = created.name,
                                         targetLangs = targetLangs,
                                         saveMode = saveMode,
+                                        placeNextToSource = false,
+                                        sourceSavedTabId = null,
                                     ),
                                 )
                                 notice = Notice(
@@ -1232,6 +1221,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             }
 
             activeMangaChapterId?.let { chId ->
+                val chUrl = TranslatedChapterStore.chapterUrl(chId)
+                val chTitle = remember(chId) { context.components.translatedChapterStore.loadMeta(chId)?.title ?: "Manga" }
                 TranslatedMangaReaderScreen(
                     chapterId = chId,
                     onControlsVisibleChanged = { readerControlsVisible = it },
@@ -1239,23 +1230,125 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     onOpenSourceUrl = { srcUrl ->
                         readerControlsVisible = true
                         activeMangaChapterId = null
+                        activeMangaSavedTab = null
+                        activeMangaGroupId = null
                         overlay = Overlay.None
                         viewModel.open(srcUrl)
                     },
-                    onBack = {
+                    onPinPreviewBitmap = { bmp ->
+                        val savedId = activeMangaSavedTab?.id
+                        if (savedId != null) {
+                            groupsViewModel.pinViewportPreview(savedId, bmp) { ok ->
+                                if (ok) Haptics.success(context)
+                                notice = Notice(if (ok) "Đã ghim ảnh xem trước tại vị trí này" else "Lỗi ghim ảnh")
+                            }
+                        } else {
+                            groupsViewModel.ensureSavedTab(chUrl, chTitle, null) { saved ->
+                                activeMangaSavedTab = saved
+                                groupsViewModel.pinViewportPreview(saved.id, bmp) { ok ->
+                                    if (ok) Haptics.success(context)
+                                    notice = Notice(if (ok) "Đã ghim ảnh xem trước tại vị trí này" else "Lỗi ghim ảnh")
+                                }
+                            }
+                        }
+                    },
+                    onCropPreviewBitmap = { bmp ->
+                        cropTarget = CropTarget(activeMangaSavedTab?.id, chTitle, chUrl, bmp)
+                    },
+                    onBack = { exitBmp ->
                         readerControlsVisible = true
+                        val saved = activeMangaSavedTab
+                        val gid = activeMangaGroupId
+                        val lookupKey = saved?.id
+                        val fallback = lastCardRect ?: Rect(120f, 520f, 540f, 1100f)
+                        val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: fallback
+                        if (gid != null) groupsViewModel.selectGroup(gid)
+                        lastSwitcherModeName = TabSwitcherMode.Groups.name
+                        suppressOverlayAnim = true
+                        val morphBmp = exitBmp?.takeUnless { it.isRecycled }
+                            ?: saved?.let { context.components.previewStore.peekCachedSavedBitmap(it.previewKey) }
+                        if (morphBmp != null) {
+                            zoomProgress = 1f
+                            val req = TabZoomRequest(
+                                bitmap = morphBmp,
+                                cardRect = resolvedRect,
+                                expanding = false,
+                                targetRect = pageBoundsRef[0],
+                                morphKey = lookupKey,
+                                resolveCardRect = { lookupKey?.let { cardRectsByKey[it] } ?: resolvedRect },
+                                fallbackTitle = saved?.title ?: chTitle,
+                                surfaceColor = Color(0xFF09090B),
+                            )
+                            pendingCloseMangaForZoomId = req.id
+                            zoomRequest = req
+                        }
                         activeMangaChapterId = null
+                        activeMangaSavedTab = null
+                        activeMangaGroupId = null
                         overlay = Overlay.Groups
                     },
                 )
             }
 
-            // Dismissible WARP 1.1.1.1 status pill when current site requires WARP and VPN isn't active
+            // CustomPreviewCropOverlay & TabZoomOverlay MUST render AFTER TranslatedMangaReaderScreen
+            // so both cropping and enter/exit zoom morph animations draw cleanly ON TOP!
+            cropTarget?.let { target ->
+                CustomPreviewCropOverlay(
+                    bitmap = target.bitmap,
+                    title = target.title,
+                    onSave = { l, t, r, b ->
+                        val savedId = target.savedTabId
+                        if (savedId != null) {
+                            groupsViewModel.saveCroppedPreview(savedId, target.bitmap, l, t, r, b) { ok ->
+                                notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
+                            }
+                        } else {
+                            groupsViewModel.ensureSavedTab(target.url, target.title, state.selectedTabId) { saved ->
+                                groupsViewModel.saveCroppedPreview(saved.id, target.bitmap, l, t, r, b) { ok ->
+                                    notice = Notice(if (ok) "Đã lưu ảnh cắt tuỳ chỉnh" else "Lỗi cắt ảnh")
+                                }
+                            }
+                        }
+                        cropTarget = null
+                    },
+                    onCancel = { cropTarget = null },
+                )
+            }
+
+            zoomRequest?.let { req ->
+                TabZoomOverlay(
+                    request = req,
+                    onProgressChanged = { p ->
+                        zoomProgress = p
+                        if (req.expanding && p >= 0.85f && pendingCloseOverlayForZoomId == req.id) {
+                            pendingCloseOverlayForZoomId = null
+                            overlay = Overlay.None
+                        }
+                    },
+                    onFinished = {
+                        if (pendingCloseOverlayForZoomId == req.id) {
+                            pendingCloseOverlayForZoomId = null
+                            overlay = Overlay.None
+                        }
+                        if (pendingCloseMangaForZoomId == req.id) {
+                            pendingCloseMangaForZoomId = null
+                        }
+                        if (zoomRequest?.id == req.id) {
+                            zoomRequest = null
+                            zoomProgress = 0f
+                            suppressOverlayAnim = false
+                        }
+                    },
+                )
+            }
+
+            // Live native WARP connecting pill (auto-hides once connected; zero external app required!)
             val curHost = remember(state.url) { SiteDnsWarpManager.normalizeHost(state.url) }
+            val warpBusy = nativeWarpState is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Registering ||
+                nativeWarpState is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Connecting
             val showWarpPill = overlay == Overlay.None && activeMangaChapterId == null &&
-                activeSiteNetworkMode == SiteNetworkMode.Warp1111 &&
-                curHost.isNotEmpty() && dismissedWarpPillHost != curHost &&
-                !SiteDnsWarpManager.isSystemVpnActive(context)
+                (activeSiteNetworkMode == SiteNetworkMode.Warp1111 || activeSiteNetworkMode == SiteNetworkMode.AutoFastest) &&
+                curHost.isNotEmpty() && dismissedWarpPillHost != curHost && warpBusy
             val warpBottomPad = if (settings.toolbarPosition == ToolbarPosition.Bottom) 126.dp else 72.dp
             androidx.compose.animation.AnimatedVisibility(
                 visible = showWarpPill,
@@ -1268,18 +1361,20 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             ) {
                 androidx.compose.foundation.layout.Row(
                     modifier = Modifier
-                        .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.92f, useBackdropBlur = false)
-                        .tactilePress(scaleDown = 0.95f, hapticOnClick = false) {
-                            Haptics.click(context)
-                            SiteDnsWarpManager.launchCloudflareWarp(context)
-                        }
+                        .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.94f, useBackdropBlur = false)
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(BrowserIcons.Secure, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                    Icon(BrowserIcons.Secure, contentDescription = null, tint = BrowserTheme.colors.accent, modifier = Modifier.size(16.dp))
                     Text(
-                        text = stringResource(R.string.warp_not_active_pill),
+                        text = stringResource(
+                            if (nativeWarpState is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Registering) {
+                                R.string.warp_native_registering
+                            } else {
+                                R.string.warp_native_connecting
+                            },
+                        ),
                         style = BrowserTheme.type.meta,
                         color = BrowserTheme.colors.text,
                         maxLines = 1,
@@ -1319,6 +1414,18 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
 
             if (showSiteDnsPicker && state.url.isNotBlank()) {
                 val hostLabel = SiteDnsWarpManager.normalizeHost(state.url)
+                val probeLabel = probeResults[hostLabel]
+                val warpStatusText = when (val ws = nativeWarpState) {
+                    is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Running ->
+                        stringResource(R.string.warp_native_running, ws.transport.label)
+                    is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Registering ->
+                        stringResource(R.string.warp_native_registering)
+                    is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Connecting ->
+                        stringResource(R.string.warp_native_connecting)
+                    is app.simplifymy.browser.core.network.LocalWarpProxyManager.WarpState.Error ->
+                        stringResource(R.string.warp_native_error, ws.message)
+                    else -> null
+                }
                 BrowserDialog(
                     title = stringResource(R.string.site_dns_dialog_title, hostLabel),
                     onDismiss = { showSiteDnsPicker = false },
@@ -1326,13 +1433,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     onConfirm = { showSiteDnsPicker = false },
                 ) {
                     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = buildString {
+                                append(stringResource(R.string.dns_site_isolation_hint))
+                                if (!probeLabel.isNullOrBlank()) append("\n• ").append(probeLabel)
+                                if (!warpStatusText.isNullOrBlank()) append("\n• ").append(warpStatusText)
+                            },
+                            style = BrowserTheme.type.meta,
+                            color = BrowserTheme.colors.textMuted,
+                        )
                         SiteNetworkMode.entries.forEach { mode ->
                             val isSelected = activeSiteNetworkMode == mode
                             androidx.compose.foundation.layout.Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .liquidGlass(
-                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                                         elevated = false,
                                         accentTint = if (isSelected) BrowserTheme.colors.accent else null,
                                         surfaceAlpha = if (isSelected) 0.28f else 0.72f,
@@ -1342,23 +1458,26 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         if (isSelected) Modifier.border(
                                             1.dp,
                                             BrowserTheme.colors.accent.copy(alpha = 0.55f),
-                                            androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                            androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                                         ) else Modifier,
                                     )
                                     .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                                         Haptics.click(context)
                                         val nextJson = SiteDnsWarpManager.withRule(settings.siteNetworkRulesJson, hostLabel, mode)
-                                        scope.launch { context.components.settings.setSiteNetworkRulesJson(nextJson) }
                                         showSiteDnsPicker = false
-                                        if (mode == SiteNetworkMode.Warp1111) {
-                                            dismissedWarpPillHost = null
-                                            if (SiteDnsWarpManager.isWarpAppInstalled(context) &&
-                                                !SiteDnsWarpManager.isSystemVpnActive(context)
-                                            ) {
-                                                SiteDnsWarpManager.launchCloudflareWarp(context)
+                                        dismissedWarpPillHost = null
+                                        scope.launch {
+                                            if (mode != SiteNetworkMode.Default) {
+                                                val (winner, ms) = context.components.perSiteNetworkRouter.ensureModeReady(hostLabel, mode)
+                                                context.components.settings.setSiteNetworkRulesJson(nextJson)
+                                                val extra = if (ms > 0L) " (${ms}ms)" else ""
+                                                notice = Notice("$hostLabel → ${context.getString(winner.labelRes)}$extra")
+                                            } else {
+                                                context.components.settings.setSiteNetworkRulesJson(nextJson)
+                                                notice = Notice("$hostLabel → ${context.getString(mode.labelRes)}")
                                             }
+                                            viewModel.reload()
                                         }
-                                        notice = Notice("$hostLabel → ${context.getString(mode.labelRes)}")
                                     }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1370,6 +1489,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     color = if (isSelected) BrowserTheme.colors.accent else BrowserTheme.colors.text,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                                 )
                                 if (isSelected) {
                                     Text("✓", style = BrowserTheme.type.label, color = BrowserTheme.colors.accent)

@@ -125,6 +125,7 @@ fun BrowserMenu(
                 icon = BrowserIcons.Secure,
                 value = when (siteNetworkMode) {
                     SiteNetworkMode.Default -> null
+                    SiteNetworkMode.AutoFastest -> "AUTO"
                     SiteNetworkMode.Dns1111 -> "1.1.1.1"
                     SiteNetworkMode.Warp1111 -> "WARP"
                 },

@@ -43,6 +43,7 @@ enum class TabStripPosition(@StringRes val labelRes: Int) {
 
 enum class SiteNetworkMode(@StringRes val labelRes: Int) {
     Default(R.string.dns_mode_default),
+    AutoFastest(R.string.dns_mode_auto_fastest),
     Dns1111(R.string.dns_mode_1111),
     Warp1111(R.string.dns_mode_warp),
 }

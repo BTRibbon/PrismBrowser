@@ -426,8 +426,18 @@
     <string name="manga_reader_page_subrange">Page %1$d (%2$d/%3$d)</string>
     <!-- DNS / WARP 1.1.1.1 -->
     <string name="dns_mode_default">Default</string>
-    <string name="dns_mode_1111">DNS 1.1.1.1</string>
-    <string name="dns_mode_warp">WARP 1.1.1.1</string>
+    <string name="dns_mode_auto_fastest">Auto Fastest (DNS → WARP)</string>
+    <string name="dns_mode_1111">DNS 1.1.1.1 (This site only)</string>
+    <string name="dns_mode_warp">WARP 1.1.1.1 Native (This site only)</string>
+    <string name="dns_site_isolation_hint">Isolated per tab — never affects other tabs or the device.</string>
+    <string name="warp_native_connecting">Connecting native WARP 1.1.1.1…</string>
+    <string name="warp_native_registering">Setting up native WARP 1.1.1.1…</string>
+    <string name="warp_native_running">Native WARP active (%1$s)</string>
+    <string name="warp_native_error">WARP error: %1$s</string>
+    <string name="manga_reader_pin_preview">Set preview (this position)</string>
+    <string name="manga_reader_crop_preview">Crop preview from this page…</string>
+    <string name="manga_batch_place_next_to_source">Place next to source tab</string>
+    <string name="manga_batch_place_next_to_source_hint">Appears right beside the source tab even when sorted Oldest first</string>
     <!-- Domain / URL prefix rewrite -->
     <string name="rewrite_url_menu">Change domain / URL prefix…</string>
     <string name="rewrite_url_title">Rewrite domain / URL prefix</string>
