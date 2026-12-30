@@ -95,7 +95,7 @@ fun AddressBar(
     val context = LocalContext.current
     Row(
         modifier = modifier
-            .height(Sizes.dropdown)
+            .height(36.dp)
             .liquidGlass(shape = Radius.pill, elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
             .tactilePress(enabled = !editing, scaleDown = 0.985f) {
                 onEditingChange(true)

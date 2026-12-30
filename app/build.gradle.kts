@@ -20,8 +20,8 @@ android {
         applicationId = "com.btr.prismbrowser"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 13
-        versionName = "2.3.3"
+        versionCode = 14
+        versionName = "2.4.0"
     }
 
     splits {

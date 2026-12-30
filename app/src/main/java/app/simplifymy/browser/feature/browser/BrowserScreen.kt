@@ -1,6 +1,9 @@
 package app.simplifymy.browser.feature.browser
 
 import android.graphics.Bitmap
+import android.os.Build
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,12 +38,15 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,10 +58,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -73,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.simplifymy.browser.R
@@ -104,8 +115,11 @@ import app.simplifymy.browser.feature.tabgroups.QuickSaveGroupSheet
 import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.feature.tabs.TabSwitcherMode
 import app.simplifymy.browser.feature.tabs.TabSwitcherScreen
+import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.Snackbar
+import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
@@ -252,6 +266,15 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     var returnOverlayAfterSettings by remember { mutableStateOf(Overlay.None) }
     var uiRestoreDone by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
+    var manualImmersive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(overlay, state.speedDial) {
+        if (overlay != Overlay.None || state.speedDial) manualImmersive = false
+    }
+    BackHandler(enabled = manualImmersive && overlay == Overlay.None) {
+        Haptics.tick(context)
+        manualImmersive = false
+    }
 
     // Restore open group ID when cold-starting back into Groups overlay before persisting updates
     LaunchedEffect(Unit) {
@@ -550,6 +573,10 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         forward = viewModel::goForward,
         savePage = viewModel::savePage,
         mobileView = viewModel::setMobileView,
+        toggleImmersive = {
+            Haptics.click(context)
+            manualImmersive = !manualImmersive
+        },
         toggleBookmark = viewModel::toggleBookmark,
         share = { context.share(state.url) },
         reload = viewModel::reload,
@@ -589,7 +616,11 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     ) {
         val bgNow = BrowserTheme.colors.background
         SideEffect { currentBgColor = bgNow }
-        SystemBars()
+        SystemBars(
+            hideStatusBar = overlay == Overlay.None && (settings.hideStatusBar || manualImmersive),
+            hideNavBar = overlay == Overlay.None && manualImmersive,
+            webFullScreen = state.fullScreen,
+        )
         Box(Modifier.fillMaxSize()) {
             if (renderQueue.isNotEmpty()) {
                 OffscreenPreviewRenderer(queue = renderQueue)
@@ -600,6 +631,9 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 tabStripPosition = settings.tabStripPosition,
                 bottomNavBar = settings.bottomNavBar,
                 hideOnScroll = settings.hideToolbarOnScroll,
+                hideStatusBar = settings.hideStatusBar,
+                immersiveMode = manualImmersive,
+                onExitImmersive = { manualImmersive = false },
                 adBlockEnabled = settings.adBlockEnabled,
                 blockedCount = blockedCount,
                 progress = { progress.value },
@@ -981,12 +1015,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowserChrome(
     state: BrowserUiState,
     tabStripPosition: TabStripPosition,
     bottomNavBar: Boolean,
     hideOnScroll: Boolean,
+    hideStatusBar: Boolean,
+    immersiveMode: Boolean,
+    onExitImmersive: () -> Unit,
     adBlockEnabled: Boolean,
     blockedCount: Int,
     progress: () -> Float,
@@ -1013,19 +1051,21 @@ private fun BrowserChrome(
     val top = state.position == ToolbarPosition.Top
     val stripTop = tabStripPosition == TabStripPosition.Top
     val stripBottom = tabStripPosition == TabStripPosition.Bottom
+    val effectiveFullScreen = state.fullScreen || immersiveMode
+    val effectiveHideStatusBar = effectiveFullScreen || hideStatusBar
     var editing by remember { mutableStateOf(false) }
     val completion = viewModel.completion.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     LaunchedEffect(editing) { if (!editing) viewModel.setQuery("") }
 
     // Wire real scroll tracking for Hide Toolbar on Scroll
-    val activeScrollHide = hideOnScroll && !state.speedDial && !editing && !state.fullScreen && state.pageError == null
+    val activeScrollHide = hideOnScroll && !state.speedDial && !editing && !effectiveFullScreen && state.pageError == null
     LaunchedEffect(activeScrollHide, state.url) {
         pageView.scrollHideEnabled = activeScrollHide
         pageView.resetVisible()
     }
     val scrolledHidden by pageView.toolbarHidden.collectAsStateWithLifecycle()
-    val targetVisible = if (state.fullScreen) 0f else if (activeScrollHide && scrolledHidden) 0f else 1f
+    val targetVisible = if (effectiveFullScreen) 0f else if (activeScrollHide && scrolledHidden) 0f else 1f
     val visibleFraction by animateFloatAsState(
         targetValue = targetVisible,
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 440f),
@@ -1042,7 +1082,7 @@ private fun BrowserChrome(
             onQuickSave = onQuickSave,
             savedGroupCount = savedGroupCount,
             onTabs = onTabs,
-            menu = { BrowserMenu(state, adBlockEnabled, blockedCount, extensionActions, menuActions) },
+            menu = { BrowserMenu(state, adBlockEnabled, blockedCount, extensionActions, menuActions, immersiveMode = immersiveMode) },
             splitNavBar = bottomNavBar,
             editing = editing,
             onEditingChange = { editing = it },
@@ -1069,22 +1109,33 @@ private fun BrowserChrome(
     val lastClipRef = remember { IntArray(1) { Int.MIN_VALUE } }
     var measuredTopChromePx by remember { mutableIntStateOf(0) }
     var measuredBottomChromePx by remember { mutableIntStateOf(0) }
-    val effectiveTopChromePx = if (!state.fullScreen && hasTopChrome) measuredTopChromePx else 0
-    val effectiveBottomChromePx = if (!state.fullScreen && hasBottomChrome) measuredBottomChromePx else 0
+    var safeBoxHeightPx by remember { mutableIntStateOf(0) }
+    val effectiveTopChromePx = if (!effectiveFullScreen && hasTopChrome) measuredTopChromePx else 0
+    val effectiveBottomChromePx = if (!effectiveFullScreen && hasBottomChrome) measuredBottomChromePx else 0
     val totalDynamicMaxHeightPx = effectiveTopChromePx + effectiveBottomChromePx
     val topOffsetPx = (effectiveTopChromePx * visibleFraction).roundToInt()
     val bottomOffsetPx = (effectiveBottomChromePx * visibleFraction).roundToInt()
     val topChromeDp = with(density) { effectiveTopChromePx.toDp() }
     val bottomChromeDp = with(density) { effectiveBottomChromePx.toDp() }
+    val latestClip by rememberUpdatedState(-(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0))
 
-    LaunchedEffect(totalDynamicMaxHeightPx) {
-        engineView.setDynamicToolbarMaxHeight(totalDynamicMaxHeightPx)
-        // GeckoView.Display.setDynamicToolbarMaxHeight internally resets vertical clipping to 0.
-        lastClipRef[0] = 0
-        val currentClip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
-        if (currentClip != 0) {
-            lastClipRef[0] = currentClip
-            engineView.setVerticalClipping(currentClip)
+    LaunchedEffect(totalDynamicMaxHeightPx, safeBoxHeightPx, effectiveFullScreen) {
+        fun syncGeckoToolbar() {
+            engineView.setDynamicToolbarMaxHeight(totalDynamicMaxHeightPx)
+            // GeckoView.Display.setDynamicToolbarMaxHeight internally resets vertical clipping to 0.
+            lastClipRef[0] = 0
+            val c = latestClip
+            if (c != 0) {
+                lastClipRef[0] = c
+                engineView.setVerticalClipping(c)
+            }
+        }
+        syncGeckoToolbar()
+        withFrameNanos { }
+        syncGeckoToolbar()
+        if (!effectiveFullScreen && totalDynamicMaxHeightPx > 0) {
+            kotlinx.coroutines.delay(180)
+            syncGeckoToolbar()
         }
     }
 
@@ -1111,6 +1162,11 @@ private fun BrowserChrome(
 
     val bg = BrowserTheme.colors.background
     val hairline = BrowserTheme.colors.hairline
+    val contentInsets = when {
+        effectiveFullScreen -> WindowInsets(0, 0, 0, 0)
+        hideStatusBar -> WindowInsets.navigationBars.union(WindowInsets.imeAnimationTarget)
+        else -> ChromeInsets
+    }
     // Safari / Firefox Fenix Dynamic Toolbar: webpage strictly avoids status bar & visible chrome,
     // and smoothly expands on scroll via GeckoView vertical clipping (zero DOM reflow).
     Box(
@@ -1121,11 +1177,13 @@ private fun BrowserChrome(
         Box(
             Modifier
                 .fillMaxSize()
-                .then(if (state.fullScreen) Modifier else Modifier.windowInsetsPadding(ChromeInsets))
+                .windowInsetsPadding(contentInsets)
                 .clipToBounds()
                 .onGloballyPositioned {
                     val bounds = it.boundsInRoot()
                     safeBoundsRef[0] = bounds
+                    val h = bounds.height.roundToInt()
+                    if (h > 0 && h != safeBoxHeightPx) safeBoxHeightPx = h
                     val adjTop = bounds.top + topOffsetPx
                     val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
                     onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
@@ -1136,7 +1194,7 @@ private fun BrowserChrome(
             AndroidView(
                 factory = { pageView },
                 update = {
-                    it.isEnabled = !state.fullScreen
+                    it.isEnabled = !effectiveFullScreen && !scrolledHidden
                     it.setColorSchemeColors(spinner)
                     it.setProgressBackgroundColorSchemeColor(spinnerBackground)
                 },
@@ -1184,8 +1242,7 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = -(1f - visibleFraction) * measuredTopChromePx.coerceAtLeast(1)
                         }
-                        .background(bg)
-                        .padding(top = 2.dp),
+                        .background(bg),
                 ) {
                     if (stripTop) strip()
                     if (top) toolbar()
@@ -1202,8 +1259,7 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = (1f - visibleFraction) * measuredBottomChromePx.coerceAtLeast(1)
                         }
-                        .background(bg)
-                        .padding(bottom = 2.dp),
+                        .background(bg),
                 ) {
                     Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline))
                     if (!top) toolbar()
@@ -1227,6 +1283,7 @@ private fun BrowserChrome(
                                     extensionActions = extensionActions,
                                     actions = menuActions,
                                     icon = app.simplifymy.browser.ui.component.BrowserIcons.Menu,
+                                    immersiveMode = immersiveMode,
                                 )
                             },
                         )
@@ -1236,7 +1293,7 @@ private fun BrowserChrome(
         }
         // Opaque system bar guards: GeckoView's SurfaceView punches through Compose clipToBounds()
         // when translated down by topOffsetPx, so these scrims keep status/nav bars 100% clean.
-        if (!state.fullScreen) {
+        if (!effectiveHideStatusBar) {
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -1244,6 +1301,8 @@ private fun BrowserChrome(
                     .windowInsetsTopHeight(WindowInsets.statusBars)
                     .background(bg),
             )
+        }
+        if (!effectiveFullScreen) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -1252,18 +1311,62 @@ private fun BrowserChrome(
                     .background(bg),
             )
         }
+        if (immersiveMode && !state.fullScreen) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 64.dp)
+                    .alpha(0.62f)
+                    .size(34.dp)
+                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.72f, useBackdropBlur = false)
+                    .tactilePress(scaleDown = 0.86f, onClick = onExitImmersive),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = BrowserIcons.FullscreenExit,
+                    contentDescription = stringResource(R.string.action_exit_fullscreen),
+                    tint = BrowserTheme.colors.text,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun SystemBars() {
+private fun SystemBars(
+    hideStatusBar: Boolean,
+    hideNavBar: Boolean,
+    webFullScreen: Boolean,
+) {
     val view = LocalView.current
     val light = BrowserTheme.colors.isLight
     val window = LocalActivity.current?.window ?: return
     SideEffect {
-        WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = light
-            isAppearanceLightNavigationBars = light
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = light
+        controller.isAppearanceLightNavigationBars = light
+        if (!webFullScreen) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (hideStatusBar) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+            if (hideNavBar) {
+                controller.hide(WindowInsetsCompat.Type.navigationBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = if (hideStatusBar || hideNavBar) {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    } else {
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    }
+                }
+            }
         }
     }
 }

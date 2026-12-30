@@ -312,4 +312,8 @@
     <string name="setting_scroll_feedback">Rung &amp; âm thanh khi cuộn</string>
     <string name="setting_scroll_feedback_hint">Mặc định tắt — kéo thanh cuộn bên phải vẫn có rung nhẹ</string>
     <string name="search_in_group">Tìm trong %1$s…</string>
+    <string name="setting_hide_status_bar">Ẩn thanh trạng thái</string>
+    <string name="setting_hide_status_bar_hint">Mở rộng web sát mép trên khi duyệt (vuốt mép trên để xem giờ)</string>
+    <string name="menu_fullscreen">Toàn màn hình</string>
+    <string name="action_exit_fullscreen">Thoát toàn màn hình</string>
 </resources>

@@ -312,4 +312,8 @@
     <string name="setting_scroll_feedback">Scroll haptics &amp; SFX</string>
     <string name="setting_scroll_feedback_hint">Subtle tick feedback while scrolling lists (scrollbar drag stays tactile)</string>
     <string name="search_in_group">Search in %1$s…</string>
+    <string name="setting_hide_status_bar">Hide status bar</string>
+    <string name="setting_hide_status_bar_hint">Reclaim top status bar area while browsing (swipe top edge to peek)</string>
+    <string name="menu_fullscreen">Full screen</string>
+    <string name="action_exit_fullscreen">Exit full screen</string>
 </resources>

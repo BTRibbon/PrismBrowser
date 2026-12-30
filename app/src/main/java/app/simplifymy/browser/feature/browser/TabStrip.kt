@@ -62,7 +62,7 @@ fun TabStrip(
     }
     Row(
         modifier = modifier
-            .padding(horizontal = Space.base, vertical = 2.dp),
+            .padding(start = Space.base, end = Space.base, top = 2.dp, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -70,7 +70,7 @@ fun TabStrip(
             val gColor = Color(activeGroup.groupColorArgb)
             Row(
                 modifier = Modifier
-                    .height(34.dp)
+                    .height(28.dp)
                     .widthIn(max = 132.dp)
                     .liquidGlass(shape = Radius.pill, elevated = false, accentTint = gColor, surfaceAlpha = 0.78f)
                     .tactilePress(scaleDown = 0.92f, onClick = onOpenActiveGroup)
@@ -105,7 +105,7 @@ fun TabStrip(
         }
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(28.dp)
                 .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.68f)
                 .tactilePress(scaleDown = 0.88f, onClick = onNewTab),
             contentAlignment = Alignment.Center,
@@ -130,11 +130,11 @@ fun tabTitle(tab: TabItem): String = when {
 @Composable
 private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(17.dp)
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .width(156.dp)
-            .height(34.dp)
+            .height(28.dp)
             .liquidGlass(
                 shape = shape,
                 elevated = selected,
@@ -159,10 +159,10 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
             contentDescription = stringResource(R.string.action_close_tab),
             tint = colors.text.copy(alpha = if (selected) 0.90f else 0.58f),
             modifier = Modifier
-                .size(30.dp)
+                .size(26.dp)
                 .clip(shape)
                 .tactilePress(scaleDown = 0.82f, onClick = onClose)
-                .padding(8.dp),
+                .padding(6.dp),
         )
     }
 }

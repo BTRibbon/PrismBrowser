@@ -218,6 +218,12 @@ fun SettingsContent(
                     hint = stringResource(R.string.setting_hide_toolbar_hint),
                 )
                 ToggleSetting(
+                    stringResource(R.string.setting_hide_status_bar),
+                    settings.hideStatusBar,
+                    { update { setHideStatusBar(it) } },
+                    hint = stringResource(R.string.setting_hide_status_bar_hint),
+                )
+                ToggleSetting(
                     stringResource(R.string.setting_restore_tabs),
                     settings.restoreTabs,
                     { update { setRestoreTabs(it) } },

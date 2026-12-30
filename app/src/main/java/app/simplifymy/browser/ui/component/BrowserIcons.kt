@@ -76,6 +76,8 @@ object BrowserIcons {
     val Photo = icon("M3 5a1.5 1.5 0 0 1 1.5-1.5h11A1.5 1.5 0 0 1 17 5v10a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15zM7 8.2a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4M4 14.5l3.5-3.5l3 3l2.5-2.5l3 3")
     val Pause = icon("M6.5 4.5v11M13.5 4.5v11")
     val Play = icon("M6 4.5l10 5.5l-10 5.5z")
+    val Fullscreen = icon("M3.5 7.5V3.5h4M16.5 7.5V3.5h-4M3.5 12.5v4h4M16.5 12.5v4h-4")
+    val FullscreenExit = icon("M7.5 3.5v4h-4M12.5 3.5v4h4M7.5 16.5v-4h-4M12.5 16.5v-4h4")
     val More = icon(
         "M10 2.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8" +
             "M10 8.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8" +

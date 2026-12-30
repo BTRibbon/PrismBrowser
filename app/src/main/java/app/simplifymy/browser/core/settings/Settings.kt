@@ -59,6 +59,7 @@ data class BrowserSettings(
     val mobileView: Boolean = true,
     val showTabStrip: Boolean = true,
     val hideToolbarOnScroll: Boolean = true,
+    val hideStatusBar: Boolean = false,
     val restoreTabs: Boolean = true,
     val searchSuggestions: Boolean = true,
     val adBlockEnabled: Boolean = true,
@@ -92,6 +93,7 @@ private object Keys {
     val mobileView = booleanPreferencesKey("mobile_view")
     val showTabStrip = booleanPreferencesKey("show_tab_strip")
     val hideToolbarOnScroll = booleanPreferencesKey("hide_toolbar_on_scroll")
+    val hideStatusBar = booleanPreferencesKey("hide_status_bar")
     val restoreTabs = booleanPreferencesKey("restore_tabs")
     val searchSuggestions = booleanPreferencesKey("search_suggestions")
     val adBlockEnabled = booleanPreferencesKey("ad_block_enabled")
@@ -140,6 +142,7 @@ class SettingsRepository(private val context: Context) {
             mobileView = p[Keys.mobileView] ?: defaults.mobileView,
             showTabStrip = stripPos != TabStripPosition.Hidden,
             hideToolbarOnScroll = p[Keys.hideToolbarOnScroll] ?: defaults.hideToolbarOnScroll,
+            hideStatusBar = p[Keys.hideStatusBar] ?: defaults.hideStatusBar,
             restoreTabs = p[Keys.restoreTabs] ?: defaults.restoreTabs,
             searchSuggestions = p[Keys.searchSuggestions] ?: defaults.searchSuggestions,
             adBlockEnabled = p[Keys.adBlockEnabled] ?: defaults.adBlockEnabled,
@@ -194,6 +197,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMobileView(value: Boolean) = put(Keys.mobileView, value)
     suspend fun setShowTabStrip(value: Boolean) = setTabStripPosition(if (value) TabStripPosition.Top else TabStripPosition.Hidden)
     suspend fun setHideToolbarOnScroll(value: Boolean) = put(Keys.hideToolbarOnScroll, value)
+    suspend fun setHideStatusBar(value: Boolean) = put(Keys.hideStatusBar, value)
     suspend fun setRestoreTabs(value: Boolean) = put(Keys.restoreTabs, value)
     suspend fun setSearchSuggestions(value: Boolean) = put(Keys.searchSuggestions, value)
     suspend fun setAdBlockEnabled(value: Boolean) = put(Keys.adBlockEnabled, value)

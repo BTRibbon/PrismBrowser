@@ -68,13 +68,13 @@ fun BottomNavBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 3.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .liquidGlass(shape = RoundedCornerShape(27.dp), elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
+                .height(44.dp)
+                .liquidGlass(shape = RoundedCornerShape(22.dp), elevated = true, surfaceAlpha = 0.91f, useBackdropBlur = false)
                 .padding(horizontal = Space.base),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,

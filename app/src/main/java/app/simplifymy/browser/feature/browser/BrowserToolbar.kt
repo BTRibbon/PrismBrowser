@@ -67,12 +67,11 @@ fun BrowserToolbar(
     val canSave = state.url.isNotEmpty() && !state.private
 
     // Transparent container so floating Liquid Glass AddressBar pill floats directly over webpage content!
-    Column(modifier) {
-        if (!top) ProgressLine(progress)
+    Box(modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = Space.base, vertical = 6.dp),
+                .padding(horizontal = Space.base, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AddressBar(
@@ -121,7 +120,10 @@ fun BrowserToolbar(
                 menu()
             }
         }
-        if (top) ProgressLine(progress)
+        ProgressLine(
+            progress = progress,
+            modifier = Modifier.align(if (top) Alignment.BottomCenter else Alignment.TopCenter),
+        )
     }
 }
 
@@ -137,7 +139,7 @@ private fun QuickSaveButton(
     val active = savedGroupCount > 0
     Box(
         modifier = Modifier
-            .size(if (compact) 34.dp else Space.hitTarget)
+            .size(if (compact) 32.dp else Space.hitTarget)
             .clip(Radius.pill)
             .tactilePress(enabled = enabled, scaleDown = 0.84f, cue = FeedbackCue.WARM_CLICK, onClick = onClick)
             .semantics { contentDescription = "Save to Tab Groups" },
@@ -201,12 +203,12 @@ private fun TabCounter(count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ProgressLine(progress: () -> Float) {
+private fun ProgressLine(progress: () -> Float, modifier: Modifier = Modifier) {
     val target = progress()
     val fraction by animateFloatAsState(target, enterTween(Motion.STATE), label = "progress")
     val track = BrowserTheme.colors.hairline
     val accent = BrowserTheme.colors.accent
-    Canvas(Modifier.fillMaxWidth().height(2.dp)) {
+    Canvas(modifier.fillMaxWidth().height(2.dp)) {
         if (target > 0f) drawRect(track)
         drawRect(accent, size = size.copy(width = size.width * fraction))
     }

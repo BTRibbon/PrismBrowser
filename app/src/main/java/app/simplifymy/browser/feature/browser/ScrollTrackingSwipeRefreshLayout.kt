@@ -24,14 +24,16 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
     private val _toolbarHidden = MutableStateFlow(false)
     val toolbarHidden: StateFlow<Boolean> = _toolbarHidden.asStateFlow()
 
-    private val hideThresholdPx = 24f * resources.displayMetrics.density
-    private val showThresholdPx = 16f * resources.displayMetrics.density
+    private val hideThresholdPx = 16f * resources.displayMetrics.density
+    private val showThresholdPx = 24f * resources.displayMetrics.density
     private var lastY = 0f
     private var accumulatedDy = 0f
     private var tracking = false
+    private var lastDirectionDown = false
 
     fun resetVisible() {
         accumulatedDy = 0f
+        lastDirectionDown = false
         _toolbarHidden.value = false
     }
 
@@ -41,6 +43,7 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
                 MotionEvent.ACTION_DOWN -> {
                     lastY = ev.rawY
                     accumulatedDy = 0f
+                    lastDirectionDown = false
                     tracking = true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -54,9 +57,11 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
                         accumulatedDy += dy
 
                         if (accumulatedDy < -hideThresholdPx && abs(accumulatedDy) > hideThresholdPx) {
+                            lastDirectionDown = true
                             if (!_toolbarHidden.value) _toolbarHidden.value = true
                             accumulatedDy = 0f
                         } else if (accumulatedDy > showThresholdPx) {
+                            lastDirectionDown = false
                             if (_toolbarHidden.value) _toolbarHidden.value = false
                             accumulatedDy = 0f
                         }
@@ -69,7 +74,7 @@ class ScrollTrackingSwipeRefreshLayout(context: Context) : SwipeRefreshLayout(co
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     tracking = false
                     accumulatedDy = 0f
-                    if (!canScrollUpProvider() && _toolbarHidden.value) {
+                    if (!canScrollUpProvider() && _toolbarHidden.value && !lastDirectionDown) {
                         _toolbarHidden.value = false
                     }
                 }

@@ -41,6 +41,7 @@ class MenuActions(
     val forward: () -> Unit,
     val savePage: () -> Unit,
     val mobileView: (Boolean) -> Unit,
+    val toggleImmersive: () -> Unit = {},
     val toggleBookmark: () -> Unit,
     val share: () -> Unit,
     val reload: () -> Unit,
@@ -55,6 +56,7 @@ fun BrowserMenu(
     extensionActions: () -> List<ExtensionAction>,
     actions: MenuActions,
     icon: androidx.compose.ui.graphics.vector.ImageVector = BrowserIcons.More,
+    immersiveMode: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     val run = { action: () -> Unit -> { open = false; action() } }
@@ -84,6 +86,13 @@ fun BrowserMenu(
                 icon = if (state.desktopMode) BrowserIcons.Desktop else BrowserIcons.Mobile,
                 enabled = page,
                 checked = !state.desktopMode,
+            )
+            MenuRow(
+                stringResource(R.string.menu_fullscreen),
+                run(actions.toggleImmersive),
+                icon = BrowserIcons.Fullscreen,
+                enabled = page,
+                checked = immersiveMode,
             )
             MenuDivider()
             MenuRow(stringResource(R.string.tab_groups_title), run { actions.open(Overlay.Groups) }, icon = BrowserIcons.Folder)
