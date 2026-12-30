@@ -404,14 +404,12 @@ fun SettingsContent(
                             { update { setMangaTargetLang(it) } },
                         ) { stringResource(it.labelRes) }
                     }
-                    PickerSetting(stringResource(R.string.setting_manga_engine)) {
-                        DropdownSetting(
-                            label = stringResource(R.string.setting_manga_engine_mode),
-                            options = MangaEngineMode.entries,
-                            selected = settings.mangaEngineMode,
-                            onSelect = { update { setMangaEngineMode(it) } },
-                        ) { stringResource(it.labelRes) }
-                    }
+                    DropdownSetting(
+                        label = stringResource(R.string.setting_manga_engine_mode),
+                        options = MangaEngineMode.entries,
+                        selected = settings.mangaEngineMode,
+                        onSelect = { update { setMangaEngineMode(it) } },
+                    ) { stringResource(it.labelRes) }
                     DropdownSetting(
                         label = stringResource(R.string.setting_manga_ondevice_model),
                         options = MangaOnDeviceModel.entries,
@@ -419,15 +417,19 @@ fun SettingsContent(
                         onSelect = { update { setMangaOnDeviceModel(it) } },
                         hint = stringResource(R.string.setting_manga_ondevice_hint),
                     ) { "${stringResource(it.labelRes)} (${it.approxSizeGb})" }
-                    ToggleSetting(
-                        stringResource(R.string.setting_manga_ondevice_vision),
-                        settings.mangaOnDeviceVision,
-                        { update { setMangaOnDeviceVision(it) } },
-                        hint = stringResource(R.string.setting_manga_ondevice_vision_hint),
-                    )
+                    if (settings.mangaOnDeviceModel != MangaOnDeviceModel.Gemma4_E2B_Uncensored) {
+                        ToggleSetting(
+                            stringResource(R.string.setting_manga_ondevice_vision),
+                            settings.mangaOnDeviceVision,
+                            { update { setMangaOnDeviceVision(it) } },
+                            hint = stringResource(R.string.setting_manga_ondevice_vision_hint),
+                        )
+                    }
+                    val needsMmproj = settings.mangaOnDeviceVision &&
+                        settings.mangaOnDeviceModel != MangaOnDeviceModel.Gemma4_E2B_Uncensored
                     val statusValue = when {
                         mangaDownload.isDownloading -> "${mangaDownload.percent}%"
-                        mangaOnDeviceReady && (!settings.mangaOnDeviceVision || mangaMmprojReady) ->
+                        mangaOnDeviceReady && (!needsMmproj || mangaMmprojReady) ->
                             stringResource(R.string.manga_ondevice_ready, mangaModelsSizeMb)
                         mangaOcrReady -> stringResource(R.string.manga_ondevice_missing_llm)
                         else -> stringResource(R.string.manga_ondevice_not_downloaded)
@@ -446,7 +448,7 @@ fun SettingsContent(
                         onClick = {
                             if (mangaDownload.isDownloading) {
                                 onCancelMangaDownload()
-                            } else if (!mangaOnDeviceReady || (settings.mangaOnDeviceVision && !mangaMmprojReady)) {
+                            } else if (!mangaOnDeviceReady || (needsMmproj && !mangaMmprojReady)) {
                                 onDownloadMangaModels()
                             }
                         },

@@ -69,8 +69,9 @@ class MangaCleanerAndTypesetter(private val context: Context) {
                     if (interior != null) {
                         interiors[c.id] = interior
                         cleanFloodFilledBubble(pixels, w, h, c, interior)
+                    } else {
+                        cleanUniformBubbleCluster(pixels, w, h, c)
                     }
-                    cleanUniformBubbleCluster(pixels, w, h, c)
                 }
                 BackgroundStyle.ON_ARTWORK -> {
                     cleanOnArtworkCluster(pixels, w, h, c, segMask)
@@ -91,7 +92,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         // Phase 3: Render scanlation-grade lettering
         val canvas = Canvas(out)
         for (p in prepared) {
-            drawPreparedBubble(canvas, p)
+            drawPreparedBubble(canvas, p, pixels, w, h)
         }
         return out
     }
@@ -280,8 +281,8 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val rRight = roi.left + (insR + 1) * step
         val rTop = roi.top + yA * step
         val rBottom = roi.top + (yB + 1) * step
-        val padX = ((rRight - rLeft) * 0.06f).coerceIn(4f, 16f)
-        val padY = ((rBottom - rTop) * 0.06f).coerceIn(4f, 14f)
+        val padX = ((rRight - rLeft) * 0.10f).coerceIn(8f, 20f)
+        val padY = ((rBottom - rTop) * 0.08f).coerceIn(6f, 16f)
         val inscribed = RectF(
             rLeft + padX,
             rTop + padY,
@@ -333,7 +334,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val boxes = cluster.eraseBoxes.ifEmpty { cluster.lineBoxes.ifEmpty { listOf(cluster.box) } }
 
         for (rawBox in boxes) {
-            val b = rawBox.expanded(8, w, h)
+            val b = rawBox.expanded(4, w, h)
             val bw = b.width
             val bh = b.height
             if (bw <= 0 || bh <= 0) continue
@@ -646,24 +647,37 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         val bottom = (box.bottom + pad).coerceAtMost(h)
 
         if (box.height > box.width * 1.15f) {
-            val targetMaxW = min((box.height * 1.05f).roundToInt(), (w * 0.44f).roundToInt())
+            val targetMaxW = min((box.height * 0.85f).roundToInt(), (w * 0.34f).roundToInt())
             val maxExpandEach = ((targetMaxW - (right - left)) / 2).coerceAtLeast(0)
             val probeYs = intArrayOf(
-                (top + (bottom - top) * 0.30f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.12f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.25f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.38f).toInt().coerceIn(0, h - 1),
                 ((top + bottom) / 2).coerceIn(0, h - 1),
-                (top + (bottom - top) * 0.70f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.62f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.75f).toInt().coerceIn(0, h - 1),
+                (top + (bottom - top) * 0.88f).toInt().coerceIn(0, h - 1),
             )
             val bg = cluster.bgColorArgb
+            val bgLuma = argbLuma(bg)
             var expandL = 0
             while (expandL < maxExpandEach && left - expandL - 6 >= 0) {
                 val px = left - expandL - 6
-                if (probeYs.any { py -> colorDistanceRgb(pixels[py * w + px], bg) > 40f }) break
+                if (probeYs.any { py ->
+                        val c = pixels[py * w + px]
+                        colorDistanceRgb(c, bg) > 34f || abs(argbLuma(c) - bgLuma) > 32f
+                    }
+                ) break
                 expandL += 2
             }
             var expandR = 0
             while (expandR < maxExpandEach && right + expandR + 6 < w) {
                 val px = right + expandR + 6
-                if (probeYs.any { py -> colorDistanceRgb(pixels[py * w + px], bg) > 40f }) break
+                if (probeYs.any { py ->
+                        val c = pixels[py * w + px]
+                        colorDistanceRgb(c, bg) > 34f || abs(argbLuma(c) - bgLuma) > 32f
+                    }
+                ) break
                 expandR += 2
             }
             left -= expandL
@@ -674,30 +688,32 @@ class MangaCleanerAndTypesetter(private val context: Context) {
 
     private fun resolveRectOverlaps(bubbles: MutableList<PreparedBubble>, pageW: Float, pageH: Float) {
         if (bubbles.size <= 1) return
-        bubbles.sortBy { it.rect.top }
-        for (i in bubbles.indices) {
-            for (j in i + 1 until bubbles.size) {
-                val a = bubbles[i].rect
-                val b = bubbles[j].rect
-                if (a.intersects(b.left, b.top, b.right, b.bottom)) {
-                    val overlapY = min(a.bottom, b.bottom) - max(a.top, b.top)
-                    val overlapX = min(a.right, b.right) - max(a.left, b.left)
-                    if (overlapX > 6f && overlapY > 6f && overlapX < overlapY * 1.8f) {
-                        val shift = overlapX * 0.52f + 2f
-                        if (a.centerX() <= b.centerX()) {
-                            a.offset(-shift, 0f)
-                            b.offset(shift, 0f)
-                        } else {
-                            a.offset(shift, 0f)
-                            b.offset(-shift, 0f)
+        repeat(2) {
+            bubbles.sortBy { it.rect.top }
+            for (i in bubbles.indices) {
+                for (j in i + 1 until bubbles.size) {
+                    val a = bubbles[i].rect
+                    val b = bubbles[j].rect
+                    if (a.intersects(b.left, b.top, b.right, b.bottom)) {
+                        val overlapY = min(a.bottom, b.bottom) - max(a.top, b.top)
+                        val overlapX = min(a.right, b.right) - max(a.left, b.left)
+                        if (overlapX > 6f && overlapY > 6f && overlapX < overlapY * 1.8f) {
+                            val shift = overlapX * 0.52f + 2f
+                            if (a.centerX() <= b.centerX()) {
+                                a.offset(-shift, 0f)
+                                b.offset(shift, 0f)
+                            } else {
+                                a.offset(shift, 0f)
+                                b.offset(-shift, 0f)
+                            }
+                        } else if (overlapY > 6f) {
+                            val shift = overlapY * 0.52f + 2f
+                            a.offset(0f, -shift)
+                            b.offset(0f, shift)
                         }
-                    } else if (overlapY > 6f) {
-                        val shift = overlapY * 0.52f + 2f
-                        a.offset(0f, -shift)
-                        b.offset(0f, shift)
+                        clampRect(a, pageW, pageH)
+                        clampRect(b, pageW, pageH)
                     }
-                    clampRect(a, pageW, pageH)
-                    clampRect(b, pageW, pageH)
                 }
             }
         }
@@ -717,7 +733,13 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         r.offset(dx, dy)
     }
 
-    private fun drawPreparedBubble(canvas: Canvas, p: PreparedBubble) {
+    private fun drawPreparedBubble(
+        canvas: Canvas,
+        p: PreparedBubble,
+        pixels: IntArray,
+        imgW: Int,
+        imgH: Int,
+    ) {
         val isArtwork = p.item.cluster.backgroundStyle == BackgroundStyle.ON_ARTWORK
         val tx = p.rect.left + (p.rect.width() - p.layout.width) * 0.5f
         val ty = p.rect.top + (p.rect.height() - p.layout.height) * 0.5f
@@ -741,12 +763,12 @@ class MangaCleanerAndTypesetter(private val context: Context) {
         }
 
         if (isArtwork) {
-            if (p.bgStdDev > 46f) {
-                val padX = (p.fontSize * 0.38f).coerceIn(6f, 14f)
-                val padY = (p.fontSize * 0.26f).coerceIn(4f, 10f)
+            if (p.bgStdDev > 38f) {
+                val padX = (p.fontSize * 0.42f).coerceIn(7f, 15f)
+                val padY = (p.fontSize * 0.28f).coerceIn(5f, 11f)
                 val pillRect = RectF(tx - padX, ty - padY, tx + p.layout.width + padX, ty + p.layout.height + padY)
                 val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (p.lightBg) Color.argb(86, 255, 255, 255) else Color.argb(92, 0, 0, 0)
+                    color = if (p.lightBg) Color.argb(110, 255, 255, 255) else Color.argb(115, 0, 0, 0)
                     style = Paint.Style.FILL
                 }
                 val r = min(pillRect.width(), pillRect.height()) * 0.34f
@@ -772,8 +794,44 @@ class MangaCleanerAndTypesetter(private val context: Context) {
             return
         }
 
+        // Auto high-contrast protective stroke when non-artwork bubble text touches dark hair/coat/border
+        var clashFrac = 0f
+        if (!p.needsCalloutPill) {
+            val sx0 = p.rect.left.roundToInt().coerceIn(0, imgW - 1)
+            val sy0 = p.rect.top.roundToInt().coerceIn(0, imgH - 1)
+            val sx1 = p.rect.right.roundToInt().coerceIn(sx0, imgW)
+            val sy1 = p.rect.bottom.roundToInt().coerceIn(sy0, imgH)
+            var total = 0
+            var clashes = 0
+            for (y in sy0 until sy1 step 6) {
+                val off = y * imgW
+                for (x in sx0 until sx1 step 6) {
+                    val luma = argbLuma(pixels[off + x])
+                    total++
+                    if ((p.lightBg && luma < 145f) || (!p.lightBg && luma > 110f)) {
+                        clashes++
+                    }
+                }
+            }
+            if (total > 0) clashFrac = clashes.toFloat() / total.toFloat()
+        }
+
         canvas.save()
         canvas.translate(tx, ty)
+        if (clashFrac > 0.12f) {
+            val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = comicTypeface
+                textSize = p.fontSize
+                textScaleX = p.textScaleX
+                color = if (p.lightBg) Color.argb(242, 255, 255, 255) else Color.argb(242, 16, 16, 22)
+                style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = (p.fontSize * 0.22f).coerceIn(4f, 9f)
+            }
+            val strokeLayout = buildLayout(p.item.translatedText.trim(), p.layout.width, strokePaint, 0.94f)
+            strokeLayout.draw(canvas)
+        }
         p.layout.draw(canvas)
         canvas.restore()
     }
@@ -785,7 +843,7 @@ class MangaCleanerAndTypesetter(private val context: Context) {
             if (tok.isEmpty() || tok.length > 20) continue
             // Ignore standalone short ellipsis/punctuation when measuring word breaks
             if (tok.all { it == '.' || it == '…' || it == '!' || it == '?' || it == ',' }) continue
-            if (paint.measureText(tok) > safeW * 0.98f) return false
+            if (paint.measureText(tok) > safeW * 0.93f) return false
         }
         return true
     }

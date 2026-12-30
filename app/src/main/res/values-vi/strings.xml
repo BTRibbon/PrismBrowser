@@ -333,6 +333,7 @@
     <string name="manga_engine_offline">Offline</string>
     <string name="setting_manga_ondevice_model">Mô hình không kiểm duyệt trên máy</string>
     <string name="setting_manga_ondevice_hint">Không lọc NSFW, chạy trực tiếp trên S25 Ultra (không cần PC)</string>
+    <string name="manga_ondevice_gemma4_e2b">Gemma 4 E2B Heretic (Khuyên dùng)</string>
     <string name="manga_ondevice_4b">Qwen 3.5 4B Uncensored</string>
     <string name="manga_ondevice_2b">Qwen 3.5 2B Uncensored</string>
     <string name="setting_manga_ondevice_vision">Tải kèm Vision projector (mmproj)</string>

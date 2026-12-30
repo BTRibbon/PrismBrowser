@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -184,26 +185,96 @@ fun <T> DropdownSetting(
 ) {
     var open by remember { mutableStateOf(false) }
     val colors = BrowserTheme.colors
-    SettingRow(label, hint) {
-        Box {
-            Row(
+    val selectedLabel = optionLabel(selected)
+    val stacked = hint != null || selectedLabel.length > 18
+    if (stacked) {
+        Column(Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
-                    .clip(Radius.control)
-                    .background(colors.surface)
-                    .tactilePress(scaleDown = 0.92f) { open = true }
-                    .padding(start = Space.toolbarInset, end = Space.base, top = Space.base, bottom = Space.base),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.screen, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(optionLabel(selected), style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Icon(BrowserIcons.Forward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp).rotate(90f))
+                Text(label, style = BrowserTheme.type.body, color = colors.text)
+                if (hint != null) {
+                    Text(hint, style = BrowserTheme.type.meta, color = colors.textFaint)
+                }
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(Radius.control)
+                            .background(colors.surface)
+                            .tactilePress(scaleDown = 0.96f) { open = true }
+                            .padding(horizontal = Space.toolbarInset, vertical = Space.base),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            selectedLabel,
+                            style = BrowserTheme.type.label,
+                            color = colors.text,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            BrowserIcons.Forward,
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(14.dp).rotate(90f),
+                        )
+                    }
+                    LiquidGlassDropdownMenu(
+                        expanded = open,
+                        onDismissRequest = { open = false },
+                    ) {
+                        options.forEach { option ->
+                            MenuRow(optionLabel(option), { onSelect(option); open = false }, value = if (option == selected) "✓" else null)
+                        }
+                    }
+                }
             }
-            LiquidGlassDropdownMenu(
-                expanded = open,
-                onDismissRequest = { open = false },
-            ) {
-                options.forEach { option ->
-                    MenuRow(optionLabel(option), { onSelect(option); open = false }, value = if (option == selected) "✓" else null)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Space.screen)
+                    .height(0.5.dp)
+                    .background(colors.hairline.copy(alpha = 0.45f)),
+            )
+        }
+    } else {
+        SettingRow(label, hint) {
+            Box {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 175.dp)
+                        .clip(Radius.control)
+                        .background(colors.surface)
+                        .tactilePress(scaleDown = 0.92f) { open = true }
+                        .padding(start = Space.toolbarInset, end = Space.base, top = Space.base, bottom = Space.base),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        selectedLabel,
+                        style = BrowserTheme.type.label,
+                        color = colors.text,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(BrowserIcons.Forward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp).rotate(90f))
+                }
+                LiquidGlassDropdownMenu(
+                    expanded = open,
+                    onDismissRequest = { open = false },
+                ) {
+                    options.forEach { option ->
+                        MenuRow(optionLabel(option), { onSelect(option); open = false }, value = if (option == selected) "✓" else null)
+                    }
                 }
             }
         }

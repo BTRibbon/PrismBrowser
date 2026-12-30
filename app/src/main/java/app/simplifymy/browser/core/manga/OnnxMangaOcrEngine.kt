@@ -55,7 +55,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
                 return@withLock OcrPageResult(emptyList(), det.segMask, "CTD+MangaOCR")
             }
 
-            // 2. Run manga-ocr INT8 on each detected block (already groups multi-line vertical bubbles!)
+            // 2. Run manga-ocr INT8 on each detected block (with 2x vertical gutter split for dense multi-column bubbles!)
             val lines = ArrayList<OcrLine>(det.boxes.size)
             for (rawBox in det.boxes) {
                 val pad = max(8, (min(rawBox.width, rawBox.height) * 0.10f).roundToInt()).coerceAtMost(24)
@@ -64,7 +64,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
 
                 val crop = Bitmap.createBitmap(bitmap, cropBox.left, cropBox.top, cropBox.width, cropBox.height)
                 val text = try {
-                    runMangaOcrOnCrop(environment, enc, dec, crop)
+                    runMangaOcrSmart(environment, enc, dec, crop)
                 } catch (e: Throwable) {
                     Log.w(TAG, "OCR failed on crop $cropBox: ${e.message}")
                     ""
@@ -89,6 +89,17 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
         }
     }
 
+    /** Detects only bounding boxes + pixel segmentation mask (fast, lets caller split giant boxes with ML Kit before OCR). */
+    suspend fun detectOnly(bitmap: Bitmap): Pair<List<BoxRect>, MangaSegMask> = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            ensureLoaded()
+            val ctd = ctdSession ?: throw IllegalStateException("CTD session unavailable")
+            val environment = env ?: throw IllegalStateException("ORT environment unavailable")
+            val det = runDetector(environment, ctd, bitmap)
+            det.boxes to det.segMask
+        }
+    }
+
     /** Recognizes Japanese text inside specific missed [extraBoxes] (e.g. from ML Kit recall pass). */
     suspend fun recognizeCrops(bitmap: Bitmap, extraBoxes: List<BoxRect>): List<OcrLine> = withContext(Dispatchers.Default) {
         if (extraBoxes.isEmpty()) return@withContext emptyList()
@@ -106,7 +117,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
                 if (cropBox.width < 12 || cropBox.height < 12) continue
                 val crop = Bitmap.createBitmap(bitmap, cropBox.left, cropBox.top, cropBox.width, cropBox.height)
                 val text = try {
-                    runMangaOcrOnCrop(environment, enc, dec, crop)
+                    runMangaOcrSmart(environment, enc, dec, crop)
                 } catch (_: Throwable) {
                     ""
                 } finally {
@@ -146,7 +157,7 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
         val vocabFile = modelManager.fileFor(OnDeviceMangaModelManager.OCR_VOCAB_FILE)
 
         val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(4)
+            setIntraOpNumThreads(6)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         Log.i(TAG, "Loading ONNX manga OCR sessions...")
@@ -208,8 +219,8 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
                     scale = scale,
                     origW = origW,
                     origH = origH,
-                    confThresh = 0.32f,
-                    iouThresh = 0.35f,
+                    confThresh = 0.25f,
+                    iouThresh = 0.25f,
                 )
 
                 // seg: [1, 1, 1024, 1024] -> downsample 2x to 512x512 byte mask to save RAM
@@ -248,6 +259,85 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
                 return DetectionOutput(rawBoxes, segMask)
             }
         }
+    }
+
+    /**
+     * Runs `manga-ocr` at 2× clarity on wide multi-column vertical bubbles by splitting along
+     * the brightest clean vertical gutter in the middle 35%..65% (reading order: right → left).
+     */
+    private fun runMangaOcrSmart(
+        env: OrtEnvironment,
+        enc: OrtSession,
+        dec: OrtSession,
+        crop: Bitmap,
+    ): String {
+        val splitX = findVerticalGutterSplitX(crop)
+        if (splitX != null) {
+            val rightW = (crop.width - splitX).coerceAtLeast(16)
+            val leftW = splitX.coerceAtLeast(16)
+            val rightBmp = Bitmap.createBitmap(crop, splitX, 0, rightW, crop.height)
+            val leftBmp = Bitmap.createBitmap(crop, 0, 0, leftW, crop.height)
+            try {
+                val rText = runMangaOcrOnCrop(env, enc, dec, rightBmp).trim()
+                val lText = runMangaOcrOnCrop(env, enc, dec, leftBmp).trim()
+                if (rText.isNotEmpty() && lText.isNotEmpty()) {
+                    return mergeSplitBubbleText(rText, lText)
+                }
+                return rText.ifEmpty { lText }
+            } finally {
+                rightBmp.recycle()
+                leftBmp.recycle()
+            }
+        }
+        return runMangaOcrOnCrop(env, enc, dec, crop)
+    }
+
+    private fun findVerticalGutterSplitX(crop: Bitmap): Int? {
+        val w = crop.width
+        val h = crop.height
+        // Only split dense multi-column vertical bubbles (never skinny single-column or wide horizontal bars)
+        if (w < 210 || h < 200) return null
+        val aspect = w.toFloat() / h.toFloat()
+        if (aspect < 0.72f || aspect > 1.75f) return null
+
+        val xStart = (w * 0.36f).roundToInt()
+        val xEnd = (w * 0.64f).roundToInt()
+        val yStart = (h * 0.14f).roundToInt()
+        val yEnd = (h * 0.86f).roundToInt()
+        if (xEnd <= xStart || yEnd <= yStart) return null
+
+        val pixels = IntArray(w * h)
+        crop.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        var bestX = -1
+        var bestScore = -1f
+        for (x in xStart..xEnd) {
+            var sumLuma = 0f
+            var darkPx = 0
+            val count = yEnd - yStart
+            for (y in yStart until yEnd step 2) {
+                val c = pixels[y * w + x]
+                val l = argbLuma(c)
+                sumLuma += l
+                if (l < 140f) darkPx++
+            }
+            val sampled = (count + 1) / 2
+            val meanL = sumLuma / sampled
+            val darkRatio = darkPx.toFloat() / sampled
+            // Accept ultra-clean bright white gutter (mean>=228, dark<=0.02) OR pure dark gutter (mean<=28, dark>=0.96)
+            val isBrightGutter = meanL >= 228f && darkRatio <= 0.02f
+            val isDarkGutter = meanL <= 28f && darkRatio >= 0.96f
+            if (isBrightGutter || isDarkGutter) {
+                val centerBias = 1f - kotlin.math.abs(x - w * 0.5f) / (w * 0.5f)
+                val purity = if (isBrightGutter) meanL else (255f - meanL)
+                val score = purity + centerBias * 18f
+                if (score > bestScore) {
+                    bestScore = score
+                    bestX = x
+                }
+            }
+        }
+        return bestX.takeIf { it > 0 }
     }
 
     private fun runMangaOcrOnCrop(
@@ -407,7 +497,19 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
             cands.sortByDescending { it.score }
             val kept = ArrayList<BoxRect>(cands.size)
             for (cand in cands) {
-                val suppressed = kept.any { existing -> existing.iou(cand.box) > iouThresh }
+                val suppressed = kept.any { existing ->
+                    if (existing.iou(cand.box) > iouThresh) return@any true
+                    val ix1 = max(existing.left, cand.box.left)
+                    val iy1 = max(existing.top, cand.box.top)
+                    val ix2 = min(existing.right, cand.box.right)
+                    val iy2 = min(existing.bottom, cand.box.bottom)
+                    if (ix2 <= ix1 || iy2 <= iy1) false
+                    else {
+                        val inter = (ix2 - ix1) * (iy2 - iy1)
+                        val minArea = min(existing.area, cand.box.area).coerceAtLeast(1)
+                        inter >= minArea * 0.50f
+                    }
+                }
                 if (!suppressed) kept += cand.box
             }
             return dropContainerBoxes(kept)
@@ -430,6 +532,74 @@ class OnnxMangaOcrEngine(private val modelManager: OnDeviceMangaModelManager) {
                 }
                 enclosedCount < 2
             }
+        }
+
+        /** Joins right-half + left-half vertical bubble OCR outputs without duplicating boundary characters. */
+        internal fun mergeSplitBubbleText(rightText: String, leftText: String): String {
+            val r = rightText.trim()
+            val l = leftText.trim()
+            if (r.isEmpty()) return l
+            if (l.isEmpty()) return r
+            val maxOverlap = min(6, min(r.length, l.length))
+            for (len in maxOverlap downTo 2) {
+                if (r.endsWith(l.substring(0, len))) {
+                    return r + l.substring(len)
+                }
+            }
+            return r + l
+        }
+
+        /**
+         * Splits giant CTD boxes that enclose 2+ well-separated ML Kit clusters into clean individual boxes,
+         * and trims minor overlaps between parent/child CTD boxes so dark multi-column panels never collide.
+         */
+        internal fun refineCtdBoxesWithMlKit(
+            ctdBoxes: List<BoxRect>,
+            mlBoxes: List<BoxRect>,
+            segMask: MangaSegMask? = null,
+        ): List<BoxRect> {
+            val out = ArrayList<BoxRect>(ctdBoxes.size + 4)
+            for (b in ctdBoxes) {
+                val children = if (b.width >= 220) {
+                    mlBoxes.filter { m ->
+                        m.area > 0 && b.area > m.area * 1.35f && run {
+                            val ix1 = max(b.left, m.left)
+                            val iy1 = max(b.top, m.top)
+                            val ix2 = min(b.right, m.right)
+                            val iy2 = min(b.bottom, m.bottom)
+                            if (ix2 <= ix1 || iy2 <= iy1) false
+                            else ((ix2 - ix1) * (iy2 - iy1)) >= m.area * 0.52f
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
+                var shouldSplit = children.size >= 2
+                if (shouldSplit && segMask != null) {
+                    var totalTextPx = 0
+                    var uncoveredTextPx = 0
+                    for (y in b.top until b.bottom step 4) {
+                        for (x in b.left until b.right step 4) {
+                            if (segMask.isTextAt(x, y, threshold = 80)) {
+                                totalTextPx++
+                                val covered = children.any { c ->
+                                    x in (c.left - 4)..(c.right + 4) && y in (c.top - 4)..(c.bottom + 4)
+                                }
+                                if (!covered) uncoveredTextPx++
+                            }
+                        }
+                    }
+                    if (totalTextPx > 0 && uncoveredTextPx > totalTextPx * 0.14f) {
+                        shouldSplit = false
+                    }
+                }
+                if (shouldSplit) {
+                    out += children
+                } else {
+                    out += b
+                }
+            }
+            return dropContainerBoxes(out)
         }
 
         internal fun decodeWordPieceTokens(tokenIds: List<Int>, vocab: List<String>): String {

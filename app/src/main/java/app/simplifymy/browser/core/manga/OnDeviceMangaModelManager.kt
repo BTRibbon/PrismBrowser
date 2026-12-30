@@ -68,8 +68,8 @@ class OnDeviceMangaModelManager(private val context: Context) {
     fun llmFileFor(preset: MangaOnDeviceModel): File =
         fileFor(llmSpecFor(preset).fileName)
 
-    fun mmprojFileFor(preset: MangaOnDeviceModel): File =
-        fileFor(mmprojSpecFor(preset).fileName)
+    fun mmprojFileFor(preset: MangaOnDeviceModel): File? =
+        mmprojSpecFor(preset)?.let { fileFor(it.fileName) }
 
     fun isLlmInstalled(preset: MangaOnDeviceModel): Boolean {
         val spec = llmSpecFor(preset)
@@ -78,7 +78,7 @@ class OnDeviceMangaModelManager(private val context: Context) {
     }
 
     fun isMmprojInstalled(preset: MangaOnDeviceModel): Boolean {
-        val spec = mmprojSpecFor(preset)
+        val spec = mmprojSpecFor(preset) ?: return false
         val f = fileFor(spec.fileName)
         return f.exists() && f.length() >= (spec.expectedBytes * 0.90).toLong()
     }
@@ -93,7 +93,7 @@ class OnDeviceMangaModelManager(private val context: Context) {
         val specs = buildList {
             addAll(OCR_FILES)
             add(llmSpecFor(preset))
-            if (includeVision) add(mmprojSpecFor(preset))
+            if (includeVision) mmprojSpecFor(preset)?.let { add(it) }
         }
         return specs.filter { spec ->
             val f = fileFor(spec.fileName)
@@ -254,6 +254,11 @@ class OnDeviceMangaModelManager(private val context: Context) {
         )
 
         fun llmSpecFor(preset: MangaOnDeviceModel): ModelFileSpec = when (preset) {
+            MangaOnDeviceModel.Gemma4_E2B_Uncensored -> ModelFileSpec(
+                fileName = "gemma-4-E2B-it-ultra-uncensored-heretic-Q4_K_M.gguf",
+                url = "https://huggingface.co/JMingo/gemma-4-E2B-it-ultra-uncensored-heretic-UD-GGUF/resolve/main/gemma-4-E2B-it-ultra-uncensored-heretic-Q4_K_M.gguf",
+                expectedBytes = 3_094_874_720L,
+            )
             MangaOnDeviceModel.Qwen35_4B_Uncensored -> ModelFileSpec(
                 fileName = "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
                 url = "https://huggingface.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf",
@@ -266,7 +271,8 @@ class OnDeviceMangaModelManager(private val context: Context) {
             )
         }
 
-        fun mmprojSpecFor(preset: MangaOnDeviceModel): ModelFileSpec = when (preset) {
+        fun mmprojSpecFor(preset: MangaOnDeviceModel): ModelFileSpec? = when (preset) {
+            MangaOnDeviceModel.Gemma4_E2B_Uncensored -> null
             MangaOnDeviceModel.Qwen35_4B_Uncensored -> ModelFileSpec(
                 fileName = "mmproj-Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-BF16.gguf",
                 url = "https://huggingface.co/HauhauCS/Qwen3.5-4B-Uncensored-HauhauCS-Aggressive/resolve/main/mmproj-Qwen3.5-4B-Uncensored-HauhauCS-Aggressive-BF16.gguf",

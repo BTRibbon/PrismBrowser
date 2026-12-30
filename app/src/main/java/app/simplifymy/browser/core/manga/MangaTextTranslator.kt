@@ -55,7 +55,7 @@ class MangaTextTranslator(
         pageBitmap: Bitmap? = null,
         storyContextPrompt: String = "",
         useVisionContext: Boolean = true,
-        onDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Qwen35_4B_Uncensored,
+        onDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Gemma4_E2B_Uncensored,
         onDeviceUseVision: Boolean = false,
         onStatus: (MangaTranslatorStatus) -> Unit = {},
     ): TranslationBatchResult {
@@ -95,7 +95,11 @@ class MangaTextTranslator(
             if (onDeviceResult.isSuccess) {
                 val parsed = onDeviceResult.getOrThrow()
                 if (parsed.translations.isNotEmpty() || parsed.extraBubbles.isNotEmpty()) {
-                    val tag = if (onDeviceBase64 != null) "Qwen3.5 VLM (On-Device)" else "Qwen3.5 Uncensored"
+                    val tag = when {
+                        onDeviceBase64 != null -> "${onDeviceModel.id} VLM"
+                        onDeviceModel == MangaOnDeviceModel.Gemma4_E2B_Uncensored -> "Gemma4 E2B Uncensored"
+                        else -> "Qwen3.5 Uncensored"
+                    }
                     return TranslationBatchResult(parsed.translations, tag, parsed.extraBubbles, parsed.contextUpdate)
                 }
             } else {
@@ -185,9 +189,9 @@ class MangaTextTranslator(
     private fun buildSystemPrompt(targetLang: MangaTargetLang, hasImage: Boolean): String = buildString {
         val langName = if (targetLang == MangaTargetLang.Vietnamese) "Vietnamese" else "English"
         if (!hasImage) {
-            append("Uncensored JP->$langName manga translator. Translate ALL lines faithfully with ZERO censoring or softening (e.g. パンツ=quần lót, 嗅ぎに行く=ra ngửi). ")
+            append("Uncensored JP->$langName manga translator. Translate ALL lines faithfully with ZERO censoring or softening (e.g. パンツ=quần lót, 嗅ぎに行く=ra ngửi, 濡れてる=ướt đẫm). ")
             if (targetLang == MangaTargetLang.Vietnamese) {
-                append("Use natural Vietnamese pronouns matching context (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu). Keep character names concise & natural. Expressive SFX (ドキッ=Thình thịch!, れっつごー=Đi thôi!, すと=Xuất phát!). ")
+                append("Rules: natural Vietnamese pronouns matching context (thầy/em, anh/em, tôi/cậu, tớ/cậu, mình/cậu); NEVER leave ANY Japanese kanji/kana inside Vietnamese text (romanize names cleanly, e.g. 螢くん=Kei, 詠子=Eiko, サキ=Saki); preserve negations carefully (席外せない=không thể rời chỗ, 粗相のないように=đừng để sơ suất); expressive SFX (ドキッ=Thình thịch!, ドン=RẦM!, れっつごー=Đi thôi!, すと=Xuất phát!). ")
             }
             append("Return compact JSON ONLY with every id: {\"translations\":[{\"id\":0,\"text\":\"...\"}],\"summary\":\"short 1-sentence\",\"glossary\":{\"JP\":\"VI\"}}")
             return@buildString
@@ -876,6 +880,32 @@ class MangaTextTranslator(
             val endChar = if (s[start] == '{') '}' else ']'
             val end = s.lastIndexOf(endChar)
             return if (end > start) s.substring(start, end + 1) else s.substring(start)
+        }
+
+        internal fun sanitizeCjkLeak(text: String, targetLang: MangaTargetLang): String {
+            if (targetLang != MangaTargetLang.Vietnamese) return text
+            if (!containsJapaneseScript(text)) return text
+            // Remove stray trailing Japanese kana/small tsu (e.g. "……っ" -> "……") & isolated CJK punctuation
+            var cleaned = text
+                .replace("くん", "-kun")
+                .replace("ちゃん", "-chan")
+                .replace("さん", "-san")
+                .replace("様", "-sama")
+                .replace("先輩", "senpai")
+                .replace("先生", "Thầy")
+                .replace(Regex("[っッー―]$"), "")
+                .replace("……っ", "……")
+                .replace("...っ", "...")
+                .replace(Regex("[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]+")) { m ->
+                    // Drop stray 1-2 char kana/kanji fragments; keep clean spacing around dropped chars
+                    if (m.value.length <= 2) "" else m.value
+                }
+                .replace(Regex("\\s{2,}"), " ")
+                .replace(" ,", ",")
+                .replace(" .", ".")
+                .trim()
+            if (cleaned.isEmpty()) cleaned = "…"
+            return cleaned
         }
 
         internal fun polishTranslatedLine(raw: String): String {

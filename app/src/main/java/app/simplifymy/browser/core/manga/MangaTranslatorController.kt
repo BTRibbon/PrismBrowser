@@ -59,6 +59,7 @@ class MangaTranslatorController(
     private val highPriorityGate = Semaphore(1)
     private val prefetchGate = Semaphore(1)
     private val inFlight = ConcurrentHashMap<String, Deferred<TranslatedPayload?>>()
+    private val promotedKeys = ConcurrentHashMap.newKeySet<String>()
 
     // ~36 MB byte-sized LRU cache (up to ~30–40 WebP manga pages)
     private val pageCache = object : LruCache<String, ByteArray>(36 * 1024 * 1024) {
@@ -253,7 +254,12 @@ class MangaTranslatorController(
             try {
                 val existing = inFlight[cacheKey]
                 val payload = if (existing != null && !forceRefresh) {
-                    existing.await()
+                    if (!isPrefetch) promotedKeys.add(cacheKey)
+                    try {
+                        existing.await()
+                    } finally {
+                        if (!isPrefetch) promotedKeys.remove(cacheKey)
+                    }
                 } else {
                     val gate = if (isPrefetch) prefetchGate else highPriorityGate
                     val job = scope.async(Dispatchers.Default) {
@@ -316,63 +322,107 @@ class MangaTranslatorController(
         isPrefetch: Boolean,
     ): TranslatedPayload? {
         val t0 = System.currentTimeMillis()
+        if (isPrefetch && activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey)) {
+            var waited = 0
+            while (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey) && waited < 225) {
+                kotlinx.coroutines.delay(400)
+                waited++
+            }
+        }
         val bitmap = decodeSourceBitmap(dataUrl, imageUrl, referer) ?: return null
         try {
             val tOcrStart = System.currentTimeMillis()
             val ocrPage = if (onnxOcrEngine.isAvailable()) {
                 runCatching {
-                    val primary = onnxOcrEngine.recognize(bitmap)
-                    // Fast hybrid recall safety net: catch any horizontal dark narration bar or grey panel
-                    // that comic-text-detector under-scored, then re-read those exact crops with high-accuracy manga-ocr!
-                    val mlLines = runCatching { mlkitOcrEngine.recognize(bitmap) }.getOrDefault(emptyList())
-                    if (mlLines.isNotEmpty()) {
-                        val pixelsTemp = IntArray(bitmap.width * bitmap.height)
-                        bitmap.getPixels(pixelsTemp, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                        val tmpSampler = object : PixelSampler {
-                            override val width: Int = bitmap.width
-                            override val height: Int = bitmap.height
-                            override fun pixelAt(x: Int, y: Int): Int = pixelsTemp[y * width + x]
+                    // Run CTD box detection AND ML Kit 2-Pass in PARALLEL for 2x faster OCR on Snapdragon 8 Elite!
+                    val (ctdDet, mlLines) = kotlinx.coroutines.coroutineScope {
+                        val ctdDeferred = async(Dispatchers.Default) { onnxOcrEngine.detectOnly(bitmap) }
+                        val mlDeferred = async(Dispatchers.Default) {
+                            runCatching { mlkitOcrEngine.recognize(bitmap) }.getOrDefault(emptyList())
                         }
-                        val mlClusters = clusterer.cluster(mlLines, tmpSampler, includeNoBubble = s.mangaTranslateNoBubble)
-                        val missedClusters = mlClusters.filter { mc ->
-                            val overlapsCtd = primary.lines.any { ctd ->
-                                ctd.box.iou(mc.box) > 0.14f ||
-                                    ctd.box.contains(mc.box.centerX.toInt(), mc.box.centerY.toInt()) ||
-                                    mc.box.contains(ctd.box.centerX.toInt(), ctd.box.centerY.toInt())
-                            }
-                            !overlapsCtd
-                        }
-                        if (missedClusters.isNotEmpty()) {
-                            // Horizontal wide bars (e.g. narration strips) are read accurately by ML Kit;
-                            // squashing them into 224x224 manga-ocr distorts them. Vertical/square bubbles use manga-ocr!
-                            val horizLines = missedClusters
-                                .filter { it.box.width > it.box.height * 2.2f }
-                                .map { mc ->
-                                    OcrLine(
-                                        text = mc.text,
-                                        box = mc.box,
-                                        vertical = false,
-                                        elementBoxes = mc.elementBoxes,
-                                        extraEraseBoxes = mc.eraseBoxes,
-                                    )
-                                }
-                            val vertBoxes = missedClusters
-                                .filter { it.box.width <= it.box.height * 2.2f }
-                                .map { it.box }
-                            val vertLines = if (vertBoxes.isNotEmpty()) {
-                                onnxOcrEngine.recognizeCrops(bitmap, vertBoxes)
-                            } else {
-                                emptyList()
-                            }
-                            val recovered = horizLines + vertLines
-                            Log.i(TAG, "HYBRID recall: MLKit found ${missedClusters.size} missed (horiz=${horizLines.size}, vertOcr=${vertLines.size})")
-                            primary.copy(lines = primary.lines + recovered)
-                        } else {
-                            primary
-                        }
-                    } else {
-                        primary
+                        ctdDeferred.await() to mlDeferred.await()
                     }
+                    val (rawCtdBoxes, segMask) = ctdDet
+
+                    val pixelsTemp = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(pixelsTemp, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val tmpSampler = object : PixelSampler {
+                        override val width: Int = bitmap.width
+                        override val height: Int = bitmap.height
+                        override fun pixelAt(x: Int, y: Int): Int = pixelsTemp[y * width + x]
+                    }
+                    val mlClusters = if (mlLines.isNotEmpty()) {
+                        clusterer.cluster(mlLines, tmpSampler, includeNoBubble = s.mangaTranslateNoBubble)
+                    } else {
+                        emptyList()
+                    }
+
+                    // Split any giant CTD box that swallowed 2+ separate columns detected by ML Kit
+                    val refinedBoxes = OnnxMangaOcrEngine.refineCtdBoxesWithMlKit(
+                        rawCtdBoxes,
+                        mlClusters.map { it.box },
+                        segMask,
+                    )
+
+                    // Horizontal wide bars (e.g. narration strips) use accurate ML Kit text directly!
+                    val horizFromCtd = mutableListOf<OcrLine>()
+                    val verticalToOcr = mutableListOf<BoxRect>()
+                    for (box in refinedBoxes) {
+                        if (box.width > box.height * 2.3f) {
+                            val matchingMl = mlClusters.firstOrNull { mc ->
+                                mc.box.iou(box) > 0.25f || mc.box.contains(box.centerX.toInt(), box.centerY.toInt())
+                            }
+                            if (matchingMl != null) {
+                                horizFromCtd += OcrLine(
+                                    text = matchingMl.text,
+                                    box = box,
+                                    vertical = false,
+                                    elementBoxes = matchingMl.elementBoxes,
+                                    extraEraseBoxes = matchingMl.eraseBoxes,
+                                )
+                                continue
+                            }
+                        }
+                        verticalToOcr += box
+                    }
+
+                    val ctdLines = onnxOcrEngine.recognizeCrops(bitmap, verticalToOcr) + horizFromCtd
+
+                    // Catch any remaining missed boxes (e.g. dark narration strips or floating grey panel text)
+                    val missedClusters = mlClusters.filter { mc ->
+                        ctdLines.none { existing ->
+                            existing.box.iou(mc.box) > 0.14f ||
+                                existing.box.contains(mc.box.centerX.toInt(), mc.box.centerY.toInt()) ||
+                                mc.box.contains(existing.box.centerX.toInt(), existing.box.centerY.toInt())
+                        }
+                    }
+                    val recovered = if (missedClusters.isNotEmpty()) {
+                        val horizLines = missedClusters
+                            .filter { it.box.width > it.box.height * 2.1f }
+                            .map { mc ->
+                                OcrLine(
+                                    text = mc.text,
+                                    box = mc.box,
+                                    vertical = false,
+                                    elementBoxes = mc.elementBoxes,
+                                    extraEraseBoxes = mc.eraseBoxes,
+                                )
+                            }
+                        val vertBoxes = missedClusters
+                            .filter { it.box.width <= it.box.height * 2.1f }
+                            .map { it.box }
+                        val vertLines = if (vertBoxes.isNotEmpty()) {
+                            onnxOcrEngine.recognizeCrops(bitmap, vertBoxes)
+                        } else {
+                            emptyList()
+                        }
+                        Log.i(TAG, "HYBRID recall: MLKit split=${refinedBoxes.size - rawCtdBoxes.size}, missed=${missedClusters.size} (horiz=${horizLines.size}, vertOcr=${vertLines.size})")
+                        horizLines + vertLines
+                    } else {
+                        emptyList()
+                    }
+                    val dedupedLines = deduplicateOcrLines(ctdLines + recovered)
+                    OcrPageResult(dedupedLines, segMask, "CTD+MangaOCR")
                 }.getOrElse { err ->
                     Log.w(TAG, "ONNX OCR failed (${err.message}), falling back to ML Kit")
                     OcrPageResult(mlkitOcrEngine.recognize(bitmap), null, "ML Kit")
@@ -383,11 +433,14 @@ class MangaTranslatorController(
             val ocrLines = ocrPage.lines
             val segMask = ocrPage.segMask
             val tOcrEnd = System.currentTimeMillis()
-            if (isPrefetch && activeHighCount.get() > 0) {
-                var waited = 0
-                while (activeHighCount.get() > 0 && waited < 90) {
-                    kotlinx.coroutines.delay(500)
-                    waited++
+            if (isPrefetch && !promotedKeys.contains(cacheKey)) {
+                kotlinx.coroutines.delay(500)
+                if (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey)) {
+                    var waited = 0
+                    while (activeHighCount.get() > 0 && !promotedKeys.contains(cacheKey) && waited < 90) {
+                        kotlinx.coroutines.delay(500)
+                        waited++
+                    }
                 }
             }
 
@@ -424,15 +477,6 @@ class MangaTranslatorController(
             }
 
             val seriesKey = MangaStoryContext.deriveSeriesKey(referer, imageKey)
-            // When prefetching the next page, briefly wait for any active foreground page to finish
-            // so the GPU isn't contested and the prefetched page inherits fresh cross-page context!
-            if (isPrefetch && activeHighCount.get() > 0) {
-                var waited = 0
-                while (activeHighCount.get() > 0 && waited < 45) {
-                    kotlinx.coroutines.delay(500)
-                    waited++
-                }
-            }
             val ctxPrompt = if (s.mangaCrossPageContext) storyContext.buildContextPrompt(seriesKey) else ""
 
             val tTrStart = System.currentTimeMillis()
@@ -460,8 +504,10 @@ class MangaTranslatorController(
 
             val translatedItems = mutableListOf<TranslatedCluster>()
             for (c in clusters) {
-                val tr = batch.translations[c.id]?.trim()
-                if (!tr.isNullOrEmpty()) {
+                val rawTr = batch.translations[c.id]?.trim()
+                if (!rawTr.isNullOrEmpty()) {
+                    val tr = MangaTextTranslator.sanitizeCjkLeak(rawTr, s.mangaTargetLang)
+                    if (tr != rawTr) Log.w(TAG, "CJK_LEAK cleaned [${c.id}]: '$rawTr' -> '$tr'")
                     Log.i(TAG, "BOX [${c.id}] ${c.backgroundStyle}: ${c.text.take(40)} => ${tr.take(48)}")
                     translatedItems += TranslatedCluster(c, tr)
                 }
@@ -630,5 +676,28 @@ class MangaTranslatorController(
         private const val TAG = "PrismManga"
         const val NATIVE_APP_NAME = "prism_manga"
         private const val MAX_IMAGE_DIM = 2048
+
+        internal fun deduplicateOcrLines(lines: List<OcrLine>): List<OcrLine> {
+            if (lines.size <= 1) return lines
+            val sorted = lines.sortedByDescending { it.text.length }
+            val kept = ArrayList<OcrLine>(sorted.size)
+            for (line in sorted) {
+                val dup = kept.any { existing ->
+                    if (existing.box.iou(line.box) > 0.22f) return@any true
+                    val ix1 = maxOf(existing.box.left, line.box.left)
+                    val iy1 = maxOf(existing.box.top, line.box.top)
+                    val ix2 = minOf(existing.box.right, line.box.right)
+                    val iy2 = minOf(existing.box.bottom, line.box.bottom)
+                    if (ix2 <= ix1 || iy2 <= iy1) false
+                    else {
+                        val inter = (ix2 - ix1) * (iy2 - iy1)
+                        val minArea = minOf(existing.box.area, line.box.area).coerceAtLeast(1)
+                        inter >= minArea * 0.45f
+                    }
+                }
+                if (!dup) kept += line
+            }
+            return kept
+        }
     }
 }

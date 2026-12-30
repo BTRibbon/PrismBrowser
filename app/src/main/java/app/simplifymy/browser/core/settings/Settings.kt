@@ -58,8 +58,9 @@ enum class MangaOnDeviceModel(
     @StringRes val labelRes: Int,
     val approxSizeGb: String,
 ) {
-    Qwen35_4B_Uncensored("qwen35_4b_uncensored", R.string.manga_ondevice_4b, "2.9 GB"),
-    Qwen35_2B_Uncensored("qwen35_2b_uncensored", R.string.manga_ondevice_2b, "1.5 GB"),
+    Gemma4_E2B_Uncensored("gemma4_e2b_heretic", R.string.manga_ondevice_gemma4_e2b, "3.1 GB"),
+    Qwen35_4B_Uncensored("qwen35_4b_uncensored", R.string.manga_ondevice_4b, "2.7 GB"),
+    Qwen35_2B_Uncensored("qwen35_2b_uncensored", R.string.manga_ondevice_2b, "1.3 GB"),
 }
 
 enum class MangaGeminiModel(val apiModel: String, @StringRes val labelRes: Int) {
@@ -108,7 +109,7 @@ data class BrowserSettings(
     val mangaTranslateNoBubble: Boolean = true,
     val mangaVisionContext: Boolean = true,
     val mangaCrossPageContext: Boolean = true,
-    val mangaOnDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Qwen35_4B_Uncensored,
+    val mangaOnDeviceModel: MangaOnDeviceModel = MangaOnDeviceModel.Gemma4_E2B_Uncensored,
     val mangaOnDeviceVision: Boolean = false,
 )
 
@@ -159,6 +160,7 @@ private object Keys {
     val mangaOnDeviceVision = booleanPreferencesKey("manga_ondevice_vision")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
+    val mangaV29DefaultMigrated = booleanPreferencesKey("manga_v29_gemma4_migrated")
 }
 
 private inline fun <reified T : Enum<T>> Preferences.enum(key: Preferences.Key<String>, fallback: T): T =
@@ -234,6 +236,11 @@ class SettingsRepository(private val context: Context) {
                 p[Keys.showTabStrip] = true
                 p[Keys.bottomNavBar] = true
                 p[Keys.layoutV13Migrated] = true
+            }
+            if (p[Keys.mangaV29DefaultMigrated] != true) {
+                p[Keys.mangaOnDeviceModel] = MangaOnDeviceModel.Gemma4_E2B_Uncensored.name
+                p[Keys.mangaOnDeviceVision] = false
+                p[Keys.mangaV29DefaultMigrated] = true
             }
         }
     }

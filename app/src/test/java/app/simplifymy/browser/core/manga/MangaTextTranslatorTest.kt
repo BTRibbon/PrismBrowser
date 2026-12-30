@@ -139,4 +139,13 @@ class MangaTextTranslatorTest {
         val parsed = MangaTextTranslator.parseFullVlmJsonPayload(raw)
         assertEquals("Chuẩn rồi!", parsed.translations[0])
     }
+
+    @Test
+    fun sanitizesStrayKanaAndCjkLeaksInVietnameseOutput() {
+        assertEquals("……", MangaTextTranslator.sanitizeCjkLeak("……っ", app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese))
+        assertEquals(
+            "Nếu có cậu ở đây thì tốt quá",
+            MangaTextTranslator.sanitizeCjkLeak("Nếu có cậu 蜜君 ở đây thì tốt quá", app.simplifymy.browser.core.settings.MangaTargetLang.Vietnamese),
+        )
+    }
 }
