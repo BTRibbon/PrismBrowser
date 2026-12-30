@@ -840,6 +840,7 @@ private fun ClearDataDialog(onDismiss: () -> Unit, onClear: (HistoryPeriod?, Boo
         confirmLabel = stringResource(R.string.action_clear),
         onConfirm = { onClear(period.takeIf { history }, siteData, cache) },
         dismissLabel = stringResource(R.string.action_cancel),
+        destructiveConfirm = true,
     ) {
         ToggleSetting(stringResource(R.string.clear_history), history, { history = it })
         if (history) HistoryPeriodSetting(period) { period = it }

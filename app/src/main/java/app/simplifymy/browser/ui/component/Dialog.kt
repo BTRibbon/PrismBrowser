@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -96,10 +98,12 @@ private fun DialogCard(
     destructiveConfirm: Boolean,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, surfaceAlpha = 0.95f, useBackdropBlur = false)
+            .heightIn(max = maxDialogHeight)
+            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, surfaceAlpha = 0.99f, useBackdropBlur = false)
             .padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {

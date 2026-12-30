@@ -234,6 +234,7 @@ private fun RemoveDownloadDialog(download: DownloadState, onDismiss: () -> Unit,
         confirmLabel = stringResource(R.string.download_remove_confirm),
         onConfirm = { onRemove(deleteFile) },
         dismissLabel = stringResource(R.string.action_cancel),
+        destructiveConfirm = true,
     ) {
         Text(download.fileName ?: download.url, style = BrowserTheme.type.body, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (download.status == DownloadState.Status.COMPLETED) {

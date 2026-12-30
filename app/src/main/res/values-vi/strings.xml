@@ -518,4 +518,10 @@
     <string name="ctx_media_label">Liên kết đa phương tiện</string>
     <string name="quicksave_group_name_hint">Tên nhóm (vd: Đọc sau)</string>
     <string name="quicksave_empty_hint">Tạo Nhóm thẻ ở trên để lưu thẻ này kèm ảnh xem trước vĩnh viễn.</string>
+    <string name="group_edit_title">Sửa Nhóm thẻ</string>
+    <string name="rename_tab_placeholder">Tiêu đề</string>
+    <string name="crop_aspect_card">Thẻ 4:5</string>
+    <string name="crop_aspect_square">Vuông 1:1</string>
+    <string name="crop_aspect_wide">Rộng 16:10</string>
+    <string name="crop_aspect_free">Tự do</string>
 </resources>

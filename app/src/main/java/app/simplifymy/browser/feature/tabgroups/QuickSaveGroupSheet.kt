@@ -53,10 +53,12 @@ import app.simplifymy.browser.ui.component.BitmapImage
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.FeedbackCue
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.LiquidGlassBottomSheet
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Motion
@@ -120,7 +122,7 @@ fun QuickSaveGroupSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet, tint = colors.textMuted)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet, tint = colors.textMuted, glass = true)
             }
 
             // Live preview + 3 compact customization pills
@@ -239,8 +241,7 @@ fun QuickSaveGroupSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(Radius.pill)
-                                .background(colors.background)
+                                .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
                                 .tactilePress(scaleDown = 0.92f) {
                                     creatingGroup = false
                                     newGroupName = ""
@@ -251,8 +252,13 @@ fun QuickSaveGroupSheet(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(Radius.pill)
-                                .background(colors.accent)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = false,
+                                    accentTint = colors.accent,
+                                    variant = GlassVariant.Prominent,
+                                    useBackdropBlur = false,
+                                )
                                 .tactilePress(scaleDown = 0.92f, cue = FeedbackCue.WARM_CLICK) {
                                     val clean = newGroupName.trim()
                                     if (clean.isNotEmpty()) {
@@ -353,13 +359,19 @@ fun QuickSaveGroupSheet(
                 selected.size == 1 -> stringResource(R.string.quicksave_save_one)
                 else -> stringResource(R.string.quicksave_save_many, selected.size)
             }
+            val canSave = selected.isNotEmpty() || initialSelectedIds.isNotEmpty()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(Radius.pill)
-                    .background(if (selected.isEmpty() && initialSelectedIds.isEmpty()) colors.surfaceAlt else colors.accent)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        elevated = canSave,
+                        accentTint = if (canSave) colors.accent else null,
+                        variant = if (canSave) GlassVariant.Prominent else GlassVariant.Regular,
+                        useBackdropBlur = false,
+                    )
                     .tactilePress(
-                        enabled = selected.isNotEmpty() || initialSelectedIds.isNotEmpty(),
+                        enabled = canSave,
                         scaleDown = 0.96f,
                         cue = FeedbackCue.GENTLE_CONFIRM,
                     ) {
@@ -371,7 +383,7 @@ fun QuickSaveGroupSheet(
                 Text(
                     saveLabel,
                     style = BrowserTheme.type.label,
-                    color = if (selected.isEmpty() && initialSelectedIds.isEmpty()) colors.textFaint else colors.onAccent,
+                    color = if (!canSave) colors.textFaint else colors.onAccent,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -392,9 +404,13 @@ private fun CompactPillAction(
     val colors = BrowserTheme.colors
     Row(
         modifier = modifier
-            .clip(Radius.pill)
-            .background(if (active) colors.accent else colors.background)
-            .border(1.dp, if (active) colors.accent else colors.hairline, Radius.pill)
+            .liquidGlass(
+                shape = CircleShape,
+                elevated = false,
+                accentTint = if (active) colors.accent else null,
+                variant = if (active) GlassVariant.Prominent else GlassVariant.Regular,
+                useBackdropBlur = false,
+            )
             .tactilePress(scaleDown = 0.92f, hapticOnClick = false, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

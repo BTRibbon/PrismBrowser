@@ -32,6 +32,7 @@ fun ClearHistoryDialog(onDismiss: () -> Unit, onClear: (HistoryPeriod) -> Unit) 
         confirmLabel = stringResource(R.string.action_clear),
         onConfirm = { onClear(period) },
         dismissLabel = stringResource(R.string.action_cancel),
+        destructiveConfirm = true,
     ) {
         HistoryPeriodSetting(period) { period = it }
     }

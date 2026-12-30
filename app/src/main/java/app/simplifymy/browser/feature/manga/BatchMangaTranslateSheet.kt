@@ -14,8 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,8 +38,11 @@ import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.settings.MangaTargetLang
 import app.simplifymy.browser.ui.component.BrowserDialog
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
+import app.simplifymy.browser.ui.component.InputField
 import app.simplifymy.browser.ui.component.Toggle
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import java.util.Locale
@@ -215,13 +216,18 @@ fun BatchMangaTranslateSheet(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (chosen) colors.accent else colors.surface)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = false,
+                                    accentTint = if (chosen) colors.accent else null,
+                                    variant = if (chosen) GlassVariant.Prominent else GlassVariant.Regular,
+                                    useBackdropBlur = false,
+                                )
                                 .tactilePress(scaleDown = 0.94f, hapticOnClick = false) {
                                     Haptics.tick(context)
                                     selectedLang = lang
                                 }
-                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -276,22 +282,26 @@ fun BatchMangaTranslateSheet(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = fromText,
-                        onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
-                        label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = toText,
-                        onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
-                        label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.manga_batch_from), style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, softWrap = false)
+                        InputField(
+                            value = fromText,
+                            onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
+                            placeholder = "1",
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.manga_batch_to), style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, softWrap = false)
+                        InputField(
+                            value = toText,
+                            onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
+                            placeholder = defaultTo.toString(),
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 Text(
@@ -379,11 +389,10 @@ fun BatchMangaTranslateSheet(
             }
 
             if (creatingNewGroup) {
-                OutlinedTextField(
+                InputField(
                     value = newGroupName,
                     onValueChange = { newGroupName = it },
-                    label = { Text(stringResource(R.string.manga_batch_new_group_hint), maxLines = 1, softWrap = false) },
-                    singleLine = true,
+                    placeholder = stringResource(R.string.manga_batch_new_group_hint),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -437,10 +446,9 @@ private fun RangeChip(label: String, onClick: () -> Unit) {
     val colors = BrowserTheme.colors
     Box(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(colors.surface)
+            .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
             .tactilePress(scaleDown = 0.92f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

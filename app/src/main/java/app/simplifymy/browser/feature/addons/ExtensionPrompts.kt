@@ -1,14 +1,11 @@
 package app.simplifymy.browser.feature.addons
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,10 +24,10 @@ import app.simplifymy.browser.R
 import app.simplifymy.browser.components
 import app.simplifymy.browser.ui.component.BrowserDialog
 import app.simplifymy.browser.ui.component.Checkbox
+import app.simplifymy.browser.ui.component.LiquidGlassBottomSheet
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.Space
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
 import mozilla.components.browser.state.state.WebExtensionState
 import mozilla.components.browser.state.state.extension.WebExtensionPromptRequest
 import mozilla.components.browser.state.state.extension.WebExtensionPromptRequest.AfterInstallation.Permissions
@@ -111,17 +108,11 @@ private fun PermissionsDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtensionPopup(extension: WebExtensionState, onDismiss: () -> Unit) {
     val session = extension.popupSession ?: return
     val engine = LocalContext.current.components.engine
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = Radius.sheet,
-        containerColor = BrowserTheme.colors.surfaceAlt,
-        tonalElevation = 0.dp,
-    ) {
+    LiquidGlassBottomSheet(onDismiss = onDismiss) { _ ->
         val context = LocalContext.current
         val view = remember(session) { engine.createView(context).also { it.render(session) } }
         DisposableEffect(view) { onDispose { view.release() } }

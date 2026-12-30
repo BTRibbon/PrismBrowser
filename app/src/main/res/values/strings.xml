@@ -518,4 +518,10 @@
     <string name="ctx_media_label">Media link</string>
     <string name="quicksave_group_name_hint">Group name (e.g. Research)</string>
     <string name="quicksave_empty_hint">Create a Tab Group above to save this tab with a permanent preview.</string>
+    <string name="group_edit_title">Edit Tab Group</string>
+    <string name="rename_tab_placeholder">Title</string>
+    <string name="crop_aspect_card">Card 4:5</string>
+    <string name="crop_aspect_square">Square 1:1</string>
+    <string name="crop_aspect_wide">Wide 16:10</string>
+    <string name="crop_aspect_free">Free</string>
 </resources>

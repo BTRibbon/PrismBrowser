@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
@@ -53,9 +55,11 @@ import app.simplifymy.browser.feature.tabgroups.TabGroupsViewModel
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.FeedbackCue
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
-import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.Screen
+import app.simplifymy.browser.ui.component.ScreenHeader
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
@@ -151,19 +155,14 @@ fun ImportTabsScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.gutter, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconAction(BrowserIcons.Back, stringResource(R.string.action_back), onBack)
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text(stringResource(R.string.import_title), style = BrowserTheme.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.import_subtitle), style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        ScreenHeader(stringResource(R.string.import_title), onBack = onBack)
 
+        Box(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = Space.screen),
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = Space.screen),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -208,10 +207,8 @@ fun ImportTabsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
-                        .padding(12.dp),
+                        .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = false, surfaceAlpha = 0.92f, useBackdropBlur = false)
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     BasicTextField(
@@ -236,9 +233,7 @@ fun ImportTabsScreen(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Box(
                             modifier = Modifier
-                                .clip(Radius.pill)
-                                .background(colors.surfaceAlt)
-                                .border(1.dp, colors.hairline, Radius.pill)
+                                .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
                                 .tactilePress(scaleDown = 0.92f) { applyParsed(rawText) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
@@ -269,10 +264,8 @@ fun ImportTabsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
-                            .padding(12.dp),
+                            .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = false, surfaceAlpha = 0.92f, useBackdropBlur = false)
+                            .padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -312,13 +305,13 @@ fun ImportTabsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(if (checked) colors.accent.copy(alpha = 0.12f) else colors.surface)
-                            .border(1.dp, if (checked) colors.accent.copy(alpha = 0.45f) else colors.hairline, RoundedCornerShape(12.dp))
+                            .border(1.dp, if (checked) colors.accent.copy(alpha = 0.45f) else colors.hairline, RoundedCornerShape(18.dp))
                             .tactilePress(scaleDown = 0.975f) {
                                 selectedIndices = if (checked) selectedIndices - index else selectedIndices + index
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -347,9 +340,7 @@ fun ImportTabsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
+                        .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = false, surfaceAlpha = 0.92f, useBackdropBlur = false)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -373,24 +364,33 @@ fun ImportTabsScreen(
             }
             item { Spacer(Modifier.height(12.dp)) }
         }
+        }
 
         if (!migrationData.isEmpty) {
             val chosenGroups = selectedIndices.sorted().mapNotNull { migrationData.tabGroups.getOrNull(it) }
             val chosenData = migrationData.copy(tabGroups = chosenGroups)
             val totalItems = chosenGroups.sumOf { it.tabs.size } + chosenData.bookmarks.size + chosenData.topSites.size + chosenData.history.size
+            val canImport = !importing && (chosenGroups.isNotEmpty() || totalItems > 0)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.background)
                     .padding(horizontal = Space.screen, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
+                        .widthIn(max = 760.dp)
                         .fillMaxWidth()
-                        .clip(Radius.pill)
-                        .background(if (!importing && (chosenGroups.isNotEmpty() || totalItems > 0)) colors.accent else colors.surfaceAlt)
+                        .liquidGlass(
+                            shape = CircleShape,
+                            elevated = canImport,
+                            accentTint = if (canImport) colors.accent else null,
+                            variant = if (canImport) GlassVariant.Prominent else GlassVariant.Regular,
+                            useBackdropBlur = false,
+                        )
                         .tactilePress(
-                            enabled = !importing && (chosenGroups.isNotEmpty() || totalItems > 0),
+                            enabled = canImport,
                             scaleDown = 0.96f,
                             cue = FeedbackCue.GENTLE_CONFIRM,
                         ) {
@@ -430,11 +430,15 @@ private fun ImportActionPill(
     val colors = BrowserTheme.colors
     Row(
         modifier = modifier
-            .clip(Radius.pill)
-            .background(if (primary) colors.accent else colors.surfaceAlt)
-            .border(1.dp, if (primary) colors.accent else colors.hairline, Radius.pill)
+            .liquidGlass(
+                shape = CircleShape,
+                elevated = primary,
+                accentTint = if (primary) colors.accent else null,
+                variant = if (primary) GlassVariant.Prominent else GlassVariant.Regular,
+                useBackdropBlur = false,
+            )
             .tactilePress(scaleDown = 0.94f, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {

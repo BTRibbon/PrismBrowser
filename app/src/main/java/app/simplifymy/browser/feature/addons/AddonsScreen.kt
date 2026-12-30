@@ -93,19 +93,23 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
             value = state.query,
             onValueChange = actions.query,
             placeholder = stringResource(R.string.addons_search_hint),
-            modifier = modifier.fillMaxWidth().padding(horizontal = Space.screen),
+            modifier = modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = Space.screen),
             keyboardType = KeyboardType.Uri,
             onSubmit = actions.submit,
         )
     }
     HeaderScreen(stringResource(R.string.action_extensions), onBack, Modifier.fillMaxSize()) {
         if (!oneHanded) {
-            search(Modifier)
+            search(Modifier.align(Alignment.CenterHorizontally))
             SegmentedPicker(
                 options = listOf(false, true),
                 selected = state.allPlatforms,
                 onSelect = actions.setAllPlatforms,
-                modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .padding(horizontal = Space.screen, vertical = Space.base),
             ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
         }
         LazyColumn(
@@ -136,7 +140,11 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
                 options = listOf(false, true),
                 selected = state.allPlatforms,
                 onSelect = actions.setAllPlatforms,
-                modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .padding(horizontal = Space.screen, vertical = Space.base),
             ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
             search(Modifier.navigationBarsPadding().imePadding().padding(bottom = Space.base))
         }

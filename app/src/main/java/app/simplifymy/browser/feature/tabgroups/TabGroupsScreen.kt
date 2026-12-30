@@ -107,6 +107,7 @@ import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.FeedbackCue
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
@@ -1399,16 +1400,16 @@ private fun TabGroupDetailContent(
     renamingTab?.let { tab ->
         var text by remember(tab.id) { mutableStateOf(tab.title) }
         BrowserDialog(
-            title = "Rename Tab",
+            title = stringResource(R.string.tab_groups_rename),
             onDismiss = { renamingTab = null },
-            confirmLabel = "Save",
+            confirmLabel = stringResource(R.string.action_save),
             onConfirm = {
                 onRenameTab(tab.id, text)
                 renamingTab = null
             },
-            dismissLabel = "Cancel",
+            dismissLabel = stringResource(R.string.action_cancel),
         ) {
-            InputField(value = text, onValueChange = { text = it }, placeholder = "Title", modifier = Modifier.fillMaxWidth())
+            InputField(value = text, onValueChange = { text = it }, placeholder = stringResource(R.string.rename_tab_placeholder), modifier = Modifier.fillMaxWidth())
         }
     }
 
@@ -1423,6 +1424,7 @@ private fun TabGroupDetailContent(
                 onDeleteGroup()
             },
             dismissLabel = stringResource(R.string.action_cancel),
+            destructiveConfirm = true,
         ) {
             Text(
                 stringResource(R.string.delete_group_confirm_msg, tabs.size),
@@ -1954,13 +1956,13 @@ private fun GroupEditorDialog(
     var color by remember(initial?.id) { mutableLongStateOf(initial?.colorArgb ?: GROUP_PALETTE.first()) }
     val colors = BrowserTheme.colors
     BrowserDialog(
-        title = if (initial == null) "New Tab Group" else "Edit Tab Group",
+        title = stringResource(if (initial == null) R.string.tab_groups_new else R.string.group_edit_title),
         onDismiss = onDismiss,
-        confirmLabel = "Save",
+        confirmLabel = stringResource(R.string.action_save),
         onConfirm = { if (name.isNotBlank()) onSave(name.trim(), color, initial?.isPinned ?: false) },
-        dismissLabel = "Cancel",
+        dismissLabel = stringResource(R.string.action_cancel),
     ) {
-        InputField(value = name, onValueChange = { name = it }, placeholder = "Group name", modifier = Modifier.fillMaxWidth())
+        InputField(value = name, onValueChange = { name = it }, placeholder = stringResource(R.string.quicksave_group_name_hint), modifier = Modifier.fillMaxWidth())
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(GROUP_PALETTE) { swatch ->
                 val picked = swatch == color
@@ -2003,18 +2005,28 @@ internal fun GroupPickerSheet(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = BrowserTheme.type.title, color = colors.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet, glass = true)
             }
             if (creating) {
                 InputField(newName, { newName = it }, stringResource(R.string.manga_batch_new_group_hint), Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    Box(Modifier.clip(Radius.pill).background(colors.surfaceAlt).tactilePress(scaleDown = 0.92f) { creating = false }.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Box(
+                        Modifier
+                            .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
+                            .tactilePress(scaleDown = 0.92f) { creating = false }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
                         Text(stringResource(R.string.action_cancel), style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
                     }
                     Box(
                         Modifier
-                            .clip(Radius.pill)
-                            .background(colors.accent)
+                            .liquidGlass(
+                                shape = CircleShape,
+                                elevated = false,
+                                accentTint = colors.accent,
+                                variant = GlassVariant.Prominent,
+                                useBackdropBlur = false,
+                            )
                             .tactilePress(scaleDown = 0.92f, cue = FeedbackCue.WARM_CLICK) {
                                 if (newName.isNotBlank()) {
                                     onCreateGroup(newName.trim(), newColor) { createdId ->
@@ -2077,20 +2089,26 @@ internal fun GroupPickerSheet(
             }
 
             if (multiSelect) {
+                val canConfirm = selected.isNotEmpty()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(Radius.pill)
-                        .background(if (selected.isEmpty()) colors.surfaceAlt else colors.accent)
-                        .tactilePress(enabled = selected.isNotEmpty(), scaleDown = 0.96f, cue = FeedbackCue.GENTLE_CONFIRM) { onConfirm(selected) }
+                        .liquidGlass(
+                            shape = CircleShape,
+                            elevated = canConfirm,
+                            accentTint = if (canConfirm) colors.accent else null,
+                            variant = if (canConfirm) GlassVariant.Prominent else GlassVariant.Regular,
+                            useBackdropBlur = false,
+                        )
+                        .tactilePress(enabled = canConfirm, scaleDown = 0.96f, cue = FeedbackCue.GENTLE_CONFIRM) { onConfirm(selected) }
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (selected.isEmpty()) stringResource(R.string.select_groups_cta)
+                        if (!canConfirm) stringResource(R.string.select_groups_cta)
                         else stringResource(R.string.add_to_n_groups_cta, selected.size),
                         style = BrowserTheme.type.label,
-                        color = if (selected.isEmpty()) colors.textFaint else colors.onAccent,
+                        color = if (!canConfirm) colors.textFaint else colors.onAccent,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -2138,7 +2156,7 @@ private fun SingleTabActionSheet(
                     Text(item.tab.title.ifBlank { item.tab.domain }, style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${item.tab.domain} · ${item.tab.parsedPreviewMode.name.lowercase().replace('_', ' ')}", style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet, glass = true)
             }
             MenuDivider()
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {

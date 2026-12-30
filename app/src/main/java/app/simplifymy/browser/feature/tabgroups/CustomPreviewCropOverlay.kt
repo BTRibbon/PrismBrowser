@@ -1,6 +1,7 @@
 package app.simplifymy.browser.feature.tabgroups
 
 import android.graphics.Bitmap
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,8 +50,10 @@ import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.FeedbackCue
+import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
@@ -56,11 +61,11 @@ import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
 import kotlin.math.abs
 
-private enum class CropAspect(val label: String, val ratio: Float?) {
-    CARD("Card 4:5", 0.8f),
-    SQUARE("Square 1:1", 1.0f),
-    WIDE("Wide 16:10", 1.6f),
-    FREE("Free", null),
+private enum class CropAspect(@StringRes val labelRes: Int, val ratio: Float?) {
+    CARD(R.string.crop_aspect_card, 0.8f),
+    SQUARE(R.string.crop_aspect_square, 1.0f),
+    WIDE(R.string.crop_aspect_wide, 1.6f),
+    FREE(R.string.crop_aspect_free, null),
 }
 
 private enum class DragMode { NONE, MOVE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
@@ -125,7 +130,7 @@ fun CustomPreviewCropOverlay(
                     .padding(horizontal = Space.gutter, vertical = Space.base),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconAction(BrowserIcons.Close, "Cancel", onCancel, tint = Color.White)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_cancel), onCancel, tint = Color.White, glass = true)
                 Column(Modifier.weight(1f).padding(horizontal = Space.base)) {
                     Text(
                         stringResource(R.string.crop_title),
@@ -274,84 +279,105 @@ fun CustomPreviewCropOverlay(
                 }
             }
 
-            // Aspect presets + actions
-            Column(
+            // Floating concentric Liquid Glass bottom panel
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xEE111114))
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            elevated = true,
+                            surfaceAlpha = 0.88f,
+                            useBackdropBlur = false,
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    CropAspect.entries.forEach { preset ->
-                        val active = preset == aspect
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CropAspect.entries.forEach { preset ->
+                            val active = preset == aspect
+                            Box(
+                                modifier = Modifier
+                                    .liquidGlass(
+                                        shape = CircleShape,
+                                        elevated = false,
+                                        accentTint = if (active) colors.accent else null,
+                                        variant = if (active) GlassVariant.Prominent else GlassVariant.Regular,
+                                        useBackdropBlur = false,
+                                    )
+                                    .tactilePress(scaleDown = 0.92f) {
+                                        applyAspect(preset)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    stringResource(preset.labelRes),
+                                    style = BrowserTheme.type.label,
+                                    color = if (active) colors.onAccent else colors.text,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .clip(Radius.pill)
-                                .background(if (active) colors.accent else Color(0xFF222226))
-                                .border(1.dp, if (active) colors.accent else Color(0xFF34343A), Radius.pill)
-                                .tactilePress(scaleDown = 0.92f) {
-                                    applyAspect(preset)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .weight(1f)
+                                .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
+                                .tactilePress(scaleDown = 0.94f, onClick = onCancel)
+                                .padding(vertical = 13.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                preset.label,
+                                stringResource(R.string.action_cancel),
                                 style = BrowserTheme.type.label,
-                                color = if (active) colors.onAccent else Color.White,
+                                color = colors.text,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(Radius.pill)
-                            .background(Color(0xFF222226))
-                            .tactilePress(scaleDown = 0.94f, onClick = onCancel)
-                            .padding(vertical = 13.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(R.string.action_cancel),
-                            style = BrowserTheme.type.label,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .clip(Radius.pill)
-                            .background(colors.accent)
-                            .tactilePress(scaleDown = 0.94f, cue = FeedbackCue.GENTLE_CONFIRM) {
-                                onSave(left, top, right, bottom)
-                            }
-                            .padding(vertical = 13.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(R.string.crop_save),
-                            style = BrowserTheme.type.label,
-                            color = colors.onAccent,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = true,
+                                    accentTint = colors.accent,
+                                    variant = GlassVariant.Prominent,
+                                    useBackdropBlur = false,
+                                )
+                                .tactilePress(scaleDown = 0.94f, cue = FeedbackCue.GENTLE_CONFIRM) {
+                                    onSave(left, top, right, bottom)
+                                }
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(R.string.crop_save),
+                                style = BrowserTheme.type.label,
+                                color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
