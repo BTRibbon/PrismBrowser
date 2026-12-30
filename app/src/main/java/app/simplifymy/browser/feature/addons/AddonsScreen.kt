@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -122,7 +123,15 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
                 AmoRow(addon, installed = addon.guid in state.installedIds, busy = addon.guid in state.busy) { actions.install(addon) }
             }
         }
-        if (oneHanded) search(Modifier.navigationBarsPadding().imePadding().padding(vertical = Space.base))
+        if (oneHanded) {
+            SegmentedPicker(
+                options = listOf(false, true),
+                selected = state.allPlatforms,
+                onSelect = actions.setAllPlatforms,
+                modifier = Modifier.padding(horizontal = Space.screen, vertical = Space.base),
+            ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
+            search(Modifier.navigationBarsPadding().imePadding().padding(bottom = Space.base))
+        }
     }
 }
 
@@ -142,7 +151,11 @@ private fun AmoRow(addon: AmoAddon, installed: Boolean, busy: Boolean, onInstall
                     tint = BrowserTheme.colors.accent,
                     modifier = Modifier.padding(Space.toolbarInset).size(20.dp),
                 )
-                busy -> Text("…", style = BrowserTheme.type.label, color = BrowserTheme.colors.textMuted, modifier = Modifier.padding(Space.toolbarInset))
+                busy -> CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = BrowserTheme.colors.accent,
+                    modifier = Modifier.padding(Space.toolbarInset).size(18.dp),
+                )
                 else -> IconAction(BrowserIcons.Plus, stringResource(R.string.addons_install), onInstall)
             }
         },

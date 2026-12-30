@@ -140,7 +140,14 @@ fun TextButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
             .padding(horizontal = Space.toolbarInset),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = BrowserTheme.type.label, color = if (primary) colors.onAccent else colors.text, maxLines = 1, softWrap = false)
+        Text(
+            label,
+            style = BrowserTheme.type.label,
+            color = if (primary) colors.onAccent else colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -217,12 +224,19 @@ fun ListRow(
 
 @Composable
 fun EmptyState(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = BrowserTheme.type.body,
-        color = BrowserTheme.colors.textFaint,
-        modifier = modifier.padding(Space.screen),
-    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.screen, vertical = Space.section),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = BrowserTheme.type.body,
+            color = BrowserTheme.colors.textFaint,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
 }
 
 @Composable

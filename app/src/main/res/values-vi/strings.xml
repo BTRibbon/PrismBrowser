@@ -480,8 +480,8 @@
     <string name="manga_custom_prompt_clear">Xoá trắng</string>
     <string name="manga_prompt_edit">Sửa</string>
     <string name="manga_prompt_add">Nhập</string>
-    <string name="manga_quick_save_live_title">Đã dịch sẵn %1$d trang — đưa vào Nhóm…</string>
-    <string name="manga_quick_save_live_hint">Lưu ngay vào Nhóm hoặc dịch tiếp phần còn lại</string>
+    <string name="manga_quick_save_live_title">Đã dịch sẵn %1$d trang</string>
+    <string name="manga_quick_save_live_hint">Đưa vào Nhóm ngay hoặc dịch tiếp</string>
     <string name="manga_batch_live_full_banner">✓ Đã dịch xong đủ %1$d/%2$d trang — đưa hết vào Nhóm ngay</string>
     <string name="manga_batch_live_partial_banner">Đã dịch sẵn %1$d/%2$d trang (tái sử dụng, không dịch lại)</string>
     <string name="manga_batch_live_partial_unknown">Đã dịch sẵn %1$d trang (tái sử dụng, không dịch lại)</string>
@@ -497,4 +497,24 @@
     <string name="action_done">Xong</string>
     <string name="manga_batch_inspect_failed">Không đọc được danh sách trang trên web này</string>
     <string name="manga_status_error">Lỗi dịch Manga</string>
+    <!-- Menu nhấn giữ liên kết & ảnh kiểu iOS Safari -->
+    <string name="ctx_open_link">Mở liên kết</string>
+    <string name="ctx_open_new_tab">Mở trong thẻ mới</string>
+    <string name="ctx_open_bg_tab">Mở trong nền</string>
+    <string name="ctx_open_private_tab">Mở thẻ ẩn danh</string>
+    <string name="ctx_save_to_group">Lưu vào Nhóm thẻ…</string>
+    <string name="ctx_copy_link">Sao chép liên kết</string>
+    <string name="ctx_share_link">Chia sẻ</string>
+    <string name="ctx_open_app">Mở</string>
+    <string name="ctx_copy_text">Sao chép</string>
+    <string name="ctx_tab_image">Ảnh</string>
+    <string name="ctx_tab_web">Web</string>
+    <string name="ctx_opened_bg_toast">Đã mở trong nền</string>
+    <string name="ctx_link_copied_toast">Đã sao chép liên kết</string>
+    <string name="ctx_loading_preview">Đang tải xem trước…</string>
+    <string name="ctx_email_label">Địa chỉ email</string>
+    <string name="ctx_phone_label">Số điện thoại</string>
+    <string name="ctx_media_label">Liên kết đa phương tiện</string>
+    <string name="quicksave_group_name_hint">Tên nhóm (vd: Đọc sau)</string>
+    <string name="quicksave_empty_hint">Tạo Nhóm thẻ ở trên để lưu thẻ này kèm ảnh xem trước vĩnh viễn.</string>
 </resources>

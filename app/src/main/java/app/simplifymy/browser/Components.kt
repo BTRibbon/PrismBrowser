@@ -235,7 +235,7 @@ class Components(private val context: Context) {
     }
 
     val imageContextMenu by lazy {
-        ImageContextMenuController(context, scope, client)
+        ImageContextMenuController(context, scope, client, previewStore)
     }
 
     val mangaBatchTranslator by lazy {

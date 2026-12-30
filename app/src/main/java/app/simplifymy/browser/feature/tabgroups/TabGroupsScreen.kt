@@ -110,6 +110,7 @@ import app.simplifymy.browser.ui.component.GridScrollbarAndJumpOverlay
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
+import app.simplifymy.browser.ui.component.LiquidGlassBottomSheet
 import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
 import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.MenuDivider
@@ -1970,32 +1971,22 @@ internal fun GroupPickerSheet(
     var newName by remember { mutableStateOf("") }
     var newColor by remember { mutableLongStateOf(GROUP_PALETTE[1]) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x99000000))
-            .touchThroughBarrier()
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
+    LiquidGlassBottomSheet(onDismiss = onDismiss) { dismissSheet ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
-                .clickable(enabled = false) {}
-                .imePadding()
-                .padding(horizontal = Space.screen, vertical = 14.dp),
+                .padding(horizontal = Space.screen, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = BrowserTheme.type.title, color = colors.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconAction(BrowserIcons.Close, "Close", onDismiss)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet)
             }
             if (creating) {
-                InputField(newName, { newName = it }, "New group name", Modifier.fillMaxWidth())
+                InputField(newName, { newName = it }, stringResource(R.string.manga_batch_new_group_hint), Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     Box(Modifier.clip(Radius.pill).background(colors.surfaceAlt).tactilePress(scaleDown = 0.92f) { creating = false }.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text("Cancel", style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.action_cancel), style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
                     }
                     Box(
                         Modifier
@@ -2016,7 +2007,7 @@ internal fun GroupPickerSheet(
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Text("Create", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
+                        Text(stringResource(R.string.quicksave_create), style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
                     }
                 }
             } else {
@@ -2031,7 +2022,7 @@ internal fun GroupPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(BrowserIcons.Plus, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    Text("New Group", style = BrowserTheme.type.label, color = colors.accent, maxLines = 1)
+                    Text(stringResource(R.string.tab_groups_new), style = BrowserTheme.type.label, color = colors.accent, maxLines = 1)
                 }
             }
 
@@ -2107,22 +2098,12 @@ private fun SingleTabActionSheet(
     onRemoveFromGroup: () -> Unit,
     onDeleteEverywhere: () -> Unit,
 ) {
-    BackHandler(onBack = onDismiss)
     val colors = BrowserTheme.colors
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x99000000))
-            .touchThroughBarrier()
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
+    LiquidGlassBottomSheet(onDismiss = onDismiss) { dismissSheet ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
-                .clickable(enabled = false) {}
-                .padding(vertical = 12.dp),
+                .padding(bottom = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Space.screen, vertical = 6.dp),
@@ -2134,7 +2115,7 @@ private fun SingleTabActionSheet(
                     Text(item.tab.title.ifBlank { item.tab.domain }, style = BrowserTheme.type.label, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${item.tab.domain} · ${item.tab.parsedPreviewMode.name.lowercase().replace('_', ' ')}", style = BrowserTheme.type.meta, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconAction(BrowserIcons.Close, "Close", onDismiss)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet)
             }
             MenuDivider()
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {

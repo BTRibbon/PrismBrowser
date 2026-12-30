@@ -56,9 +56,8 @@ import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.Haptics
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
-import app.simplifymy.browser.ui.component.liquidGlass
+import app.simplifymy.browser.ui.component.LiquidGlassBottomSheet
 import app.simplifymy.browser.ui.component.tactilePress
-import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Motion
 import app.simplifymy.browser.ui.theme.Radius
@@ -93,33 +92,13 @@ fun QuickSaveGroupSheet(
     var newGroupColor by remember { mutableLongStateOf(GROUP_PALETTE.first()) }
     val domain = remember(url) { UrlNormalizer.domainOf(url) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x99000000))
-            .touchThroughBarrier()
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
+    LiquidGlassBottomSheet(onDismiss = onDismiss) { dismissSheet ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), elevated = true, surfaceAlpha = 0.94f)
-                .clickable(enabled = false) {}
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = Space.screen, vertical = Space.toolbarInset),
+                .padding(horizontal = Space.screen, vertical = Space.base),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Drag handle
-            Box(
-                Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(width = 36.dp, height = 4.dp)
-                    .clip(Radius.pill)
-                    .background(colors.hairline),
-            )
-
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -141,7 +120,7 @@ fun QuickSaveGroupSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconAction(BrowserIcons.Close, "Close", onDismiss, tint = colors.textMuted)
+                IconAction(BrowserIcons.Close, stringResource(R.string.action_close), dismissSheet, tint = colors.textMuted)
             }
 
             // Live preview + 3 compact customization pills
@@ -235,7 +214,7 @@ fun QuickSaveGroupSheet(
                     InputField(
                         value = newGroupName,
                         onValueChange = { newGroupName = it },
-                        placeholder = "Group name (e.g. Research)",
+                        placeholder = stringResource(R.string.quicksave_group_name_hint),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -268,7 +247,7 @@ fun QuickSaveGroupSheet(
                                 }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                         ) {
-                            Text("Cancel", style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.action_cancel), style = BrowserTheme.type.label, color = colors.textMuted, maxLines = 1, softWrap = false)
                         }
                         Box(
                             modifier = Modifier
@@ -286,7 +265,7 @@ fun QuickSaveGroupSheet(
                                 }
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Text("Create", style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
+                            Text(stringResource(R.string.quicksave_create), style = BrowserTheme.type.label, color = colors.onAccent, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -309,7 +288,7 @@ fun QuickSaveGroupSheet(
             // Multi-select Tab Group checklist
             if (groups.isEmpty()) {
                 Text(
-                    "Create a Tab Group above to save this tab with a permanent preview.",
+                    stringResource(R.string.quicksave_empty_hint),
                     style = BrowserTheme.type.body,
                     color = colors.textMuted,
                     modifier = Modifier.padding(vertical = 8.dp),

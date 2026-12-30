@@ -24,6 +24,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -360,6 +361,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     // Quick-Save & Custom Preview states
     var showQuickSave by remember { mutableStateOf(false) }
     var quickSaveBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var quickSaveLinkOverride by remember { mutableStateOf<Triple<String, String, Bitmap?>?>(null) }
     var cropTarget by remember { mutableStateOf<CropTarget?>(null) }
     var photoPickerTarget by remember { mutableStateOf<SavedTabEntity?>(null) }
     var photoPickerForCurrentPage by remember { mutableStateOf(false) }
@@ -385,6 +387,20 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
     val currentGroupIds by remember(state.url) {
         if (state.url.isEmpty()) flowOf(emptyList()) else groupsViewModel.observeGroupIdsForUrl(state.url)
     }.collectAsState(initial = emptyList())
+
+    // Forward any GeckoView HitResult missed by DOM content.js (e.g. iframes, Shadow DOM, <video>)
+    LaunchedEffect(Unit) {
+        context.components.store.flow().collect { bState ->
+            val tab = bState.tabs.firstOrNull { it.id == bState.selectedTabId } ?: return@collect
+            val hit = tab.content.hitResult ?: return@collect
+            context.components.contextMenuUseCases.consumeHitResult(tab.id)
+            context.components.imageContextMenu.submitHitResult(
+                hitResult = hit,
+                referer = tab.content.url,
+                isPrivate = tab.content.private,
+            )
+        }
+    }
 
     val close = { overlay = Overlay.None }
 
@@ -998,26 +1014,36 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             }
 
             if (showQuickSave) {
+                val overrideTarget = quickSaveLinkOverride
+                val qsUrl = overrideTarget?.first ?: state.url
+                val qsTitle = overrideTarget?.second ?: state.title
+                val qsBmp = overrideTarget?.third ?: quickSaveBitmap
+                val qsInitialIds by remember(qsUrl) {
+                    if (qsUrl.isEmpty()) flowOf(emptyList()) else groupsViewModel.observeGroupIdsForUrl(qsUrl)
+                }.collectAsState(initial = if (overrideTarget == null) currentGroupIds else emptyList())
                 QuickSaveGroupSheet(
-                    url = state.url,
-                    title = state.title,
-                    previewBitmap = quickSaveBitmap,
+                    url = qsUrl,
+                    title = qsTitle,
+                    previewBitmap = qsBmp,
                     groups = groups,
-                    initialSelectedIds = currentGroupIds.toSet(),
+                    initialSelectedIds = qsInitialIds.toSet(),
                     onPinCurrentView = {
-                        context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
-                            if (bmp != null) quickSaveBitmap = bmp
+                        if (overrideTarget == null) {
+                            context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+                                if (bmp != null) quickSaveBitmap = bmp
+                            }
                         }
                     },
                     onCropPreview = {
-                        val bmp = quickSaveBitmap
-                        if (bmp != null) {
+                        if (qsBmp != null) {
                             showQuickSave = false
-                            cropTarget = CropTarget(null, state.title, state.url, bmp)
+                            quickSaveLinkOverride = null
+                            cropTarget = CropTarget(null, qsTitle, qsUrl, qsBmp)
                         }
                     },
                     onPickPhoto = {
                         showQuickSave = false
+                        quickSaveLinkOverride = null
                         photoPickerForCurrentPage = true
                         pickPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -1026,11 +1052,11 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     },
                     onSave = { selectedIds, pinView ->
                         groupsViewModel.savePageToGroups(
-                            url = state.url,
-                            title = state.title,
-                            liveTabId = state.selectedTabId,
+                            url = qsUrl,
+                            title = qsTitle,
+                            liveTabId = if (overrideTarget == null) state.selectedTabId else null,
                             selectedGroupIds = selectedIds,
-                            liveBitmap = quickSaveBitmap,
+                            liveBitmap = qsBmp,
                             pinCurrentView = pinView,
                         ) {
                             val msg = when {
@@ -1041,8 +1067,12 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                             notice = Notice(msg)
                         }
                         showQuickSave = false
+                        quickSaveLinkOverride = null
                     },
-                    onDismiss = { showQuickSave = false },
+                    onDismiss = {
+                        showQuickSave = false
+                        quickSaveLinkOverride = null
+                    },
                 )
             }
 
@@ -1297,14 +1327,23 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 ) {
                     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                         SiteNetworkMode.entries.forEach { mode ->
+                            val isSelected = activeSiteNetworkMode == mode
                             androidx.compose.foundation.layout.Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .liquidGlass(
                                         shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
                                         elevated = false,
-                                        surfaceAlpha = if (activeSiteNetworkMode == mode) 0.25f else 0.7f,
+                                        accentTint = if (isSelected) BrowserTheme.colors.accent else null,
+                                        surfaceAlpha = if (isSelected) 0.28f else 0.72f,
                                         useBackdropBlur = false,
+                                    )
+                                    .then(
+                                        if (isSelected) Modifier.border(
+                                            1.dp,
+                                            BrowserTheme.colors.accent.copy(alpha = 0.55f),
+                                            androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                        ) else Modifier,
                                     )
                                     .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                                         Haptics.click(context)
@@ -1328,9 +1367,11 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                 Text(
                                     stringResource(mode.labelRes),
                                     style = BrowserTheme.type.body,
-                                    color = BrowserTheme.colors.text,
+                                    color = if (isSelected) BrowserTheme.colors.accent else BrowserTheme.colors.text,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
-                                if (activeSiteNetworkMode == mode) {
+                                if (isSelected) {
                                     Text("✓", style = BrowserTheme.type.label, color = BrowserTheme.colors.accent)
                                 }
                             }
@@ -1377,6 +1418,50 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                             context.components.settings.setMangaTranslateEnabled(true)
                             notice = Notice(context.getString(R.string.manga_toast_enabled))
                         }
+                    },
+                    onOpenLink = { url ->
+                        viewModel.open(url)
+                    },
+                    onOpenLinkNewTab = { url ->
+                        val g = activeGroupEntity
+                        if (g != null && !state.private) {
+                            val newId = context.components.tabsUseCases.addTab(url, selectTab = true)
+                            context.components.groupSessionTracker.bind(
+                                newId,
+                                ActiveGroupContext(
+                                    groupId = g.id,
+                                    savedTabId = "",
+                                    groupName = g.name,
+                                    groupColorArgb = g.colorArgb,
+                                ),
+                            )
+                        } else {
+                            context.components.tabsUseCases.addTab(url, selectTab = true)
+                        }
+                    },
+                    onOpenLinkBackground = { url ->
+                        context.components.tabsUseCases.addTab(url, selectTab = false)
+                        Haptics.tick(context)
+                        notice = Notice(context.getString(R.string.ctx_opened_bg_toast))
+                    },
+                    onOpenLinkPrivate = { url ->
+                        context.components.tabsUseCases.addTab(url, selectTab = true, private = true)
+                    },
+                    onSaveLinkToGroup = { url, title, bmp ->
+                        quickSaveLinkOverride = Triple(url, title, bmp)
+                        showQuickSave = true
+                    },
+                    onCopyUrl = { text ->
+                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("URL", text))
+                        Haptics.tick(context)
+                        notice = Notice(context.getString(R.string.ctx_link_copied_toast))
+                    },
+                    onShareUrl = { url, title ->
+                        context.components.imageContextMenu.shareUrl(url, title)
+                    },
+                    onOpenExternal = { rawUri ->
+                        context.components.imageContextMenu.openExternalUri(rawUri)
                     },
                     onDismiss = { context.components.imageContextMenu.dismiss() },
                 )
@@ -1612,7 +1697,15 @@ private fun BrowserChrome(
                     modifier = Modifier.padding(top = topChromeDp, bottom = bottomChromeDp),
                 )
             }
-            if (editing && suggestions.isNotEmpty()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = editing && suggestions.isNotEmpty(),
+                enter = fadeIn(tween(140)) + androidx.compose.animation.slideInVertically(tween(160)) { if (top) -it / 6 else it / 6 },
+                exit = fadeOut(tween(110)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
+                    .then(if (top) Modifier.padding(top = topChromeDp) else Modifier.padding(bottom = bottomChromeDp)),
+            ) {
                 SuggestionList(
                     suggestions = suggestions,
                     nearBottom = !top,
@@ -1623,10 +1716,7 @@ private fun BrowserChrome(
                             is Suggestion.Search -> onSubmit(suggestion.text)
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(if (top) Alignment.TopCenter else Alignment.BottomCenter)
-                        .then(if (top) Modifier.padding(top = topChromeDp) else Modifier.padding(bottom = bottomChromeDp)),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
@@ -1684,6 +1774,8 @@ private fun BrowserChrome(
                                     immersiveMode = immersiveMode,
                                     mangaTranslateEnabled = mangaTranslateEnabled,
                                     mangaServerState = mangaServerState,
+                                    pcAiState = pcAiState,
+                                    siteNetworkMode = siteNetworkMode,
                                 )
                             },
                         )

@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -723,19 +724,41 @@ internal fun MangaCustomPromptDialog(
                 style = BrowserTheme.type.meta,
                 color = colors.textMuted,
             )
-            androidx.compose.material3.OutlinedTextField(
-                value = draft,
-                onValueChange = { if (it.length <= 800) draft = it },
-                placeholder = {
-                    Text(
-                        stringResource(R.string.manga_custom_prompt_placeholder),
-                        style = BrowserTheme.type.meta,
+            var promptFocused by remember { mutableStateOf(false) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(
+                        width = if (promptFocused) 1.5.dp else 0.75.dp,
+                        color = if (promptFocused) colors.accent else colors.hairline.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(14.dp),
                     )
-                },
-                minLines = 3,
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = draft,
+                    onValueChange = { if (it.length <= 800) draft = it },
+                    textStyle = BrowserTheme.type.body.copy(color = colors.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { promptFocused = it.isFocused },
+                    decorationBox = { inner ->
+                        if (draft.isEmpty()) {
+                            Text(
+                                stringResource(R.string.manga_custom_prompt_placeholder),
+                                style = BrowserTheme.type.meta,
+                                color = colors.textFaint,
+                            )
+                        }
+                        inner()
+                    },
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

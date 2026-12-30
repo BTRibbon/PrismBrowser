@@ -30,22 +30,26 @@
     return port;
   }
 
+  function broadcastToAllTabs(payload) {
+    browser.tabs.query({}).then((tabs) => {
+      for (const tab of tabs) {
+        if (tab.id != null) {
+          browser.tabs.sendMessage(tab.id, payload).catch(() => {});
+        }
+      }
+    }).catch(() => {});
+  }
+
   function handleNativeMessage(msg) {
     if (!msg || typeof msg !== "object") return;
-    if (msg.type === "dismiss_image_menu") {
-      browser.tabs.query({ active: true }).then((tabs) => {
-        for (const tab of tabs) {
-          if (tab.id != null) {
-            browser.tabs.sendMessage(tab.id, { type: "dismiss_image_menu" }).catch(() => {});
-          }
-        }
-      }).catch(() => {});
+    if (msg.type === "dismiss_image_menu" || msg.type === "dismiss_context_menu") {
+      broadcastToAllTabs({ type: "dismiss_image_menu" });
     }
   }
 
   browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || typeof msg !== "object") return false;
-    if (msg.type === "image_long_press") {
+    if (msg.type === "image_long_press" || msg.type === "web_context_press") {
       const p = ensurePort();
       if (!p) {
         sendResponse({ ok: false });

@@ -480,8 +480,8 @@
     <string name="manga_custom_prompt_clear">Clear</string>
     <string name="manga_prompt_edit">Edit</string>
     <string name="manga_prompt_add">Add</string>
-    <string name="manga_quick_save_live_title">%1$d pages translated — save to Group…</string>
-    <string name="manga_quick_save_live_hint">Save immediately or keep translating the rest</string>
+    <string name="manga_quick_save_live_title">%1$d pages translated</string>
+    <string name="manga_quick_save_live_hint">Save to Group now or keep translating</string>
     <string name="manga_batch_live_full_banner">✓ All %1$d/%2$d pages translated — ready to save to Group</string>
     <string name="manga_batch_live_partial_banner">%1$d/%2$d pages already translated (reused, no re-translate)</string>
     <string name="manga_batch_live_partial_unknown">%1$d pages already translated (reused, no re-translate)</string>
@@ -497,4 +497,24 @@
     <string name="action_done">Done</string>
     <string name="manga_batch_inspect_failed">Could not inspect pages on this site</string>
     <string name="manga_status_error">Translation error</string>
+    <!-- Safari Unified Link & Image Peek & Pop Menu -->
+    <string name="ctx_open_link">Open Link</string>
+    <string name="ctx_open_new_tab">Open in New Tab</string>
+    <string name="ctx_open_bg_tab">Open in Background</string>
+    <string name="ctx_open_private_tab">Open in Private Tab</string>
+    <string name="ctx_save_to_group">Save to Tab Group…</string>
+    <string name="ctx_copy_link">Copy Link</string>
+    <string name="ctx_share_link">Share Link</string>
+    <string name="ctx_open_app">Open</string>
+    <string name="ctx_copy_text">Copy</string>
+    <string name="ctx_tab_image">Image</string>
+    <string name="ctx_tab_web">Web</string>
+    <string name="ctx_opened_bg_toast">Opened in background tab</string>
+    <string name="ctx_link_copied_toast">Link copied</string>
+    <string name="ctx_loading_preview">Loading live preview…</string>
+    <string name="ctx_email_label">Email address</string>
+    <string name="ctx_phone_label">Phone number</string>
+    <string name="ctx_media_label">Media link</string>
+    <string name="quicksave_group_name_hint">Group name (e.g. Research)</string>
+    <string name="quicksave_empty_hint">Create a Tab Group above to save this tab with a permanent preview.</string>
 </resources>

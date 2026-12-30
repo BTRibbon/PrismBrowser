@@ -40,8 +40,6 @@ import mozilla.components.browser.thumbnails.BrowserThumbnails
 import mozilla.components.concept.base.images.ImageLoadRequest
 import mozilla.components.concept.engine.EngineSession.LoadUrlFlags
 import mozilla.components.feature.app.links.AppLinksFeature
-import mozilla.components.feature.contextmenu.ContextMenuCandidate
-import mozilla.components.feature.contextmenu.ContextMenuFeature
 import mozilla.components.feature.downloads.DownloadsFeature
 import mozilla.components.feature.downloads.manager.FetchDownloadManager
 import mozilla.components.feature.downloads.temporary.CopyDownloadFeature
@@ -161,21 +159,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private val contextMenuFeature by lazy {
-        ContextMenuFeature(
-            fragmentManager = supportFragmentManager,
-            store = components.store,
-            candidates = ContextMenuCandidate.defaultCandidates(
-                context = this,
-                tabsUseCases = components.tabsUseCases,
-                contextMenuUseCases = components.contextMenuUseCases,
-                snackBarParentView = engineView.asView(),
-            ),
-            engineView = engineView,
-            useCases = components.contextMenuUseCases,
-        )
-    }
-
     private val copyImageFeature by lazy {
         CopyDownloadFeature(
             context = applicationContext,
@@ -219,7 +202,7 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         components.notificationsDelegate.bindToActivity(this)
-        bind(sessionFeature, windowFeature, appLinksFeature, swipeRefreshFeature, fullScreenFeature, promptFeature, sitePermissionsFeature, downloadsFeature, contextMenuFeature, copyImageFeature, thumbnailsFeature)
+        bind(sessionFeature, windowFeature, appLinksFeature, swipeRefreshFeature, fullScreenFeature, promptFeature, sitePermissionsFeature, downloadsFeature, copyImageFeature, thumbnailsFeature)
         onBackPressedDispatcher.addCallback(this) {
             if (fullScreenFeature.onBackPressed() || promptFeature.onBackPressed() || sessionFeature.onBackPressed()) return@addCallback
             if (returnToCaller() || closeSelectedTab()) return@addCallback

@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -249,8 +251,27 @@ private fun TileCard(
     onMenuDismiss: () -> Unit,
 ) {
     val dismiss = { action: () -> Unit -> { onMenuDismiss(); action() } }
-    Box(modifier) {
-        val click = Modifier.combinedClickable(onClick = onOpen, onLongClick = {}).then(dragHandle)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.945f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.64f, stiffness = 560f),
+        label = "sd_tile_scale",
+    )
+    Box(
+        modifier.graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        },
+    ) {
+        val click = Modifier
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onOpen,
+                onLongClick = {},
+            )
+            .then(dragHandle)
         when (style) {
             SpeedDialStyle.Snapshot -> SnapshotTile(tile, click)
             SpeedDialStyle.Icon -> TileBox(click) { Favicon(tile.url, size = 40.dp, discover = true) }

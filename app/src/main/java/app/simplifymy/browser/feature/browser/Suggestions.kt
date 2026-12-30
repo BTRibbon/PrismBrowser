@@ -1,22 +1,19 @@
 package app.simplifymy.browser.feature.browser
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.ui.component.BrowserIcons
 import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.ListRow
 import app.simplifymy.browser.ui.component.MenuRow
+import app.simplifymy.browser.ui.component.liquidGlass
 import app.simplifymy.browser.ui.theme.BrowserTheme
-import app.simplifymy.browser.ui.theme.Radius
-import app.simplifymy.browser.ui.theme.Sizes
 import app.simplifymy.browser.ui.theme.Space
 
 private val SUGGESTION_ICON = 24.dp
@@ -35,13 +32,10 @@ fun SuggestionList(
     onPick: (Suggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = BrowserTheme.colors
     LazyColumn(
         modifier = modifier
             .padding(horizontal = Space.base, vertical = Space.gutter)
-            .clip(Radius.card)
-            .background(colors.surfaceAlt)
-            .border(Sizes.hairline, colors.hairline, Radius.card),
+            .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true, surfaceAlpha = 0.95f, useBackdropBlur = false),
         reverseLayout = nearBottom,
     ) {
         items(suggestions) { suggestion ->
