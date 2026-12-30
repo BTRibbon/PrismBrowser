@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -48,15 +49,20 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
         Text(
             title.uppercase(),
             style = BrowserTheme.type.section,
-            color = colors.textFaint,
+            color = colors.textMuted,
             modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = false, surfaceAlpha = 0.80f, useBackdropBlur = false)
+                .liquidGlass(
+                    shape = RoundedCornerShape(20.dp),
+                    elevated = false,
+                    surfaceAlpha = if (colors.isLight) 1f else 0.88f,
+                    useBackdropBlur = false,
+                )
                 .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
             content = content,
         )
     }
@@ -70,45 +76,63 @@ private fun SettingRow(
     control: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = Space.hitTarget + 4.dp)
-            .then(
-                if (onClick != null) {
-                    Modifier.tactilePress(scaleDown = 0.985f, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = Space.screen, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = BrowserTheme.type.body, color = BrowserTheme.colors.text)
-            if (hint != null) Text(hint, style = BrowserTheme.type.meta, color = BrowserTheme.colors.textFaint)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = Space.hitTarget + 4.dp)
+                .then(
+                    if (onClick != null) {
+                        Modifier.tactilePress(scaleDown = 0.985f, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = Space.screen, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.toolbarInset),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = BrowserTheme.type.body, color = BrowserTheme.colors.text)
+                if (hint != null) Text(hint, style = BrowserTheme.type.meta, color = BrowserTheme.colors.textFaint)
+            }
+            control()
         }
-        control()
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.screen)
+                .height(0.5.dp)
+                .background(BrowserTheme.colors.hairline.copy(alpha = 0.45f)),
+        )
     }
 }
 
 @Composable
 fun PickerSetting(label: String, control: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Space.screen, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            label,
-            style = BrowserTheme.type.body,
-            color = BrowserTheme.colors.text,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.screen, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                label,
+                style = BrowserTheme.type.body,
+                color = BrowserTheme.colors.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            control()
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Space.screen)
+                .height(0.5.dp)
+                .background(BrowserTheme.colors.hairline.copy(alpha = 0.45f)),
         )
-        control()
     }
 }
 

@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,8 +84,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.database.SavedTabEntity
@@ -448,7 +451,7 @@ private fun PhoneGroupsOverview(
         ) {
             Text(
                 stringResource(R.string.tab_groups_title),
-                style = BrowserTheme.type.title,
+                style = BrowserTheme.type.headline,
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -581,15 +584,22 @@ private fun GroupFolderCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.surface)
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        accent.copy(alpha = if (colors.isLight) 0.08f else 0.13f),
+                        colors.surface,
+                    ),
+                ),
+            )
             .border(
                 0.85.dp,
                 if (colors.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
-                RoundedCornerShape(18.dp),
+                RoundedCornerShape(20.dp),
             )
             .tactileCombinedPress(scaleDown = 0.965f, onLongClick = onLongClick, onClick = onClick)
-            .padding(8.dp),
+            .padding(9.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 2x2 collage of permanent saved previews
@@ -597,14 +607,14 @@ private fun GroupFolderCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.05f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.background),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.background.copy(alpha = if (colors.isLight) 0.55f else 0.85f)),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             for (r in 0..1) {
                 Row(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     for (c in 0..1) {
                         val idx = r * 2 + c
@@ -613,10 +623,17 @@ private fun GroupFolderCard(
                             SavedTabPreview(
                                 previewKey = key,
                                 targetWidthPx = 240,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(7.dp)),
                             )
                         } else {
-                            Box(Modifier.weight(1f).fillMaxHeight().background(colors.surfaceAlt))
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(colors.surfaceAlt)
+                                    .background(accent.copy(alpha = 0.06f)),
+                            )
                         }
                     }
                 }
@@ -630,18 +647,26 @@ private fun GroupFolderCard(
             Box(Modifier.size(9.dp).clip(CircleShape).background(accent))
             Text(
                 summary.group.name,
-                style = BrowserTheme.type.label,
+                style = BrowserTheme.type.label.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                summary.tabCount.toString(),
-                style = BrowserTheme.type.meta,
-                color = colors.textMuted,
-                maxLines = 1,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(Radius.pill)
+                    .background(accent.copy(alpha = if (colors.isLight) 0.13f else 0.18f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    summary.tabCount.toString(),
+                    style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -1440,7 +1465,7 @@ private fun SavedTabGridCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
+    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 16.dp)
     val locked = item.tab.parsedPreviewMode.isCustomLocked
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(item.tab.previewKey) { arrayOfNulls<Bitmap>(1) }
@@ -1464,7 +1489,7 @@ private fun SavedTabGridCard(
                 }
                 .clip(shape)
                 .border(
-                    width = if (selected || isActiveOpen) 2.5.dp else 1.dp,
+                    width = if (selected || isActiveOpen) 2.dp else 0.85.dp,
                     color = if (selected || isActiveOpen) colors.accent else colors.hairline.copy(alpha = 0.7f),
                     shape = shape,
                 ),
@@ -1616,7 +1641,14 @@ private fun HeaderActionPill(
         modifier = modifier
             .then(
                 if (accent) {
-                    Modifier.clip(Radius.pill).background(colors.accent)
+                    Modifier
+                        .clip(Radius.pill)
+                        .background(Brush.verticalGradient(listOf(colors.accent, colors.accent.copy(alpha = 0.88f))))
+                        .border(
+                            0.75.dp,
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), Color.Transparent)),
+                            Radius.pill,
+                        )
                 } else {
                     Modifier.liquidGlass(shape = Radius.pill, elevated = false)
                 },
@@ -1629,7 +1661,10 @@ private fun HeaderActionPill(
         Icon(icon, contentDescription = label, tint = if (accent) colors.onAccent else colors.text, modifier = Modifier.size(14.dp))
         Text(
             label,
-            style = BrowserTheme.type.meta,
+            style = BrowserTheme.type.label.copy(
+                fontSize = 13.sp,
+                fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
+            ),
             color = if (accent) colors.onAccent else colors.text,
             maxLines = 1,
             softWrap = false,

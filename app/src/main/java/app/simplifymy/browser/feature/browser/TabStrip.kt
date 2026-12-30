@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -138,8 +139,9 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
             .liquidGlass(
                 shape = shape,
                 elevated = selected,
-                surfaceAlpha = if (selected) 0.86f else 0.56f,
+                surfaceAlpha = if (selected) 0.90f else 0.50f,
             )
+            .then(if (selected) Modifier.border(1.dp, colors.accent.copy(alpha = 0.55f), shape) else Modifier)
             .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +150,7 @@ private fun TabChip(tab: TabItem, selected: Boolean, onClick: () -> Unit, onClos
         Favicon(tab.url.takeUnless { tab.speedDial }.orEmpty(), bitmap = tab.icon, private = tab.private)
         Text(
             tabTitle(tab),
-            style = BrowserTheme.type.meta,
+            style = BrowserTheme.type.meta.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
             color = if (selected) colors.text else colors.text.copy(alpha = 0.78f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
@@ -175,8 +176,8 @@ private fun displayUrl(url: String, host: Color, path: Color): AnnotatedString {
     val bare = url.substringAfter("://").removePrefix("www.").removeSuffix("/")
     val split = bare.indexOf('/').takeIf { it >= 0 } ?: bare.length
     return buildAnnotatedString {
-        withStyle(SpanStyle(color = host)) { append(bare.take(split)) }
-        withStyle(SpanStyle(color = path)) { append(bare.drop(split)) }
+        withStyle(SpanStyle(color = host, fontWeight = FontWeight.Medium)) { append(bare.take(split)) }
+        withStyle(SpanStyle(color = path.copy(alpha = 0.78f), fontWeight = FontWeight.Normal)) { append(bare.drop(split)) }
     }
 }
 

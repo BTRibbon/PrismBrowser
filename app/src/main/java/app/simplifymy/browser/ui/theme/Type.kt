@@ -60,32 +60,33 @@ data class BrowserType(
     val section: TextStyle,
 )
 
-private fun sans(family: FontFamily, size: Float, weight: Int, tracking: Float = 0f) = TextStyle(
+private fun sans(
+    family: FontFamily,
+    size: Float,
+    weight: Int,
+    tracking: Float = 0f,
+    tnum: Boolean = false,
+    lineHeightSp: Float? = null,
+) = TextStyle(
     fontFamily = family,
     fontSize = size.sp,
     fontWeight = FontWeight(weight),
     letterSpacing = tracking.em,
-)
-
-private fun mono(size: Float, weight: Int, tracking: Float = 0f) = TextStyle(
-    fontFamily = Mono,
-    fontSize = size.sp,
-    fontWeight = FontWeight(weight),
-    letterSpacing = tracking.em,
-    fontFeatureSettings = "tnum",
+    lineHeight = if (lineHeightSp != null) lineHeightSp.sp else TextStyle.Default.lineHeight,
+    fontFeatureSettings = if (tnum) "tnum" else null,
 )
 
 fun browserType(family: InterfaceFamily, scale: TextScale): BrowserType {
     val ui = family.family
     val s = scale.factor
     return BrowserType(
-        display = sans(ui, 27 * s, 600, -0.03f),
-        headline = sans(ui, 22 * s, 600, -0.02f),
-        title = sans(ui, 19 * s, 600, -0.02f),
-        body = sans(ui, 14.5f * s, 400),
-        label = sans(ui, 14 * s, 500),
-        value = mono(13 * s, 400),
-        meta = mono(11.5f * s, 400),
-        section = mono(10.5f * s, 500, 0.09f),
+        display = sans(ui, 26 * s, 700, -0.025f),
+        headline = sans(ui, 22 * s, 700, -0.02f),
+        title = sans(ui, 19.5f * s, 600, -0.02f),
+        body = sans(ui, 14.5f * s, 400, lineHeightSp = 20f * s),
+        label = sans(ui, 14 * s, 500, lineHeightSp = 19f * s),
+        value = sans(ui, 13.5f * s, 500, tnum = true),
+        meta = sans(ui, 12f * s, 400, tnum = true, lineHeightSp = 16.5f * s),
+        section = sans(ui, 11.5f * s, 600, 0.06f, tnum = true),
     )
 }

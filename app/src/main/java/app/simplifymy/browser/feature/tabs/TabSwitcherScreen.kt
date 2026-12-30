@@ -453,35 +453,43 @@ fun TabSwitcherScreen(
                                 Spacer(Modifier.width(8.dp))
                             }
                         } else {
-                            // Compact 2×..8× grid zoom bar matching Tab Groups!
+                            // Large Title + subtitle header matching Tab Groups!
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = Space.toolbarInset, vertical = 6.dp),
+                                    .padding(start = Space.toolbarInset, end = Space.toolbarInset, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
-                                    style = BrowserTheme.type.meta,
-                                    color = colors.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(if (activeMode == TabSwitcherMode.Private) R.string.private_label else R.string.action_tabs),
+                                        style = BrowserTheme.type.headline,
+                                        color = colors.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
+                                        style = BrowserTheme.type.meta,
+                                        color = colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 Box {
                                     Row(
                                         modifier = Modifier
                                             .clip(Radius.pill)
                                             .background(colors.surfaceAlt)
-                                            .border(1.dp, colors.hairline, Radius.pill)
+                                            .border(0.85.dp, colors.hairline, Radius.pill)
                                             .tactilePress(scaleDown = 0.92f) { showColMenu = true }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(BrowserIcons.Grid, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                                        Text("${cols}×", style = BrowserTheme.type.meta, color = colors.text, maxLines = 1, softWrap = false)
+                                        Text("${cols}×", style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold), color = colors.text, maxLines = 1, softWrap = false)
                                     }
                                     LiquidGlassDropdownMenu(
                                         expanded = showColMenu,
@@ -502,7 +510,7 @@ fun TabSwitcherScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(34.dp)
+                                        .size(36.dp)
                                         .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
                                         .tactilePress(scaleDown = 0.88f, onClick = onOpenSettings),
                                     contentAlignment = Alignment.Center,
@@ -511,7 +519,7 @@ fun TabSwitcherScreen(
                                         BrowserIcons.Settings,
                                         contentDescription = stringResource(R.string.action_settings),
                                         tint = colors.text,
-                                        modifier = Modifier.size(17.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -830,7 +838,7 @@ private fun TabCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
-    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 14.dp)
+    val shape = RoundedCornerShape(if (columns >= 6) 6.dp else 16.dp)
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(tab.id) { arrayOfNulls<Bitmap>(1) }
     Column(
@@ -850,7 +858,7 @@ private fun TabCard(
                 }
                 .clip(shape)
                 .border(
-                    if (checked || (!multiSelect && selected)) 2.5.dp else 1.dp,
+                    if (checked || (!multiSelect && selected)) 2.dp else 0.85.dp,
                     if (checked || (!multiSelect && selected)) colors.accent else colors.hairline.copy(alpha = 0.75f),
                     shape,
                 ),
