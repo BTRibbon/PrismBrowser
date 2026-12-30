@@ -54,7 +54,16 @@ class MangaTranslatorController(
     private val storyContext by lazy {
         MangaStoryContext(storageDir = java.io.File(context.filesDir, "manga_story_context"))
     }
+    val liveVault by lazy {
+        LiveTranslatedVault(java.io.File(context.cacheDir, "live_manga_vault"))
+    }
     private val cleanerAndTypesetter by lazy { MangaCleanerAndTypesetter(context) }
+
+    fun countLiveTranslatedForUrl(pageUrl: String): Int {
+        if (pageUrl.isBlank()) return 0
+        val key = MangaStoryContext.deriveSeriesKey(pageUrl, pageUrl)
+        return liveVault.countSeriesPages(key)
+    }
 
     private val _activeSeriesKey = MutableStateFlow("")
     val activeSeriesKey: StateFlow<String> = _activeSeriesKey.asStateFlow()
@@ -228,6 +237,7 @@ class MangaTranslatorController(
         val count = pageCache.size()
         pageCache.evictAll()
         storyContext.clear()
+        liveVault.clear()
         _storyMemoryVersion.value++
         return count
     }
@@ -1013,6 +1023,20 @@ class MangaTranslatorController(
             if (settingsEpoch.get() != reqEpoch) {
                 Log.i(TAG, "Skipping cache/log for stale page $imageKey (reqEpoch=$reqEpoch cur=${settingsEpoch.get()})")
                 return null
+            }
+
+            runCatching {
+                val origWebp = encodeWebp(bitmap)
+                liveVault.recordPage(
+                    seriesKey = seriesKey,
+                    imageKey = imageKey,
+                    referer = referer,
+                    langCode = s.mangaTargetLang.code,
+                    origWebp = origWebp,
+                    transWebp = webpBytes,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                )
             }
 
             pageCache.put(cacheKey, webpBytes)

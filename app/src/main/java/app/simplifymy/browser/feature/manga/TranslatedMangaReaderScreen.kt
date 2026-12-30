@@ -546,6 +546,26 @@ fun TranslatedMangaReaderScreen(
                             softWrap = false,
                         )
                     }
+                    if (isBatchingThis && batchProgress.completed > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC166534))
+                                .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
+                                    Haptics.click(context)
+                                    context.components.mangaBatchTranslator.finishAndKeepProgress()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.manga_reader_keep_pages, batchProgress.completed),
+                                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color(0xFFBBF7D0),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)

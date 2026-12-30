@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MangaQuickControlSheet(
     showBatchAction: Boolean = false,
+    currentPageUrl: String = "",
     onStartBatch: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
@@ -72,6 +73,10 @@ fun MangaQuickControlSheet(
     val translationLog by context.components.mangaTranslator.translationLog.collectAsStateWithLifecycle()
     val activeSeriesKey by context.components.mangaTranslator.activeSeriesKey.collectAsStateWithLifecycle()
     val storyMemoryVersion by context.components.mangaTranslator.storyMemoryVersion.collectAsStateWithLifecycle()
+    val liveVaultVersion by context.components.mangaTranslator.liveVault.version.collectAsStateWithLifecycle()
+    val liveCount = remember(currentPageUrl, liveVaultVersion) {
+        context.components.mangaTranslator.countLiveTranslatedForUrl(currentPageUrl)
+    }
     val storyStats = remember(activeSeriesKey, storyMemoryVersion) {
         context.components.mangaTranslator.activeStoryStats()
     }
@@ -498,25 +503,54 @@ fun MangaQuickControlSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.accent.copy(alpha = 0.14f))
+                        .background(if (liveCount > 0) Color(0x2622C55E) else colors.accent.copy(alpha = 0.14f))
+                        .border(
+                            width = if (liveCount > 0) 1.dp else 0.dp,
+                            color = if (liveCount > 0) Color(0x6622C55E) else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp),
+                        )
                         .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
                             Haptics.click(context)
                             onDismiss()
                             onStartBatch()
                         }
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
-                    Icon(BrowserIcons.Download, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                    Text(
-                        stringResource(R.string.menu_manga_batch_translate),
-                        style = BrowserTheme.type.label,
-                        color = colors.accent,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
+                    Icon(
+                        BrowserIcons.Download,
+                        contentDescription = null,
+                        tint = if (liveCount > 0) Color(0xFF22C55E) else colors.accent,
+                        modifier = Modifier.size(16.dp),
                     )
+                    if (liveCount > 0) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.manga_quick_save_live_title, liveCount),
+                                style = BrowserTheme.type.label,
+                                color = Color(0xFF22C55E),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                stringResource(R.string.manga_quick_save_live_hint),
+                                style = BrowserTheme.type.meta,
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Text(
+                            stringResource(R.string.menu_manga_batch_translate),
+                            style = BrowserTheme.type.label,
+                            color = colors.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

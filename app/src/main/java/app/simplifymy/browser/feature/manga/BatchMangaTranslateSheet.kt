@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
 import app.simplifymy.browser.core.database.TabGroupSummary
+import app.simplifymy.browser.core.manga.BatchSaveMode
+import app.simplifymy.browser.core.manga.LiveVaultPage
 import app.simplifymy.browser.core.manga.MangaTranslatorController
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.settings.MangaTargetLang
@@ -49,12 +51,14 @@ fun BatchMangaTranslateSheet(
     chapterInfo: MangaTranslatorController.ChapterInspectInfo,
     groups: List<TabGroupSummary>,
     initialTargetLang: MangaTargetLang = MangaTargetLang.Vietnamese,
+    liveTranslatedPages: Map<Int, LiveVaultPage> = emptyMap(),
     onStart: (
         fromPage: Int,
         toPage: Int,
         existingGroupId: String?,
         newGroupName: String?,
         targetLangs: List<MangaTargetLang>,
+        saveMode: BatchSaveMode,
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -66,6 +70,19 @@ fun BatchMangaTranslateSheet(
         else -> (chapterInfo.currentPage + 4).coerceAtLeast(chapterInfo.currentPage)
     }
 
+    val cachedCount = liveTranslatedPages.size
+    val isFullDone = detectedTotal > 0 && cachedCount >= detectedTotal
+    val hasPartial = cachedCount > 0 && !isFullDone
+
+    var saveMode by remember(cachedCount, isFullDone) {
+        mutableStateOf(
+            when {
+                isFullDone -> BatchSaveMode.SAVE_ONLY_TRANSLATED
+                hasPartial -> BatchSaveMode.SAVE_AND_CONTINUE
+                else -> BatchSaveMode.NORMAL
+            },
+        )
+    }
     var fromText by remember(chapterInfo) { mutableStateOf("1") }
     var toText by remember(chapterInfo) { mutableStateOf(defaultTo.toString()) }
     var selectedLang by remember(initialTargetLang) { mutableStateOf(initialTargetLang) }
@@ -82,19 +99,33 @@ fun BatchMangaTranslateSheet(
         }
     }
 
+    val isSaveOnly = cachedCount > 0 && saveMode == BatchSaveMode.SAVE_ONLY_TRANSLATED
     val fromVal = fromText.toIntOrNull()?.coerceAtLeast(1) ?: 1
     val toVal = toText.toIntOrNull()?.coerceAtLeast(fromVal) ?: fromVal
     val count = (toVal - fromVal + 1).coerceAtLeast(1)
+    val alreadyInRange = remember(liveTranslatedPages, fromVal, toVal, targetLangs) {
+        (fromVal..toVal).count { pn ->
+            val vp = liveTranslatedPages[pn] ?: return@count false
+            targetLangs.all { l -> vp.layerFiles.containsKey(l.code) }
+        }
+    }
+    val remainingToTranslate = (count - alreadyInRange).coerceAtLeast(0)
     val isVi = Locale.getDefault().language == "vi"
     val perPageMs = if (selectedLang == MangaTargetLang.Romaji) 2_500L else if (includeRomaji) 17_000L else 16_000L
-    val etaText = PreviewHydrator.formatEta(count * perPageMs, isVi)
+    val etaText = PreviewHydrator.formatEta(remainingToTranslate * perPageMs, isVi)
 
     val canStart = if (creatingNewGroup) newGroupName.trim().isNotEmpty() else selectedGroupId != null
+    val confirmText = when {
+        isSaveOnly && isFullDone -> stringResource(R.string.manga_batch_save_all_btn, cachedCount)
+        isSaveOnly -> stringResource(R.string.manga_batch_save_partial_btn, cachedCount)
+        hasPartial -> stringResource(R.string.manga_batch_save_and_continue_btn)
+        else -> stringResource(R.string.manga_batch_start_btn)
+    }
 
     BrowserDialog(
         title = stringResource(R.string.manga_batch_sheet_title),
         onDismiss = onDismiss,
-        confirmLabel = stringResource(R.string.manga_batch_start_btn),
+        confirmLabel = confirmText,
         onConfirm = {
             if (canStart) {
                 Haptics.click(context)
@@ -104,6 +135,7 @@ fun BatchMangaTranslateSheet(
                     if (creatingNewGroup) null else selectedGroupId,
                     if (creatingNewGroup) newGroupName.trim() else null,
                     targetLangs,
+                    saveMode,
                 )
             }
         },
@@ -117,110 +149,161 @@ fun BatchMangaTranslateSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = if (detectedTotal > 0) {
-                    stringResource(R.string.manga_batch_detected_pages, detectedTotal, chapterInfo.currentPage)
-                } else {
-                    stringResource(R.string.manga_batch_current_page_only, chapterInfo.currentPage)
-                },
-                style = BrowserTheme.type.meta,
-                color = colors.accent,
-            )
 
-            // Language selector + optional simultaneous Romaji layer
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                MangaTargetLang.entries.forEach { lang ->
-                    val chosen = selectedLang == lang
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (chosen) colors.accent else colors.surface)
-                            .tactilePress(scaleDown = 0.94f, hapticOnClick = false) {
+            // Live-translated vault status & mode switcher
+            if (cachedCount > 0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x1F22C55E))
+                        .border(1.dp, Color(0x6622C55E), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (isFullDone) {
+                            stringResource(R.string.manga_batch_live_full_banner, cachedCount, detectedTotal)
+                        } else if (detectedTotal > 0) {
+                            stringResource(R.string.manga_batch_live_partial_banner, cachedCount, detectedTotal)
+                        } else {
+                            stringResource(R.string.manga_batch_live_partial_unknown, cachedCount)
+                        },
+                        style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFF22C55E),
+                    )
+                    if (hasPartial) {
+                        SaveModeRow(
+                            label = stringResource(R.string.manga_batch_mode_save_continue),
+                            selected = saveMode == BatchSaveMode.SAVE_AND_CONTINUE,
+                            onClick = {
                                 Haptics.tick(context)
-                                selectedLang = lang
-                            }
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(lang.labelRes),
-                            style = BrowserTheme.type.meta.copy(fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium),
-                            color = if (chosen) colors.onAccent else colors.text,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                                saveMode = BatchSaveMode.SAVE_AND_CONTINUE
+                            },
+                        )
+                        SaveModeRow(
+                            label = stringResource(R.string.manga_batch_mode_save_only, cachedCount),
+                            selected = saveMode == BatchSaveMode.SAVE_ONLY_TRANSLATED,
+                            onClick = {
+                                Haptics.tick(context)
+                                saveMode = BatchSaveMode.SAVE_ONLY_TRANSLATED
+                            },
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = if (detectedTotal > 0) {
+                        stringResource(R.string.manga_batch_detected_pages, detectedTotal, chapterInfo.currentPage)
+                    } else {
+                        stringResource(R.string.manga_batch_current_page_only, chapterInfo.currentPage)
+                    },
+                    style = BrowserTheme.type.meta,
+                    color = colors.accent,
+                )
             }
-            if (selectedLang != MangaTargetLang.Romaji) {
+
+            // Hide redundant language/range controls when doing instant "Save only already-translated"
+            if (!isSaveOnly) {
+                // Language selector + optional simultaneous Romaji layer
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.manga_include_romaji_label),
-                        style = BrowserTheme.type.meta,
-                        color = colors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    )
-                    Toggle(
-                        checked = includeRomaji,
-                        onCheckedChange = { includeRomaji = it },
-                    )
-                }
-            }
-
-            // Quick range presets
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (detectedTotal > 0) {
-                    RangeChip(stringResource(R.string.manga_batch_all)) {
-                        fromText = "1"
-                        toText = detectedTotal.toString()
+                    MangaTargetLang.entries.forEach { lang ->
+                        val chosen = selectedLang == lang
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (chosen) colors.accent else colors.surface)
+                                .tactilePress(scaleDown = 0.94f, hapticOnClick = false) {
+                                    Haptics.tick(context)
+                                    selectedLang = lang
+                                }
+                                .padding(horizontal = 6.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(lang.labelRes),
+                                style = BrowserTheme.type.meta.copy(fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (chosen) colors.onAccent else colors.text,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    RangeChip(stringResource(R.string.manga_batch_from_here)) {
+                }
+                if (selectedLang != MangaTargetLang.Romaji) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.manga_include_romaji_label),
+                            style = BrowserTheme.type.meta,
+                            color = colors.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Toggle(
+                            checked = includeRomaji,
+                            onCheckedChange = { includeRomaji = it },
+                        )
+                    }
+                }
+
+                // Quick range presets
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (detectedTotal > 0) {
+                        RangeChip(stringResource(R.string.manga_batch_all)) {
+                            fromText = "1"
+                            toText = detectedTotal.toString()
+                        }
+                        RangeChip(stringResource(R.string.manga_batch_from_here)) {
+                            fromText = chapterInfo.currentPage.toString()
+                            toText = detectedTotal.toString()
+                        }
+                    }
+                    RangeChip("+10") {
                         fromText = chapterInfo.currentPage.toString()
-                        toText = detectedTotal.toString()
+                        val rawTo = chapterInfo.currentPage + 9
+                        toText = (if (detectedTotal > 0) rawTo.coerceAtMost(detectedTotal) else rawTo).toString()
                     }
                 }
-                RangeChip("+10") {
-                    fromText = chapterInfo.currentPage.toString()
-                    val rawTo = chapterInfo.currentPage + 9
-                    toText = (if (detectedTotal > 0) rawTo.coerceAtMost(detectedTotal) else rawTo).toString()
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = fromText,
+                        onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
+                        label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = toText,
+                        onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
+                        label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-            }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = fromText,
-                    onValueChange = { s -> fromText = s.filter { it.isDigit() }.take(4) },
-                    label = { Text(stringResource(R.string.manga_batch_from), maxLines = 1, softWrap = false) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = toText,
-                    onValueChange = { s -> toText = s.filter { it.isDigit() }.take(4) },
-                    label = { Text(stringResource(R.string.manga_batch_to), maxLines = 1, softWrap = false) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = if (alreadyInRange > 0) {
+                        stringResource(R.string.manga_batch_eta_reused, alreadyInRange, remainingToTranslate, etaText.ifEmpty { "0s" })
+                    } else {
+                        stringResource(R.string.manga_batch_eta_preview, count, etaText)
+                    },
+                    style = BrowserTheme.type.meta,
+                    color = colors.textMuted,
                 )
             }
-
-            Text(
-                text = stringResource(R.string.manga_batch_eta_preview, count, etaText),
-                style = BrowserTheme.type.meta,
-                color = colors.textMuted,
-            )
 
             Text(
                 text = stringResource(R.string.manga_batch_target_group),
@@ -305,6 +388,47 @@ fun BatchMangaTranslateSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SaveModeRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) Color(0xFF22C55E).copy(alpha = 0.22f) else colors.background.copy(alpha = 0.65f))
+            .border(
+                width = if (selected) 1.dp else 0.dp,
+                color = if (selected) Color(0xFF22C55E) else Color.Transparent,
+                shape = RoundedCornerShape(9.dp),
+            )
+            .tactilePress(scaleDown = 0.97f, hapticOnClick = false, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(if (selected) Color(0xFF22C55E) else Color.Transparent)
+                .border(1.5.dp, if (selected) Color(0xFF22C55E) else colors.textFaint, CircleShape),
+        )
+        Text(
+            text = label,
+            style = BrowserTheme.type.meta.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = colors.text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

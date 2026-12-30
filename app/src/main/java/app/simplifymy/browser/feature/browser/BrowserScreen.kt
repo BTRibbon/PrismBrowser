@@ -1103,13 +1103,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 )
             }
             batchSheetInfo?.let { info ->
+                val liveMatches = remember(info) {
+                    val sKey = app.simplifymy.browser.core.manga.MangaStoryContext.deriveSeriesKey(info.pageUrl, info.pageUrl)
+                    context.components.mangaTranslator.liveVault.matchChapterPages(sKey, info)
+                }
                 BatchMangaTranslateSheet(
                     chapterInfo = info,
                     groups = groups,
                     initialTargetLang = context.components.currentSettings.value.mangaTargetLang,
-                    onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs ->
+                    liveTranslatedPages = liveMatches,
+                    onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs, saveMode ->
                         batchSheetInfo = null
-                        val count = (toP - fromP + 1).coerceAtLeast(1)
+                        val count = if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
+                            liveMatches.size.coerceAtLeast(1)
+                        } else {
+                            (toP - fromP + 1).coerceAtLeast(1)
+                        }
                         if (existingGroupId != null) {
                             val gName = groups.find { it.group.id == existingGroupId }?.group?.name ?: "Manga"
                             context.components.mangaBatchTranslator.startBatch(
@@ -1122,9 +1131,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     targetGroupId = existingGroupId,
                                     targetGroupName = gName,
                                     targetLangs = targetLangs,
+                                    saveMode = saveMode,
                                 ),
                             )
-                            notice = Notice(context.getString(R.string.manga_batch_started_toast, count, gName))
+                            notice = Notice(
+                                if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
+                                    context.getString(R.string.manga_batch_saving_toast, count, gName)
+                                } else {
+                                    context.getString(R.string.manga_batch_started_toast, count, gName)
+                                },
+                            )
                         } else if (!newGroupName.isNullOrBlank()) {
                             groupsViewModel.createGroup(newGroupName, 0xFF6E8BFFL) { created ->
                                 context.components.mangaBatchTranslator.startBatch(
@@ -1137,9 +1153,16 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                         targetGroupId = created.id,
                                         targetGroupName = created.name,
                                         targetLangs = targetLangs,
+                                        saveMode = saveMode,
                                     ),
                                 )
-                                notice = Notice(context.getString(R.string.manga_batch_started_toast, count, created.name))
+                                notice = Notice(
+                                    if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
+                                        context.getString(R.string.manga_batch_saving_toast, count, created.name)
+                                    } else {
+                                        context.getString(R.string.manga_batch_started_toast, count, created.name)
+                                    },
+                                )
                             }
                         }
                     },
@@ -1249,6 +1272,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             if (showMangaQuickSheet) {
                 MangaQuickControlSheet(
                     showBatchAction = activeMangaChapterId == null && state.url.isNotBlank(),
+                    currentPageUrl = state.url,
                     onStartBatch = {
                         scope.launch {
                             val info = context.components.mangaTranslator.inspectActiveChapter()
