@@ -2148,14 +2148,15 @@ private fun SavedTabGridCard(
                     Icon(BrowserIcons.Pin, contentDescription = "Custom pinned preview", tint = colors.accent, modifier = Modifier.size(11.dp))
                 }
             }
-            if (!multiSelect && (isDownloadingChapter || isCloudOnlyChapter) && columns <= 4) {
+            if (!multiSelect && (isDownloadingChapter || isCloudOnlyChapter) && columns <= 6) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(5.dp)
+                        .padding(if (columns >= 5) 4.dp else 5.dp)
                         .clip(Radius.pill)
-                        .background(Color(0xC8000000))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .background(Color(0xCC000000))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.28f), Radius.pill)
+                        .padding(horizontal = if (columns >= 5) 5.dp else 6.dp, vertical = 3.dp),
                 ) {
                     if (isDownloadingChapter) {
                         CircularProgressIndicator(

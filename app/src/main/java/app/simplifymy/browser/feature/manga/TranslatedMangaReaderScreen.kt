@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +105,7 @@ import kotlin.math.hypot
 @Composable
 fun TranslatedMangaReaderScreen(
     chapterId: String,
+    fallbackTitle: String = "",
     onControlsVisibleChanged: (Boolean) -> Unit = {},
     onOpenQuickSettings: () -> Unit = {},
     onOpenSourceUrl: (String) -> Unit = {},
@@ -158,8 +160,16 @@ fun TranslatedMangaReaderScreen(
     LaunchedEffect(showControls, cleanReadingMode) {
         onControlsVisibleChanged(showControls && !cleanReadingMode)
     }
-    DisposableEffect(Unit) {
-        onDispose { onControlsVisibleChanged(true) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) {
+        val window = (context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val prevLight = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            onControlsVisibleChanged(true)
+            if (prevLight != null) controller.isAppearanceLightStatusBars = prevLight
+        }
     }
 
     val scrollKey = "manga_chapter:$chapterId"
@@ -300,7 +310,9 @@ fun TranslatedMangaReaderScreen(
                         .align(Alignment.Center)
                         .padding(horizontal = 24.dp)
                         .widthIn(max = 380.dp)
-                        .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true, surfaceAlpha = 0.88f, useBackdropBlur = false, luminousSheen = true)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0xEB171822))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp))
                         .padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -483,13 +495,9 @@ fun TranslatedMangaReaderScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlass(
-                            shape = RoundedCornerShape(24.dp),
-                            elevated = true,
-                            surfaceAlpha = 0.88f,
-                            useBackdropBlur = false,
-                            luminousSheen = true,
-                        )
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xDE161720))
+                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -497,7 +505,9 @@ fun TranslatedMangaReaderScreen(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.22f, useBackdropBlur = false)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                             .tactilePress(scaleDown = 0.88f, onClick = exitWithSnapshot),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -510,7 +520,9 @@ fun TranslatedMangaReaderScreen(
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = meta?.title?.ifBlank { "Manga" } ?: "Manga",
+                            text = meta?.title?.takeIf { it.isNotBlank() }
+                                ?: fallbackTitle.takeIf { it.isNotBlank() }
+                                ?: "Manga",
                             style = BrowserTheme.type.label,
                             color = Color.White,
                             maxLines = 1,
@@ -562,7 +574,9 @@ fun TranslatedMangaReaderScreen(
                         Box(
                             modifier = Modifier
                                 .size(36.dp)
-                                .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.22f, useBackdropBlur = false)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                                 .tactilePress(scaleDown = 0.88f) { showReaderMenu = true },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -884,7 +898,9 @@ fun TranslatedMangaReaderScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp, vertical = 28.dp)
-                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.90f, useBackdropBlur = false)
+                    .clip(CircleShape)
+                    .background(Color(0xE6181922))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(

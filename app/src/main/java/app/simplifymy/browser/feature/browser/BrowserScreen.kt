@@ -1298,6 +1298,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 val chTitle = remember(chId) { context.components.translatedChapterStore.loadMeta(chId)?.title ?: "Manga" }
                 TranslatedMangaReaderScreen(
                     chapterId = chId,
+                    fallbackTitle = activeMangaSavedTab?.title.orEmpty(),
                     onControlsVisibleChanged = { readerControlsVisible = it },
                     onOpenQuickSettings = { showMangaQuickSheet = true },
                     onOpenSourceUrl = { srcUrl ->
