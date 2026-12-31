@@ -870,7 +870,15 @@ private fun LiveLinkPreviewCapturer(request: ImageContextRequest) {
     val context = LocalContext.current
     val components = context.components
     val engineView = remember(request.id) { components.engine.createView(context) }
-    val session = remember(request.id) { components.engine.createSession(private = request.isPrivate) }
+    val session = remember(request.id) {
+        components.engine.createSession(private = request.isPrivate).apply {
+            runCatching {
+                settings.mediaPlaybackRequiresUserGesture = true
+                settings.suspendMediaWhenInactive = true
+                settings.javaScriptCanOpenWindowsAutomatically = false
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(request.id) {
@@ -922,6 +930,7 @@ private fun LiveLinkPreviewCapturer(request: ImageContextRequest) {
 
         onDispose {
             runCatching { session.unregister(observer) }
+            runCatching { session.stopLoading() }
             runCatching { engineView.release() }
             runCatching { session.close() }
         }

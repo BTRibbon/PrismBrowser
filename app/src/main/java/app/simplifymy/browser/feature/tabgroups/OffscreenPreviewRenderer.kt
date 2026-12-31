@@ -27,14 +27,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import mozilla.components.concept.engine.Engine
 import mozilla.components.concept.engine.EngineSession
 import kotlin.coroutines.resume
 
+private const val SESSION_RECYCLE_INTERVAL = 20
+private const val STALL_RECYCLE_THRESHOLD = 3
+private const val STALL_PAUSE_THRESHOLD = 5
+
+private fun createHardenedOffscreenSession(engine: Engine): EngineSession =
+    engine.createSession(private = false).apply {
+        runCatching {
+            settings.mediaPlaybackRequiresUserGesture = true
+            settings.suspendMediaWhenInactive = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
+        }
+    }
+
 /**
  * Mounted ONLY while `renderQueue` is non-empty!
- * Renders queued URLs sequentially in a non-interactive offscreen GeckoView, compresses & saves
- * permanent WebP previews off the main thread (`Dispatchers.IO`), rejects rate-limit/blank/error
- * captures BEFORE saving with adaptive per-domain exponential backoff, and releases 100% RAM once done.
+ * Renders queued URLs sequentially in a non-interactive, media-hardened offscreen GeckoView,
+ * compresses & saves permanent WebP previews off the main thread (`Dispatchers.IO`), rejects
+ * rate-limit/blank/error captures BEFORE saving with adaptive per-domain exponential backoff,
+ * recycles sessions periodically to prevent GPU/AudioIPC leaks, and releases 100% RAM once done.
  */
 @Composable
 fun OffscreenPreviewRenderer(
@@ -49,22 +64,45 @@ fun OffscreenPreviewRenderer(
     val previewStore = components.previewStore
 
     val engineView = remember { components.engine.createView(context) }
-    val session = remember { components.engine.createSession(private = false) }
+    val sessionRef = remember { arrayOfNulls<EngineSession>(1) }
+    if (sessionRef[0] == null) {
+        sessionRef[0] = createHardenedOffscreenSession(components.engine)
+    }
 
     DisposableEffect(Unit) {
-        engineView.render(session)
+        sessionRef[0]?.let { engineView.render(it) }
         onDispose {
+            val current = sessionRef[0]
+            sessionRef[0] = null
+            runCatching { current?.stopLoading() }
             runCatching { engineView.release() }
-            runCatching { session.close() }
+            runCatching { current?.close() }
         }
     }
 
     LaunchedEffect(queue) {
+        suspend fun recycleSession(extraDelayMs: Long = 150L): EngineSession {
+            val old = sessionRef[0]
+            sessionRef[0] = null
+            runCatching { old?.stopLoading() }
+            runCatching { engineView.release() }
+            runCatching { old?.close() }
+            val fresh = createHardenedOffscreenSession(components.engine)
+            sessionRef[0] = fresh
+            runCatching { engineView.render(fresh) }
+            if (extraDelayMs > 0L) delay(extraDelayMs)
+            return fresh
+        }
+
         val total = queue.size
+        var loadsSinceRecycle = 0
+        var consecutiveStalls = 0
+
         queue.forEach { tab ->
             if (hydrator.isAlreadyRendered(tab.id)) return@forEach
             val titleLabel = tab.title.ifBlank { tab.domain }
             var savedOrSkipped = false
+            var stalledTab = false
             var attempt = 0
             while (!savedOrSkipped && attempt < 2) {
                 attempt++
@@ -73,8 +111,12 @@ fun OffscreenPreviewRenderer(
                 val doneBefore = hydrator.completedRenderedCount().coerceIn(0, total)
                 hydrator.reportRenderStep(doneBefore, total, titleLabel)
 
+                var session = sessionRef[0] ?: recycleSession()
                 val loadResult = withTimeoutOrNull(8_000L) {
                     loadAndWait(session, tab.url)
+                }
+                if (loadResult == null) {
+                    runCatching { session.stopLoading() }
                 }
                 val loaded = loadResult != null
                 val pageTitle = loadResult?.second.orEmpty()
@@ -87,6 +129,9 @@ fun OffscreenPreviewRenderer(
 
                 val fresh = withContext(Dispatchers.IO) { dao.findSavedTabById(tab.id) }
                 if (fresh == null || !PreviewOverwritePolicy.canAutoOverwrite(fresh.parsedPreviewMode)) {
+                    runCatching { session.stopLoading() }
+                    runCatching { session.loadUrl("about:blank") }
+                    runCatching { session.purgeHistory() }
                     savedOrSkipped = true
                     break
                 }
@@ -98,6 +143,26 @@ fun OffscreenPreviewRenderer(
                         }
                     }
                 }
+                if (loadResult == null && bitmap == null) {
+                    consecutiveStalls++
+                    stalledTab = true
+                    runCatching { session.stopLoading() }
+                    runCatching { session.loadUrl("about:blank") }
+                    runCatching { session.purgeHistory() }
+                    if (consecutiveStalls >= STALL_PAUSE_THRESHOLD) {
+                        hydrator.setPaused(true)
+                        consecutiveStalls = 0
+                        break
+                    } else if (consecutiveStalls == STALL_RECYCLE_THRESHOLD) {
+                        session = recycleSession(extraDelayMs = 400L)
+                        loadsSinceRecycle = 0
+                    }
+                    continue
+                } else {
+                    consecutiveStalls = 0
+                    stalledTab = false
+                }
+
                 if (bitmap != null && !bitmap.isRecycled) {
                     var badReason = BadPreviewDetector.isBadCapturedPreview(bitmap, pageTitle)
                     if (badReason == BadPreviewReason.BLANK_OR_BROKEN) {
@@ -149,21 +214,35 @@ fun OffscreenPreviewRenderer(
                 } else {
                     savedOrSkipped = true
                 }
+
+                // Release heavy DOM/media/AudioIPC resources between every load.
+                runCatching { session.stopLoading() }
+                runCatching { session.loadUrl("about:blank") }
+                runCatching { session.purgeHistory() }
+
+                loadsSinceRecycle++
+                if (loadsSinceRecycle >= SESSION_RECYCLE_INTERVAL) {
+                    recycleSession(extraDelayMs = 150L)
+                    loadsSinceRecycle = 0
+                }
             }
-            hydrator.markRendered(tab.id)
-            hydrator.reportRenderStep(
-                hydrator.completedRenderedCount().coerceIn(0, total),
-                total,
-                tab.title.ifBlank { tab.domain },
-            )
+            if (!stalledTab) {
+                hydrator.markRendered(tab.id)
+                hydrator.reportRenderStep(
+                    hydrator.completedRenderedCount().coerceIn(0, total),
+                    total,
+                    tab.title.ifBlank { tab.domain },
+                )
+            }
         }
         hydrator.finishLiveRenderQueue()
     }
 
     // Place completely off-screen (GeckoView's hardware SurfaceView ignores alpha(0f) and can punch over active content!)
+    // Compact 240×400 dp (~900×1500 px on S25U) cuts GPU/EGL memory by 56% while keeping crisp 480 px WebP captures.
     Box(
         modifier = modifier
-            .size(width = 360.dp, height = 600.dp)
+            .size(width = 240.dp, height = 400.dp)
             .offset(x = (-4000).dp, y = (-4000).dp)
             .alpha(0f),
     ) {
@@ -185,7 +264,7 @@ fun OffscreenPreviewRenderer(
                 view.translationY = -10_000f
                 demoteSurfaceViews(view)
             },
-            modifier = Modifier.size(width = 360.dp, height = 600.dp),
+            modifier = Modifier.size(width = 240.dp, height = 400.dp),
         )
     }
 }
