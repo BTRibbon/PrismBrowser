@@ -407,42 +407,93 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         }
     }
 
-    val close = { overlay = Overlay.None }
-
-    // Auto-save when a blank new tab opened inside a group navigates to a real URL.
-    LaunchedEffect(state.selectedTabId, state.url, state.title, activeGroupContext) {
-        val ctx = activeGroupContext ?: return@LaunchedEffect
-        val liveId = state.selectedTabId ?: return@LaunchedEffect
-        if (ctx.savedTabId.isEmpty() && state.url.isNotBlank() && state.url != SPEED_DIAL_URL && !state.private) {
-            groupsViewModel.savePageToGroups(
-                url = state.url,
-                title = state.title.ifBlank { state.url },
-                liveTabId = liveId,
-                selectedGroupIds = setOf(ctx.groupId),
-                liveBitmap = null,
-                pinCurrentView = false,
-            ) { saved ->
-                context.components.groupSessionTracker.bind(
-                    liveId,
-                    ctx.copy(savedTabId = saved.id, normalizedUrl = saved.normalizedUrl),
+    // Auto-inherit active Tab Group for tabs opened via <a target="_blank"> / window.open() (parentId).
+    LaunchedEffect(Unit) {
+        val tracker = context.components.groupSessionTracker
+        context.components.store.flow().collect { bState ->
+            val currentBindings = tracker.bindings.value
+            for (tab in bState.tabs) {
+                if (tab.content.private || tab.id in currentBindings) continue
+                val parentId = tab.parentId ?: continue
+                val parentCtx = currentBindings[parentId] ?: continue
+                tracker.bind(
+                    tab.id,
+                    ActiveGroupContext(
+                        groupId = parentCtx.groupId,
+                        savedTabId = "",
+                        groupName = parentCtx.groupName,
+                        groupColorArgb = parentCtx.groupColorArgb,
+                    ),
                 )
             }
         }
     }
 
-    val openNewTabInGroup: (TabGroupEntity) -> Unit = { group ->
+    val close = { overlay = Overlay.None }
+
+    // Auto-save when a blank new tab opened inside a group navigates to a real URL.
+    // Additive ONLY (never removes memberships in other groups) and guarded against stale URLs during tab switching.
+    LaunchedEffect(state.selectedTabId, state.url, state.title, activeGroupContext) {
+        val ctx = activeGroupContext ?: return@LaunchedEffect
+        val liveId = state.selectedTabId ?: return@LaunchedEffect
+        val storeTab = context.components.store.state.tabs.firstOrNull { it.id == liveId } ?: return@LaunchedEffect
+        if (storeTab.content.private) return@LaunchedEffect
+        val liveUrl = storeTab.content.url
+        if (ctx.savedTabId.isEmpty() && liveUrl.isNotBlank() && liveUrl != SPEED_DIAL_URL && liveUrl == state.url) {
+            val liveTitle = storeTab.content.title.ifBlank { state.title.ifBlank { liveUrl } }
+            groupsViewModel.addPageToGroup(
+                url = liveUrl,
+                title = liveTitle,
+                liveTabId = liveId,
+                groupId = ctx.groupId,
+            ) { saved ->
+                val cur = context.components.groupSessionTracker.get(liveId)
+                if (cur != null && cur.groupId == ctx.groupId && cur.savedTabId.isEmpty()) {
+                    context.components.groupSessionTracker.bind(
+                        liveId,
+                        cur.copy(savedTabId = saved.id, normalizedUrl = saved.normalizedUrl),
+                    )
+                }
+            }
+        }
+    }
+
+    val openTabInGroup: (TabGroupEntity, String, Boolean) -> Unit = { group, url, selectTab ->
         val tracker = context.components.groupSessionTracker
-        val newId = context.components.tabsUseCases.addTab(SPEED_DIAL_URL, selectTab = true)
-        tracker.bind(
-            newId,
-            ActiveGroupContext(
-                groupId = group.id,
-                savedTabId = "",
-                groupName = group.name,
-                groupColorArgb = group.colorArgb,
-            ),
+        if (selectTab) {
+            activeMangaChapterId = null
+            zoomRequest = null
+            pendingCloseOverlayForZoomId = null
+        }
+        val newId = context.components.tabsUseCases.addTab(url, selectTab = selectTab)
+        val initialCtx = ActiveGroupContext(
+            groupId = group.id,
+            savedTabId = "",
+            groupName = group.name,
+            groupColorArgb = group.colorArgb,
         )
-        close()
+        tracker.bind(newId, initialCtx)
+        if (!selectTab && url.isNotBlank() && url != SPEED_DIAL_URL) {
+            groupsViewModel.addPageToGroup(
+                url = url,
+                title = url,
+                liveTabId = newId,
+                groupId = group.id,
+            ) { saved ->
+                val cur = tracker.get(newId)
+                if (cur != null && cur.groupId == group.id && cur.savedTabId.isEmpty()) {
+                    tracker.bind(
+                        newId,
+                        cur.copy(savedTabId = saved.id, normalizedUrl = saved.normalizedUrl),
+                    )
+                }
+            }
+        }
+        if (selectTab) close()
+    }
+
+    val openNewTabInGroup: (TabGroupEntity) -> Unit = { group ->
+        openTabInGroup(group, SPEED_DIAL_URL, true)
     }
 
     val openGroupTab: (TabGroupEntity, SavedTabEntity, Boolean, Rect?, Bitmap?) -> Unit = openGroupTab@{ group, saved, _, cardRect, liveBmp ->
@@ -791,11 +842,21 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 activeGroup = activeGroupContext,
                 stripTabs = when {
                     state.private -> state.privateTabs
+                    activeGroupContext != null && activeGroupStripItems.isNotEmpty() && activeGroupContext.savedTabId.isEmpty() ->
+                        activeGroupStripItems + TabItem(
+                            id = state.selectedTabId ?: "new_group_tab",
+                            title = state.title.ifBlank { "" },
+                            url = state.url.ifBlank { SPEED_DIAL_URL },
+                            icon = null,
+                            private = false,
+                        )
                     activeGroupContext != null && activeGroupStripItems.isNotEmpty() -> activeGroupStripItems
                     activeGroupContext != null -> activeGroupLiveTabs
                     else -> looseNormalTabs
                 },
                 stripSelectedId = when {
+                    activeGroupContext != null && activeGroupStripItems.isNotEmpty() && activeGroupContext.savedTabId.isEmpty() ->
+                        state.selectedTabId ?: "new_group_tab"
                     activeGroupContext != null && activeGroupStripItems.isNotEmpty() -> activeGroupContext.savedTabId
                     else -> state.selectedTabId
                 },
@@ -1127,6 +1188,8 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     liveTranslatedPages = liveMatches,
                     sourceGroupId = activeGroupContext?.groupId,
                     sourceSavedTabId = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() },
+                    activeBatchRunning = batchProgress.active,
+                    queuedCount = batchProgress.queuedCount,
                     onStart = { fromP, toP, existingGroupId, newGroupName, targetLangs, saveMode, placeNextToSource ->
                         batchSheetInfo = null
                         val count = if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
@@ -1136,7 +1199,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         }
                         if (existingGroupId != null) {
                             val gName = groups.find { it.group.id == existingGroupId }?.group?.name ?: "Manga"
-                            context.components.mangaBatchTranslator.startBatch(
+                            val pos = context.components.mangaBatchTranslator.startBatch(
                                 BatchTranslateRequest(
                                     title = info.title.ifBlank { state.title },
                                     sourceUrl = info.pageUrl.ifBlank { state.url },
@@ -1152,15 +1215,18 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                 ),
                             )
                             notice = Notice(
-                                if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
-                                    context.getString(R.string.manga_batch_saving_toast, count, gName)
-                                } else {
-                                    context.getString(R.string.manga_batch_started_toast, count, gName)
+                                when {
+                                    saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED ->
+                                        context.getString(R.string.manga_batch_saving_toast, count, gName)
+                                    pos > 0 ->
+                                        context.getString(R.string.manga_batch_queued_toast, pos + 1, gName)
+                                    else ->
+                                        context.getString(R.string.manga_batch_started_toast, count, gName)
                                 },
                             )
                         } else if (!newGroupName.isNullOrBlank()) {
                             groupsViewModel.createGroup(newGroupName, 0xFF6E8BFFL) { created ->
-                                context.components.mangaBatchTranslator.startBatch(
+                                val pos = context.components.mangaBatchTranslator.startBatch(
                                     BatchTranslateRequest(
                                         title = info.title.ifBlank { state.title },
                                         sourceUrl = info.pageUrl.ifBlank { state.url },
@@ -1176,10 +1242,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                                     ),
                                 )
                                 notice = Notice(
-                                    if (saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED) {
-                                        context.getString(R.string.manga_batch_saving_toast, count, created.name)
-                                    } else {
-                                        context.getString(R.string.manga_batch_started_toast, count, created.name)
+                                    when {
+                                        saveMode == app.simplifymy.browser.core.manga.BatchSaveMode.SAVE_ONLY_TRANSLATED ->
+                                            context.getString(R.string.manga_batch_saving_toast, count, created.name)
+                                        pos > 0 ->
+                                            context.getString(R.string.manga_batch_queued_toast, pos + 1, created.name)
+                                        else ->
+                                            context.getString(R.string.manga_batch_started_toast, count, created.name)
                                     },
                                 )
                             }
@@ -1192,6 +1261,15 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             if (batchProgress.active && activeMangaChapterId == null && overlay == Overlay.None) {
                 val isVi = java.util.Locale.getDefault().language == "vi"
                 val eta = PreviewHydrator.formatEta(batchProgress.estimatedRemainingMs, isVi).ifEmpty { "…" }
+                val baseLabel = stringResource(
+                    R.string.manga_batch_pill_progress,
+                    batchProgress.completed,
+                    batchProgress.total,
+                    eta,
+                )
+                val queueSuffix = if (batchProgress.queuedCount > 0) {
+                    if (isVi) " · +${batchProgress.queuedCount} chờ" else " · +${batchProgress.queuedCount}q"
+                } else ""
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -1206,12 +1284,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = stringResource(
-                            R.string.manga_batch_pill_progress,
-                            batchProgress.completed,
-                            batchProgress.total,
-                            eta,
-                        ),
+                        text = baseLabel + queueSuffix,
                         style = BrowserTheme.type.meta,
                         color = BrowserTheme.colors.text,
                         maxLines = 1,
@@ -1548,7 +1621,12 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         notice = Notice("Đã sao chép liên kết ảnh")
                     },
                     onOpenNewTab = {
-                        context.components.tabsUseCases.addTab(req.imageUrl, selectTab = true)
+                        val g = activeGroupEntity
+                        if (g != null && !state.private) {
+                            openTabInGroup(g, req.imageUrl, true)
+                        } else {
+                            context.components.tabsUseCases.addTab(req.imageUrl, selectTab = true)
+                        }
                     },
                     onShare = {
                         scope.launch { context.components.imageContextMenu.shareImage(req) }
@@ -1565,24 +1643,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     onOpenLinkNewTab = { url ->
                         val g = activeGroupEntity
                         if (g != null && !state.private) {
-                            val newId = context.components.tabsUseCases.addTab(url, selectTab = true)
-                            context.components.groupSessionTracker.bind(
-                                newId,
-                                ActiveGroupContext(
-                                    groupId = g.id,
-                                    savedTabId = "",
-                                    groupName = g.name,
-                                    groupColorArgb = g.colorArgb,
-                                ),
-                            )
+                            openTabInGroup(g, url, true)
                         } else {
                             context.components.tabsUseCases.addTab(url, selectTab = true)
                         }
                     },
                     onOpenLinkBackground = { url ->
-                        context.components.tabsUseCases.addTab(url, selectTab = false)
-                        Haptics.tick(context)
-                        notice = Notice(context.getString(R.string.ctx_opened_bg_toast))
+                        val g = activeGroupEntity
+                        if (g != null && !state.private) {
+                            openTabInGroup(g, url, false)
+                            Haptics.tick(context)
+                            notice = Notice(context.getString(R.string.ctx_opened_bg_group_toast, g.name))
+                        } else {
+                            context.components.tabsUseCases.addTab(url, selectTab = false)
+                            Haptics.tick(context)
+                            notice = Notice(context.getString(R.string.ctx_opened_bg_toast))
+                        }
                     },
                     onOpenLinkPrivate = { url ->
                         context.components.tabsUseCases.addTab(url, selectTab = true, private = true)

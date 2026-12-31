@@ -19,6 +19,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import app.simplifymy.browser.components
 import app.simplifymy.browser.core.database.PreviewMode
 import app.simplifymy.browser.core.database.SavedTabEntity
+import app.simplifymy.browser.core.previews.BadPreviewDetector
+import app.simplifymy.browser.core.previews.BadPreviewReason
 import app.simplifymy.browser.core.previews.PreviewOverwritePolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,8 +33,8 @@ import kotlin.coroutines.resume
 /**
  * Mounted ONLY while `renderQueue` is non-empty!
  * Renders queued URLs sequentially in a non-interactive offscreen GeckoView, compresses & saves
- * permanent WebP previews off the main thread (`Dispatchers.IO`), tracks rendered IDs to resume
- * cleanly after recomposition/backgrounding, and releases 100% RAM immediately once done.
+ * permanent WebP previews off the main thread (`Dispatchers.IO`), rejects rate-limit/blank/error
+ * captures BEFORE saving with adaptive per-domain exponential backoff, and releases 100% RAM once done.
  */
 @Composable
 fun OffscreenPreviewRenderer(
@@ -61,25 +63,35 @@ fun OffscreenPreviewRenderer(
         val total = queue.size
         queue.forEach { tab ->
             if (hydrator.isAlreadyRendered(tab.id)) return@forEach
-            hydrator.waitWhilePaused()
             val titleLabel = tab.title.ifBlank { tab.domain }
-            hydrator.awaitRateLimit(tab.url, titleLabel)
-            val doneBefore = hydrator.completedRenderedCount().coerceIn(0, total)
-            hydrator.reportRenderStep(doneBefore, total, titleLabel)
+            var savedOrSkipped = false
+            var attempt = 0
+            while (!savedOrSkipped && attempt < 2) {
+                attempt++
+                hydrator.waitWhilePaused()
+                hydrator.awaitRateLimit(tab.url, titleLabel)
+                val doneBefore = hydrator.completedRenderedCount().coerceIn(0, total)
+                hydrator.reportRenderStep(doneBefore, total, titleLabel)
 
-            val loaded = withTimeoutOrNull(8_000L) {
-                loadAndWait(session, tab.url)
-            } ?: false
+                val loadResult = withTimeoutOrNull(8_000L) {
+                    loadAndWait(session, tab.url)
+                }
+                val loaded = loadResult != null
+                val pageTitle = loadResult?.second.orEmpty()
 
-            if (loaded) {
-                delay(1_000L)
-            } else {
-                delay(350L)
-            }
+                if (loaded) {
+                    delay(1_000L)
+                } else {
+                    delay(350L)
+                }
 
-            val fresh = withContext(Dispatchers.IO) { dao.findSavedTabById(tab.id) }
-            if (fresh != null && PreviewOverwritePolicy.canAutoOverwrite(fresh.parsedPreviewMode)) {
-                val bitmap: Bitmap? = withTimeoutOrNull(2_500L) {
+                val fresh = withContext(Dispatchers.IO) { dao.findSavedTabById(tab.id) }
+                if (fresh == null || !PreviewOverwritePolicy.canAutoOverwrite(fresh.parsedPreviewMode)) {
+                    savedOrSkipped = true
+                    break
+                }
+
+                var bitmap: Bitmap? = withTimeoutOrNull(2_500L) {
                     suspendCancellableCoroutine { cont ->
                         engineView.captureThumbnail { bmp ->
                             if (cont.isActive) cont.resume(bmp)
@@ -87,20 +99,55 @@ fun OffscreenPreviewRenderer(
                     }
                 }
                 if (bitmap != null && !bitmap.isRecycled) {
-                    withContext(Dispatchers.IO) {
-                        try {
-                            if (previewStore.saveTabPreview(fresh.previewKey, bitmap)) {
-                                dao.updatePreviewMetadata(
-                                    fresh.id,
-                                    PreviewMode.AUTO_VIEWPORT.name,
-                                    System.currentTimeMillis(),
-                                    0f,
-                                )
+                    var badReason = BadPreviewDetector.isBadCapturedPreview(bitmap, pageTitle)
+                    if (badReason == BadPreviewReason.BLANK_OR_BROKEN) {
+                        bitmap.recycle()
+                        delay(1_500L)
+                        bitmap = withTimeoutOrNull(2_500L) {
+                            suspendCancellableCoroutine { cont ->
+                                engineView.captureThumbnail { bmp ->
+                                    if (cont.isActive) cont.resume(bmp)
+                                }
                             }
-                        } finally {
-                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
+                        badReason = bitmap?.takeUnless { it.isRecycled }?.let {
+                            BadPreviewDetector.isBadCapturedPreview(it, pageTitle)
                         }
                     }
+                    when (badReason) {
+                        BadPreviewReason.RATE_LIMITED -> {
+                            bitmap?.takeUnless { it.isRecycled }?.recycle()
+                            hydrator.reportDomainRateLimited(tab.url)
+                            // Retry once after adaptive backoff; never persist a rate-limit card!
+                        }
+                        BadPreviewReason.ERROR_PAGE, BadPreviewReason.BLANK_OR_BROKEN -> {
+                            bitmap?.takeUnless { it.isRecycled }?.recycle()
+                            savedOrSkipped = true
+                        }
+                        null -> {
+                            val cleanBmp = bitmap
+                            if (cleanBmp != null && !cleanBmp.isRecycled) {
+                                withContext(Dispatchers.IO) {
+                                    try {
+                                        if (previewStore.saveTabPreview(fresh.previewKey, cleanBmp)) {
+                                            dao.updatePreviewMetadata(
+                                                fresh.id,
+                                                PreviewMode.AUTO_VIEWPORT.name,
+                                                System.currentTimeMillis(),
+                                                0f,
+                                            )
+                                            hydrator.reportDomainSuccess(tab.url)
+                                        }
+                                    } finally {
+                                        if (!cleanBmp.isRecycled) cleanBmp.recycle()
+                                    }
+                                }
+                            }
+                            savedOrSkipped = true
+                        }
+                    }
+                } else {
+                    savedOrSkipped = true
                 }
             }
             hydrator.markRendered(tab.id)
@@ -155,13 +202,18 @@ private fun demoteSurfaceViews(view: View) {
     }
 }
 
-private suspend fun loadAndWait(session: EngineSession, url: String): Boolean =
+private suspend fun loadAndWait(session: EngineSession, url: String): Pair<Boolean, String> =
     suspendCancellableCoroutine { cont ->
+        var latestTitle = ""
         val observer = object : EngineSession.Observer {
+            override fun onTitleChange(title: String) {
+                latestTitle = title
+            }
+
             override fun onLoadingStateChange(loading: Boolean) {
                 if (!loading && cont.isActive) {
                     session.unregister(this)
-                    cont.resume(true)
+                    cont.resume(true to latestTitle)
                 }
             }
         }

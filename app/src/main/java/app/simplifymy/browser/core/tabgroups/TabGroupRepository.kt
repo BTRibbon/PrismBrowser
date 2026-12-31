@@ -361,6 +361,39 @@ class TabGroupRepository(
     }
 
     /**
+     * Additive save: ensures [url] is linked inside [groupId] WITHOUT removing memberships from
+     * any other Tab Group (safe for auto-saving newly opened tabs inside a group).
+     */
+    suspend fun addPageToGroup(
+        url: String,
+        title: String,
+        liveTabId: String?,
+        groupId: String,
+    ): SavedTabEntity = withContext(Dispatchers.IO) {
+        val saved = ensureSavedTab(url, title, liveTabId)
+        val existingGroups = dao.getGroupIdsForTab(saved.id)
+        if (groupId !in existingGroups) {
+            val pos = dao.nextMemberPosition(groupId)
+            dao.insertMembership(
+                TabGroupMembershipEntity(
+                    groupId = groupId,
+                    savedTabId = saved.id,
+                    position = pos,
+                    addedToGroupAt = System.currentTimeMillis(),
+                ),
+            )
+            dao.touchGroup(groupId)
+        }
+        if (liveTabId != null && PreviewOverwritePolicy.canAutoOverwrite(saved.parsedPreviewMode)) {
+            if (previewStore.copyLiveToSaved(liveTabId, saved.previewKey)) {
+                dao.updatePreviewMetadata(saved.id, PreviewMode.AUTO_VIEWPORT.name, System.currentTimeMillis(), 0f)
+            }
+        }
+        onLocalDataChanged?.invoke()
+        dao.findSavedTabById(saved.id) ?: saved
+    }
+
+    /**
      * Saves a tab into [targetGroupId] positioned IMMEDIATELY adjacent to the source tab
      * (by explicit [sourceSavedTabId], matching normalized URL, or matching manga series key)
      * across `ADDED_ASC` (Oldest), `ADDED_DESC` (Newest), and `MANUAL` sort modes.

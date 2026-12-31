@@ -67,6 +67,8 @@ class PreviewHydrator(
     private var metadataJob: Job? = null
     private val renderedIds = ConcurrentHashMap.newKeySet<String>()
     private val lastRequestByDomain = ConcurrentHashMap<String, Long>()
+    private val domainBackoffUntilMs = ConcurrentHashMap<String, Long>()
+    private val domainStrikeCount = ConcurrentHashMap<String, Int>()
     @Volatile private var lastGlobalRequestMs = 0L
 
     private var stageStartedMs = 0L
@@ -179,7 +181,24 @@ class PreviewHydrator(
         } catch (_: CancellationException) {
             return emptyList()
         }
-        return targets.filter { it.id in stillMissing }
+        val remaining = targets.filter { it.id in stillMissing }
+        return interleaveByDomain(remaining)
+    }
+
+    /** Records a rate-limit hit for [url]'s host and applies exponential backoff (15s → 30s → 60s → 120s → 180s). */
+    fun reportDomainRateLimited(url: String): Long {
+        val host = PreviewRateLimitConfig.extractNormalizedHost(url) ?: return 15_000L
+        val strikes = (domainStrikeCount[host] ?: 0) + 1
+        domainStrikeCount[host] = strikes
+        val backoffMs = (15_000L * (1L shl (strikes - 1).coerceAtMost(4))).coerceAtMost(180_000L)
+        domainBackoffUntilMs[host] = SystemClock.elapsedRealtime() + backoffMs
+        return backoffMs
+    }
+
+    fun reportDomainSuccess(url: String) {
+        val host = PreviewRateLimitConfig.extractNormalizedHost(url) ?: return
+        domainStrikeCount.remove(host)
+        domainBackoffUntilMs.remove(host)
     }
 
     /**
@@ -190,13 +209,15 @@ class PreviewHydrator(
      * - If [onlyMissing] is false, queues all unpinned eligible tabs directly for fresh render.
      */
     fun startLiveRenderQueue(tabs: List<SavedTabEntity>, onlyMissing: Boolean = true) {
-        val eligible = tabs.filter { tab ->
-            if (onlyMissing) {
-                tab.parsedPreviewMode == PreviewMode.NONE
-            } else {
-                PreviewOverwritePolicy.canAutoOverwrite(tab.parsedPreviewMode)
-            }
-        }
+        val eligible = interleaveByDomain(
+            tabs.filter { tab ->
+                if (onlyMissing) {
+                    tab.parsedPreviewMode == PreviewMode.NONE
+                } else {
+                    PreviewOverwritePolicy.canAutoOverwrite(tab.parsedPreviewMode)
+                }
+            },
+        )
         if (eligible.isEmpty()) return
 
         metadataJob?.cancel()
@@ -301,25 +322,32 @@ class PreviewHydrator(
      */
     suspend fun awaitRateLimit(url: String, title: String) {
         val cfg = rateLimitProvider()
-        val delayMs = cfg.delayForUrl(url)
-        if (delayMs <= 0L) {
-            lastGlobalRequestMs = SystemClock.elapsedRealtime()
-            PreviewRateLimitConfig.extractNormalizedHost(url)?.let { lastRequestByDomain[it] = lastGlobalRequestMs }
-            return
-        }
         val host = PreviewRateLimitConfig.extractNormalizedHost(url)
         val matchedRule = cfg.matchedRuleHost(url)
         val domainKey = matchedRule ?: host
-        val lastForDomain = if (domainKey != null) lastRequestByDomain[domainKey] ?: 0L else 0L
-        val lastRef = if (matchedRule != null) lastForDomain else maxOf(lastGlobalRequestMs, lastForDomain)
+        val strikes = if (host != null) domainStrikeCount[host] ?: 0 else 0
+        val adaptiveFloorMs = if (strikes > 0) 4_000L else 0L
+        val delayMs = maxOf(cfg.delayForUrl(url), adaptiveFloorMs)
+        val backoffUntil = if (host != null) domainBackoffUntilMs[host] ?: 0L else 0L
 
         val now = SystemClock.elapsedRealtime()
-        var waitRemaining = if (lastRef == 0L) 0L else (lastRef + delayMs - now).coerceAtLeast(0L)
+        val lastForDomain = if (domainKey != null) lastRequestByDomain[domainKey] ?: 0L else 0L
+        val lastRef = if (matchedRule != null) lastForDomain else maxOf(lastGlobalRequestMs, lastForDomain)
+        val configuredUntil = if (lastRef == 0L || delayMs <= 0L) 0L else lastRef + delayMs
+        val targetUntil = maxOf(configuredUntil, backoffUntil)
+        var waitRemaining = (targetUntil - now).coerceAtLeast(0L)
+        val isBackoff = backoffUntil > configuredUntil && backoffUntil > now
+
         while (waitRemaining > 0L) {
             waitWhilePaused()
             val sec = ((waitRemaining + 999L) / 1000L).coerceAtLeast(1L)
             val label = matchedRule ?: host ?: ""
-            val note = if (label.isNotEmpty()) "Chờ ${sec}s ($label)…" else "Chờ ${sec}s…"
+            val note = when {
+                isBackoff && label.isNotEmpty() -> "Bị giới hạn tốc độ ($label) — chờ ${sec}s…"
+                isBackoff -> "Bị giới hạn tốc độ — chờ ${sec}s…"
+                label.isNotEmpty() -> "Chờ ${sec}s ($label)…"
+                else -> "Chờ ${sec}s…"
+            }
             _progress.value = _progress.value.copy(
                 currentTitle = title,
                 cooldownNote = note,
@@ -347,6 +375,10 @@ class PreviewHydrator(
                 headers = MutableHeaders(Headers.Names.USER_AGENT to "Mozilla/5.0 (Android 15) PrismBrowser/1.0"),
             )
             client.fetch(req).use { res ->
+                if (res.status == 429 || res.status == 503) {
+                    reportDomainRateLimited(url)
+                    return@withContext PageMeta()
+                }
                 if (res.status !in 200..299) return@withContext PageMeta()
                 val html = res.body.useStream { stream ->
                     val buf = ByteArray(64 * 1024)
@@ -358,6 +390,11 @@ class PreviewHydrator(
                     }
                     String(buf, 0, total, Charsets.UTF_8)
                 }
+                if (BadPreviewDetector.matchesRateLimitText(html)) {
+                    reportDomainRateLimited(url)
+                    return@withContext PageMeta()
+                }
+                reportDomainSuccess(url)
                 val head = html.substringBefore("</head>", html)
                 val title = TITLE_REGEX.find(head)?.groupValues?.get(1)?.let(::unescapeHtml)?.trim()?.takeIf { it.isNotEmpty() }
                 val rawImg = OG_IMAGE_REGEX.find(head)?.groupValues?.get(1)
@@ -422,6 +459,30 @@ class PreviewHydrator(
         private val OG_IMAGE_REGEX = Regex("<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
         private val OG_IMAGE_REV_REGEX = Regex("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+property=[\"']og:image[\"']", RegexOption.IGNORE_CASE)
         private val TWITTER_IMAGE_REGEX = Regex("<meta[^>]+(?:name|property)=[\"']twitter:image[\"'][^>]+content=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+
+        /** Round-robin interleaves tabs by host so consecutive preview requests don't hammer one domain. */
+        internal fun interleaveByDomain(tabs: List<SavedTabEntity>): List<SavedTabEntity> {
+            if (tabs.size <= 2) return tabs
+            val buckets = LinkedHashMap<String, ArrayDeque<SavedTabEntity>>()
+            for (tab in tabs) {
+                val host = PreviewRateLimitConfig.extractNormalizedHost(tab.url) ?: tab.domain.lowercase()
+                buckets.getOrPut(host) { ArrayDeque() }.addLast(tab)
+            }
+            if (buckets.size <= 1) return tabs
+            val result = ArrayList<SavedTabEntity>(tabs.size)
+            while (true) {
+                var added = false
+                for (q in buckets.values) {
+                    val next = q.removeFirstOrNull()
+                    if (next != null) {
+                        result += next
+                        added = true
+                    }
+                }
+                if (!added) break
+            }
+            return result
+        }
 
         fun formatEta(ms: Long?, isVietnamese: Boolean): String {
             if (ms == null) return ""

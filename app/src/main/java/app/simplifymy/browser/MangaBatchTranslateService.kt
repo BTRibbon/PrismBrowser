@@ -123,6 +123,9 @@ class MangaBatchTranslateService : Service() {
             if (progress.currentPage > 0) {
                 add(if (isVi) "Trang ${progress.currentPage}" else "Page ${progress.currentPage}")
             }
+            if (progress.queuedCount > 0) {
+                add(if (isVi) "+${progress.queuedCount} đang chờ" else "+${progress.queuedCount} queued")
+            }
             if (progress.groupName.isNotBlank()) add(progress.groupName)
         }
         val openIntent = Intent(this, MainActivity::class.java).apply {

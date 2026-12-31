@@ -97,6 +97,8 @@ import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.manga.TranslatedChapterStore
+import app.simplifymy.browser.core.previews.BadPreviewMatch
+import app.simplifymy.browser.core.previews.BadPreviewReason
 import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.previews.PreviewHydrator
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
@@ -156,6 +158,8 @@ fun TabGroupsHub(
     val activeTabs by viewModel.activeTabs.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val hydration by viewModel.hydrationProgress.collectAsStateWithLifecycle()
+    val badScanProgress by viewModel.badScanProgress.collectAsStateWithLifecycle()
+    val badScanResults by viewModel.badScanResults.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -471,10 +475,57 @@ fun TabGroupsHub(
                     else -> viewModel.startHydrateAll(onlyMissing = onlyMissing)
                 }
             },
+            onScanBad = {
+                showHydrateChoiceDialog = false
+                hydrateChoiceSelectedTabs = null
+                viewModel.scanBadPreviews(groupId = targetGid)
+            },
             onDismiss = {
                 showHydrateChoiceDialog = false
                 hydrateChoiceSelectedTabs = null
             },
+        )
+    }
+
+    if (badScanProgress.scanning) {
+        BrowserDialog(
+            title = stringResource(R.string.bad_preview_scanning_title),
+            onDismiss = {},
+            confirmLabel = "",
+            onConfirm = {},
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.bad_preview_scanning_body, badScanProgress.scanned, badScanProgress.total.coerceAtLeast(1)),
+                    style = BrowserTheme.type.meta,
+                    color = BrowserTheme.colors.textMuted,
+                )
+                LinearProgressIndicator(
+                    progress = {
+                        if (badScanProgress.total > 0) badScanProgress.scanned.toFloat() / badScanProgress.total else 0f
+                    },
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                )
+            }
+        }
+    }
+
+    badScanResults?.let { matches ->
+        BadPreviewRepairDialog(
+            matches = matches,
+            onDeleteAndRetry = {
+                viewModel.repairBadPreviews(matches, rehydrateAfter = true) { count ->
+                    Haptics.success(context)
+                    onNotice(context.getString(R.string.bad_preview_retrying_toast, count))
+                }
+            },
+            onDeleteOnly = {
+                viewModel.repairBadPreviews(matches, rehydrateAfter = false) { count ->
+                    Haptics.success(context)
+                    onNotice(context.getString(R.string.bad_preview_repaired_toast, count))
+                }
+            },
+            onDismiss = viewModel::dismissBadScanResults,
         )
     }
 }
@@ -1588,6 +1639,7 @@ private fun TabGroupDetailContent(
 @Composable
 private fun HydratePreviewChoiceDialog(
     onSelect: (onlyMissing: Boolean) -> Unit,
+    onScanBad: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = BrowserTheme.colors
@@ -1630,6 +1682,111 @@ private fun HydratePreviewChoiceDialog(
             ) {
                 Text(stringResource(R.string.hydrate_all), style = BrowserTheme.type.label, color = colors.text)
                 Text(stringResource(R.string.hydrate_all_hint), style = BrowserTheme.type.meta, color = colors.textMuted)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(Radius.control)
+                    .background(colors.danger.copy(alpha = 0.08f))
+                    .border(1.dp, colors.danger.copy(alpha = 0.42f), Radius.control)
+                    .tactilePress(scaleDown = 0.97f, cue = FeedbackCue.WARM_CLICK) {
+                        onScanBad()
+                    }
+                    .padding(12.dp),
+            ) {
+                Text(stringResource(R.string.hydrate_scan_bad), style = BrowserTheme.type.label, color = colors.danger)
+                Text(stringResource(R.string.hydrate_scan_bad_hint), style = BrowserTheme.type.meta, color = colors.textMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadPreviewRepairDialog(
+    matches: List<BadPreviewMatch>,
+    onDeleteAndRetry: () -> Unit,
+    onDeleteOnly: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = BrowserTheme.colors
+    val context = LocalContext.current
+    val rateOrErrCount = remember(matches) {
+        matches.count { it.reason == BadPreviewReason.RATE_LIMITED || it.reason == BadPreviewReason.ERROR_PAGE }
+    }
+    val blankCount = remember(matches) {
+        matches.count { it.reason == BadPreviewReason.BLANK_OR_BROKEN }
+    }
+    if (matches.isEmpty()) {
+        BrowserDialog(
+            title = stringResource(R.string.bad_preview_result_title),
+            onDismiss = onDismiss,
+            confirmLabel = stringResource(R.string.action_done),
+            onConfirm = onDismiss,
+        ) {
+            Text(
+                stringResource(R.string.bad_preview_none_found),
+                style = BrowserTheme.type.body,
+                color = colors.text,
+            )
+        }
+        return
+    }
+    BrowserDialog(
+        title = stringResource(R.string.bad_preview_result_title),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.bad_preview_delete_and_retry),
+        onConfirm = {
+            Haptics.click(context)
+            onDeleteAndRetry()
+        },
+        dismissLabel = stringResource(R.string.action_cancel),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.bad_preview_summary, matches.size, rateOrErrCount, blankCount),
+                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.danger,
+            )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(matches.take(12), key = { it.tab.id }) { m ->
+                    Box(
+                        modifier = Modifier
+                            .size(width = 72.dp, height = 90.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, colors.danger.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                    ) {
+                        SavedTabPreview(
+                            previewKey = m.tab.previewKey,
+                            targetWidthPx = 180,
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackUrl = m.tab.url,
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(Radius.control)
+                    .background(colors.background)
+                    .border(1.dp, colors.hairline, Radius.control)
+                    .tactilePress(scaleDown = 0.97f, cue = FeedbackCue.WARM_CLICK) {
+                        onDeleteOnly()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(R.string.bad_preview_delete_only),
+                    style = BrowserTheme.type.label,
+                    color = colors.text,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

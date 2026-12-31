@@ -128,9 +128,12 @@ class GroupSessionTracker(context: Context) {
         }
     }
 
-    fun pruneDeadTabs(aliveTabIds: Set<String>) {
+    fun pruneDeadTabs(aliveTabIds: Set<String>, graceMs: Long = 15_000L) {
+        val now = System.currentTimeMillis()
         val current = _bindings.value
-        val next = current.filterKeys { it in aliveTabIds }
+        val next = current.filter { (liveId, ctx) ->
+            liveId in aliveTabIds || (graceMs > 0L && (now - ctx.lastUsedAt) < graceMs)
+        }
         if (next.size != current.size) {
             _bindings.value = next
             saveAsync(next)

@@ -589,4 +589,20 @@
     <string name="crop_aspect_square">Vuông 1:1</string>
     <string name="crop_aspect_wide">Rộng 16:10</string>
     <string name="crop_aspect_free">Tự do</string>
+    <string name="ctx_opened_bg_group_toast">Đã mở thẻ nền trong \"%1$s\"</string>
+    <string name="manga_batch_queue_banner">Đang có tác vụ dịch chạy — tác vụ này sẽ xếp vào hàng đợi với cài đặt hiện tại.</string>
+    <string name="manga_batch_queue_banner_multi">Đang dịch (%1$d tác vụ chờ) — tác vụ này sẽ xếp hàng đợi với cài đặt hiện tại.</string>
+    <string name="manga_batch_enqueue_btn">Thêm vào hàng đợi</string>
+    <string name="manga_batch_queued_toast">Đã thêm vào hàng đợi (#%1$d) cho \"%2$s\"</string>
+    <string name="hydrate_scan_bad">Quét &amp; sửa ảnh lỗi / bị rate-limit</string>
+    <string name="hydrate_scan_bad_hint">Tìm ảnh báo lỗi (vd \"rate limited\") &amp; ảnh đen trống, không đụng ảnh đã ghim</string>
+    <string name="bad_preview_scanning_title">Đang quét ảnh xem trước…</string>
+    <string name="bad_preview_scanning_body">Đã kiểm tra %1$d / %2$d ảnh</string>
+    <string name="bad_preview_result_title">Kết quả quét ảnh lỗi</string>
+    <string name="bad_preview_none_found">Không phát hiện ảnh lỗi hay bị rate-limit nào!</string>
+    <string name="bad_preview_summary">Phát hiện %1$d ảnh lỗi (%2$d rate-limit / trang lỗi · %3$d ảnh trống)</string>
+    <string name="bad_preview_delete_and_retry">Xoá &amp; tải lại chậm</string>
+    <string name="bad_preview_delete_only">Chỉ xoá ảnh lỗi</string>
+    <string name="bad_preview_repaired_toast">Đã xoá %1$d ảnh lỗi</string>
+    <string name="bad_preview_retrying_toast">Đã xoá %1$d ảnh lỗi &amp; đang tải lại có giãn cách</string>
 </resources>

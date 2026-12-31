@@ -7,11 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -55,6 +54,8 @@ fun BatchMangaTranslateSheet(
     liveTranslatedPages: Map<Int, LiveVaultPage> = emptyMap(),
     sourceGroupId: String? = null,
     sourceSavedTabId: String? = null,
+    activeBatchRunning: Boolean = false,
+    queuedCount: Int = 0,
     onStart: (
         fromPage: Int,
         toPage: Int,
@@ -132,6 +133,7 @@ fun BatchMangaTranslateSheet(
     val confirmText = when {
         isSaveOnly && isFullDone -> stringResource(R.string.manga_batch_save_all_btn, cachedCount)
         isSaveOnly -> stringResource(R.string.manga_batch_save_partial_btn, cachedCount)
+        activeBatchRunning -> stringResource(R.string.manga_batch_enqueue_btn)
         hasPartial -> stringResource(R.string.manga_batch_save_and_continue_btn)
         else -> stringResource(R.string.manga_batch_start_btn)
     }
@@ -156,7 +158,10 @@ fun BatchMangaTranslateSheet(
         },
         dismissLabel = stringResource(R.string.action_cancel),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 text = chapterInfo.title.ifBlank { chapterInfo.pageUrl },
                 style = BrowserTheme.type.meta,
@@ -164,6 +169,27 @@ fun BatchMangaTranslateSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            if (activeBatchRunning && !isSaveOnly) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = if (queuedCount > 0) {
+                            stringResource(R.string.manga_batch_queue_banner_multi, queuedCount)
+                        } else {
+                            stringResource(R.string.manga_batch_queue_banner)
+                        },
+                        style = BrowserTheme.type.meta,
+                        color = colors.accent,
+                    )
+                }
+            }
 
             // Live-translated vault status & mode switcher
             if (cachedCount > 0) {
@@ -335,11 +361,11 @@ fun BatchMangaTranslateSheet(
                 color = colors.text,
             )
 
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(groups, key = { it.group.id }) { summary ->
+                groups.forEach { summary ->
                     val chosen = !creatingNewGroup && selectedGroupId == summary.group.id
                     Row(
                         modifier = Modifier
@@ -378,27 +404,25 @@ fun BatchMangaTranslateSheet(
                         )
                     }
                 }
-                item(key = "new_group_toggle") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (creatingNewGroup) colors.accent.copy(alpha = 0.16f) else colors.surface)
-                            .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
-                                Haptics.tick(context)
-                                creatingNewGroup = true
-                            }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.manga_batch_new_group),
-                            style = BrowserTheme.type.body,
-                            color = colors.accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (creatingNewGroup) colors.accent.copy(alpha = 0.16f) else colors.surface)
+                        .tactilePress(scaleDown = 0.96f, hapticOnClick = false) {
+                            Haptics.tick(context)
+                            creatingNewGroup = true
+                        }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.manga_batch_new_group),
+                        style = BrowserTheme.type.body,
+                        color = colors.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

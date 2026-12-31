@@ -589,4 +589,20 @@
     <string name="crop_aspect_square">Square 1:1</string>
     <string name="crop_aspect_wide">Wide 16:10</string>
     <string name="crop_aspect_free">Free</string>
+    <string name="ctx_opened_bg_group_toast">Opened in background in \"%1$s\"</string>
+    <string name="manga_batch_queue_banner">Another batch is running — this job will queue safely with your current settings.</string>
+    <string name="manga_batch_queue_banner_multi">Batch running (%1$d queued) — this job will queue with your current settings.</string>
+    <string name="manga_batch_enqueue_btn">Add to Queue</string>
+    <string name="manga_batch_queued_toast">Added to queue (#%1$d) for \"%2$s\"</string>
+    <string name="hydrate_scan_bad">Scan &amp; fix rate-limited / broken previews</string>
+    <string name="hydrate_scan_bad_hint">Finds error cards (e.g. \"rate limited\") &amp; blank captures without touching pinned previews</string>
+    <string name="bad_preview_scanning_title">Scanning saved previews…</string>
+    <string name="bad_preview_scanning_body">Checked %1$d / %2$d previews</string>
+    <string name="bad_preview_result_title">Bad Previews Found</string>
+    <string name="bad_preview_none_found">All scanned previews look healthy!</string>
+    <string name="bad_preview_summary">Found %1$d bad previews (%2$d rate-limit / error · %3$d blank)</string>
+    <string name="bad_preview_delete_and_retry">Delete &amp; retry slowly</string>
+    <string name="bad_preview_delete_only">Delete bad only</string>
+    <string name="bad_preview_repaired_toast">Cleared %1$d bad previews</string>
+    <string name="bad_preview_retrying_toast">Cleared %1$d bad previews &amp; retrying with backoff</string>
 </resources>

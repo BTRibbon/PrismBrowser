@@ -12,6 +12,9 @@ import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.importexport.ImportedTabGroup
+import app.simplifymy.browser.core.previews.BadPreviewDetector
+import app.simplifymy.browser.core.previews.BadPreviewMatch
+import app.simplifymy.browser.core.previews.BadPreviewScanProgress
 import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
@@ -70,6 +73,63 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
     val hydrationProgress: StateFlow<HydrationProgress> = hydrator.progress
     val renderQueue: StateFlow<List<SavedTabEntity>> = hydrator.renderQueue
 
+    private val _badScanProgress = MutableStateFlow(BadPreviewScanProgress())
+    val badScanProgress: StateFlow<BadPreviewScanProgress> = _badScanProgress.asStateFlow()
+
+    private val _badScanResults = MutableStateFlow<List<BadPreviewMatch>?>(null)
+    val badScanResults: StateFlow<List<BadPreviewMatch>?> = _badScanResults.asStateFlow()
+
+    fun dismissBadScanResults() {
+        _badScanResults.value = null
+    }
+
+    fun scanBadPreviews(groupId: String? = null) {
+        if (_badScanProgress.value.scanning) return
+        viewModelScope.launch {
+            _badScanResults.value = null
+            _badScanProgress.value = BadPreviewScanProgress(scanning = true, scanned = 0, total = 0)
+            val tabs = if (groupId != null) {
+                repo.getTabsInGroupSnapshot(groupId)
+            } else {
+                components.database.tabGroups().getAllSavedTabs()
+            }
+            val matches = BadPreviewDetector.scanExistingPreviews(
+                tabs = tabs,
+                previewStore = components.previewStore,
+                onProgress = { scanned, total ->
+                    _badScanProgress.value = BadPreviewScanProgress(scanning = true, scanned = scanned, total = total)
+                },
+            )
+            _badScanProgress.value = BadPreviewScanProgress()
+            _badScanResults.value = matches
+        }
+    }
+
+    fun repairBadPreviews(matches: List<BadPreviewMatch>, rehydrateAfter: Boolean, onDone: (Int) -> Unit = {}) {
+        _badScanResults.value = null
+        if (matches.isEmpty()) {
+            onDone(0)
+            return
+        }
+        viewModelScope.launch {
+            val dao = components.database.tabGroups()
+            val tabs = matches.map { it.tab }
+            tabs.forEach { tab ->
+                components.previewStore.deleteSavedPreview(tab.previewKey)
+                dao.updatePreviewMetadata(
+                    tab.id,
+                    app.simplifymy.browser.core.database.PreviewMode.NONE.name,
+                    0L,
+                    0f,
+                )
+            }
+            if (rehydrateAfter) {
+                hydrator.startLiveRenderQueue(tabs.map { it.copy(previewMode = app.simplifymy.browser.core.database.PreviewMode.NONE.name) }, onlyMissing = true)
+            }
+            onDone(tabs.size)
+        }
+    }
+
     fun selectGroup(groupId: String?) {
         _activeGroupId.value = groupId
         _searchQuery.value = ""
@@ -125,6 +185,19 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
     ) {
         viewModelScope.launch {
             val saved = repo.savePageToGroups(url, title, liveTabId, selectedGroupIds, liveBitmap, pinCurrentView)
+            onDone?.invoke(saved)
+        }
+    }
+
+    fun addPageToGroup(
+        url: String,
+        title: String,
+        liveTabId: String?,
+        groupId: String,
+        onDone: ((SavedTabEntity) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            val saved = repo.addPageToGroup(url, title, liveTabId, groupId)
             onDone?.invoke(saved)
         }
     }

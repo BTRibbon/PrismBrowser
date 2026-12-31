@@ -675,7 +675,283 @@
     }
   }
 
-  function inspectChapterInfo(requestId) {
+  function getNhentaiGalleryPagesArray(gallery) {
+    if (!gallery || !gallery.media_id) return null;
+    const raw = (gallery.images && gallery.images.pages) || gallery.pages;
+    if (!raw || typeof raw.length !== "number" || raw.length <= 0) return null;
+    return raw;
+  }
+
+  function extractNhentaiCdnHost(doc, fallback) {
+    const scope = doc || document;
+    for (const img of scope.querySelectorAll("img")) {
+      const s = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src") || "";
+      const cm = s.match(/https?:\/\/([it]\d+\.nhentai\.net)\//i);
+      if (cm && cm[1]) {
+        return cm[1].replace(/^t(\d+\.)/i, "i$1");
+      }
+    }
+    return fallback || "i3.nhentai.net";
+  }
+
+  function extractNhentaiFromDoc(doc, gid, fallbackCdnHost) {
+    if (!doc) return null;
+    const pathRe = new RegExp(`^/g/${gid}/(\\d+)/?$`);
+    const pageMap = new Map();
+    for (const a of doc.querySelectorAll("a[href]")) {
+      const rawHref = a.getAttribute("href") || "";
+      let pathname = "";
+      try {
+        pathname = new URL(rawHref, "https://nhentai.net").pathname;
+      } catch (e) {
+        continue;
+      }
+      const m = pathname.match(pathRe);
+      if (!m) continue;
+      const pageNum = parseInt(m[1], 10);
+      if (!pageNum || pageNum < 1) continue;
+      const img = a.querySelector("img");
+      if (!img) continue;
+      const s = img.getAttribute("data-src") || img.getAttribute("src") || img.currentSrc || "";
+      const gm = s.match(/galleries\/(\d+)\/(\d+)t?\.(jpg|jpeg|png|webp|gif)/i);
+      if (!gm) continue;
+      const mediaId = gm[1];
+      const ext = gm[3].toLowerCase() === "jpeg" ? "jpg" : gm[3].toLowerCase();
+      const hm = s.match(/https?:\/\/([it]\d+\.nhentai\.net)\//i);
+      const host = hm && hm[1]
+        ? hm[1].replace(/^t(\d+\.)/i, "i$1")
+        : (fallbackCdnHost || "i3.nhentai.net");
+      if (!pageMap.has(pageNum)) {
+        pageMap.set(pageNum, `https://${host}/galleries/${mediaId}/${pageNum}.${ext}`);
+      }
+    }
+    if (pageMap.size === 0) return null;
+    const sorted = Array.from(pageMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map((entry) => entry[1]);
+    return sorted;
+  }
+
+  function decodeJsStringLiteral(rawLiteral) {
+    if (!rawLiteral || rawLiteral.length < 2) return null;
+    if (rawLiteral[0] === '"') {
+      try {
+        return JSON.parse(rawLiteral);
+      } catch (e) {}
+    }
+    const inner = rawLiteral.slice(1, -1);
+    return inner.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|["'\\\/bfnrt])/g, (_, esc) => {
+      if (esc[0] === "u") return String.fromCharCode(parseInt(esc.slice(1), 16));
+      if (esc[0] === "x") return String.fromCharCode(parseInt(esc.slice(1), 16));
+      if (esc === "n") return "\n";
+      if (esc === "r") return "\r";
+      if (esc === "t") return "\t";
+      if (esc === "b") return "\b";
+      if (esc === "f") return "\f";
+      return esc;
+    });
+  }
+
+  function getNhentaiGalleryTitle(gallery, gid) {
+    if (gallery && gallery.title) {
+      if (typeof gallery.title === "string") return gallery.title;
+      return gallery.title.japanese || gallery.title.pretty || gallery.title.english || document.title || `nhentai ${gid}`;
+    }
+    return document.title || `nhentai ${gid}`;
+  }
+
+  async function getNhentaiGalleryContext() {
+    try {
+      if (!/(^|\.)nhentai\.net$/i.test(location.hostname)) return null;
+      const pm = location.pathname.match(/\/g\/(\d+)(?:\/(\d+))?\/?/);
+      if (!pm) return null;
+      const gid = pm[1];
+      const isReaderPage = !!pm[2];
+      const currentPage = pm[2] ? Math.max(1, parseInt(pm[2], 10)) : 1;
+
+      const cdnHost = extractNhentaiCdnHost(document, "i3.nhentai.net");
+      let gallery = null;
+      let pagesArr = null;
+
+      // 1. window._gallery (handle GeckoView Xray/cross-compartment arrays via length check)
+      try {
+        const w = window.wrappedJSObject || window;
+        if (w && w._gallery) {
+          const p = getNhentaiGalleryPagesArray(w._gallery);
+          if (p) {
+            gallery = w._gallery;
+            pagesArr = p;
+          }
+        }
+      } catch (e) {}
+
+      // 2. Inline <script> JSON.parse("...") or direct object literal window._gallery = {...};
+      if (!gallery) {
+        try {
+          for (const sc of document.querySelectorAll("script")) {
+            const txt = sc.textContent || "";
+            if (!txt.includes("_gallery") && !txt.includes("media_id")) continue;
+            const jm = txt.match(/window\._gallery\s*=\s*JSON\.parse\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\)/);
+            if (jm && jm[1]) {
+              const decoded = decodeJsStringLiteral(jm[1]);
+              if (decoded) {
+                const parsed = JSON.parse(decoded);
+                const p = getNhentaiGalleryPagesArray(parsed);
+                if (p) {
+                  gallery = parsed;
+                  pagesArr = p;
+                  break;
+                }
+              }
+            }
+            const om = txt.match(/window\._gallery\s*=\s*(\{[\s\S]*?\})\s*;/);
+            if (om && om[1]) {
+              try {
+                const parsed = JSON.parse(om[1]);
+                const p = getNhentaiGalleryPagesArray(parsed);
+                if (p) {
+                  gallery = parsed;
+                  pagesArr = p;
+                  break;
+                }
+              } catch (e) {}
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 3. Same-origin API endpoints (v1 and v2)
+      if (!gallery) {
+        const apiUrls = [
+          `https://nhentai.net/api/gallery/${gid}`,
+          `https://nhentai.net/api/v2/galleries/${gid}`,
+        ];
+        for (const apiUrl of apiUrls) {
+          try {
+            const resp = await fetch(apiUrl, { credentials: "include" });
+            if (resp.ok) {
+              const parsed = await resp.json();
+              const p = getNhentaiGalleryPagesArray(parsed);
+              if (p) {
+                gallery = parsed;
+                pagesArr = p;
+                break;
+              }
+            }
+          } catch (e) {}
+        }
+      }
+
+      if (gallery && pagesArr && pagesArr.length > 0) {
+        const extMap = { j: "jpg", p: "png", w: "webp", g: "gif", jpg: "jpg", jpeg: "jpg", png: "png", webp: "webp", gif: "gif" };
+        const images = [];
+        for (let i = 0; i < pagesArr.length; i++) {
+          const p = pagesArr[i];
+          const tKey = p && typeof p.t === "string" ? p.t.toLowerCase() : (p && typeof p.type === "string" ? p.type.toLowerCase() : "");
+          let ext = extMap[tKey] || "";
+          if (!ext && p && typeof p.path === "string") {
+            const em = p.path.match(/\.([a-z0-9]+)$/i);
+            if (em) ext = extMap[em[1].toLowerCase()] || em[1].toLowerCase();
+          }
+          if (!ext) ext = "jpg";
+          images.push(`https://${cdnHost}/galleries/${gallery.media_id}/${i + 1}.${ext}`);
+        }
+        return {
+          gid,
+          title: getNhentaiGalleryTitle(gallery, gid),
+          currentPage: Math.max(1, Math.min(images.length, currentPage)),
+          images,
+        };
+      }
+
+      // 4. DOM fallback on gallery page (/g/<gid>/) or same-origin fetch of gallery HTML from reader page
+      if (!isReaderPage) {
+        const docImages = extractNhentaiFromDoc(document, gid, cdnHost);
+        if (docImages && docImages.length > 0) {
+          return {
+            gid,
+            title: document.title || `nhentai ${gid}`,
+            currentPage: Math.max(1, Math.min(docImages.length, currentPage)),
+            images: docImages,
+          };
+        }
+      } else {
+        try {
+          const resp = await fetch(`https://nhentai.net/g/${gid}/`, { credentials: "include" });
+          if (resp.ok) {
+            const html = await resp.text();
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const fetchedCdn = extractNhentaiCdnHost(doc, cdnHost);
+            const docImages = extractNhentaiFromDoc(doc, gid, fetchedCdn);
+            if (docImages && docImages.length > 0) {
+              return {
+                gid,
+                title: (doc.title || document.title || `nhentai ${gid}`),
+                currentPage: Math.max(1, Math.min(docImages.length, currentPage)),
+                images: docImages,
+              };
+            }
+          }
+        } catch (e) {}
+
+        // 5. Final reader DOM fallback: .num-pages / "X of Y" + #image-container img
+        let totalPages = 0;
+        const numPagesEl = document.querySelector(".num-pages");
+        if (numPagesEl) {
+          const np = parseInt((numPagesEl.textContent || "").trim(), 10);
+          if (!isNaN(np) && np >= 1 && np <= 2000) totalPages = np;
+        }
+        if (totalPages === 0) {
+          const bodyText = (document.body && document.body.innerText) ? document.body.innerText.slice(0, 4000) : "";
+          const cm = bodyText.match(/\b(\d{1,3})\s*(?:\/|of)\s*(\d{1,4})\b/i);
+          if (cm) {
+            const c1 = parseInt(cm[1], 10);
+            const c2 = parseInt(cm[2], 10);
+            if (c1 >= 1 && c2 >= c1 && c2 <= 2000) totalPages = c2;
+          }
+        }
+        if (totalPages > 0) {
+          const readerImgs = [];
+          const containerImg = document.querySelector("#image-container img");
+          if (containerImg) readerImgs.push(containerImg);
+          document.querySelectorAll("img").forEach((el) => {
+            if (el !== containerImg) readerImgs.push(el);
+          });
+          let mediaId = "";
+          let ext = "jpg";
+          let imgHost = cdnHost;
+          for (const el of readerImgs) {
+            const s = el.currentSrc || el.getAttribute("src") || el.getAttribute("data-src") || "";
+            const gm = s.match(/https?:\/\/([it]\d+\.nhentai\.net)\/galleries\/(\d+)\/\d+\.(jpg|jpeg|png|webp|gif)/i);
+            if (gm) {
+              imgHost = gm[1].replace(/^t(\d+\.)/i, "i$1");
+              mediaId = gm[2];
+              ext = gm[3].toLowerCase() === "jpeg" ? "jpg" : gm[3].toLowerCase();
+              break;
+            }
+          }
+          if (mediaId) {
+            const images = [];
+            for (let i = 1; i <= totalPages; i++) {
+              images.push(`https://${imgHost}/galleries/${mediaId}/${i}.${ext}`);
+            }
+            return {
+              gid,
+              title: document.title || `nhentai ${gid}`,
+              currentPage: Math.max(1, Math.min(images.length, currentPage)),
+              images,
+            };
+          }
+        }
+      }
+
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function inspectChapterInfo(requestId) {
     let currentPage = 1;
     let totalPages = 0;
 
@@ -683,8 +959,10 @@
     const hm = location.hash.match(/^#(\d+)/);
     if (hm) currentPage = Math.max(1, parseInt(hm[1], 10));
     else {
+      const nm = location.pathname.match(/\/g\/\d+\/(\d+)\/?$/i);
       const pm = location.pathname.match(/(?:\/page\/|\/p\/|page[-_]?)(\d+)(?:\.(?:html?|php|aspx)|\/)?$/i);
-      if (pm) currentPage = Math.max(1, parseInt(pm[1], 10));
+      if (nm) currentPage = Math.max(1, parseInt(nm[1], 10));
+      else if (pm) currentPage = Math.max(1, parseInt(pm[1], 10));
     }
 
     // Infer total pages from numeric <select> dropdown (e.g. hitomi.la #single-page-select / #mobile-single-page-select)
@@ -703,7 +981,7 @@
       }
     }
 
-    // Priority: hitomi.la full JS gallery (resolves ALL 40+ pages via url_from_url_from_hash)
+    // Priority 1: hitomi.la full JS gallery (resolves ALL 40+ pages via url_from_url_from_hash)
     const hitomi = getHitomiGalleryContext();
     if (hitomi && hitomi.files && hitomi.files.length > 0) {
       const resolved = [];
@@ -730,6 +1008,25 @@
       totalPages = Math.max(totalPages, hitomi.files.length);
     }
 
+    // Priority 2: nhentai.net full gallery metadata (window._gallery or /api/gallery/<id>)
+    const nh = await getNhentaiGalleryContext();
+    if (nh && nh.images && nh.images.length > 0) {
+      const { nextUrls, prevUrls } = findAdjacentPageUrls();
+      browser.runtime.sendMessage({
+        type: "chapter_info",
+        requestId,
+        title: nh.title || document.title || location.hostname,
+        pageUrl: location.href,
+        mode: "multi_img",
+        currentPage: nh.currentPage,
+        totalPages: nh.images.length,
+        images: nh.images,
+        nextUrl: nextUrls[0] || "",
+        prevUrl: prevUrls[0] || "",
+      }).catch(() => {});
+      return;
+    }
+
     // Non-hitomi pages: collect visible / lazy manga images (skip hidden #preload/#postload)
     const domImages = [];
     const seenImgs = new Set();
@@ -748,10 +1045,10 @@
       }
     }
 
-    // Infer from text counter like "3 / 24"
+    // Infer from text counter like "3 / 24" or "1 of 20"
     if (totalPages === 0) {
       const bodyText = (document.body && document.body.innerText) ? document.body.innerText.slice(0, 4000) : "";
-      const cm = bodyText.match(/\b(\d{1,3})\s*\/\s*(\d{1,4})\b/);
+      const cm = bodyText.match(/\b(\d{1,3})\s*(?:\/|of)\s*(\d{1,4})\b/i);
       if (cm) {
         const c1 = parseInt(cm[1], 10);
         const c2 = parseInt(cm[2], 10);

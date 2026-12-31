@@ -112,7 +112,11 @@ private fun DialogCard(
             style = BrowserTheme.type.title.copy(fontWeight = FontWeight.SemiBold),
             color = BrowserTheme.colors.text,
         )
-        content()
+        Box(modifier = Modifier.weight(1f, fill = false)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                content()
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(top = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(Space.base, Alignment.End),
