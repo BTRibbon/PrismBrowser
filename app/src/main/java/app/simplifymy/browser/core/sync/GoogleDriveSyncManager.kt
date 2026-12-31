@@ -117,6 +117,12 @@ class GoogleDriveSyncManager(
     private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<DriveSyncUiState> = _uiState.asStateFlow()
 
+    private val _remoteChapterIds = MutableStateFlow(tokenStore.getRemoteChapterIds())
+    val remoteChapterIds: StateFlow<Set<String>> = _remoteChapterIds.asStateFlow()
+
+    private val _downloadingChapterIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingChapterIds: StateFlow<Set<String>> = _downloadingChapterIds.asStateFlow()
+
     private fun buildInitialUiState(): DriveSyncUiState = DriveSyncUiState(
         configured = tokenStore.isConfigured(),
         clientId = tokenStore.getClientId(),
@@ -377,6 +383,12 @@ class GoogleDriveSyncManager(
 
         val allRemote = driveClient.listFiles(accessToken)
         var totalUsageBytes = allRemote.sumOf { it.sizeBytes }
+        val knownRemoteChapters = allRemote
+            .filter { it.name.startsWith(CHAPTER_PREFIX) && it.name.endsWith(".zip") }
+            .map { it.name.removePrefix(CHAPTER_PREFIX).removeSuffix(".zip") }
+            .toSet()
+        tokenStore.setRemoteChapterIds(knownRemoteChapters)
+        _remoteChapterIds.value = knownRemoteChapters
         val stateFiles = allRemote.filter { it.name == STATE_FILE_NAME }.sortedByDescending { it.modifiedTimeMs }
         val primaryStateFile = stateFiles.firstOrNull()
 
@@ -433,8 +445,16 @@ class GoogleDriveSyncManager(
 
         var chUp = 0
         var chDown = 0
-        if (currentSettings.driveSyncMangaChapters) {
-            val (u, d, usageDelta) = syncMangaChaptersDelta(accessToken, allRemote, mergedDoc)
+        val autoUploadManga = currentSettings.driveSyncMangaChapters
+        val autoDownloadManga = currentSettings.driveAutoDownloadMangaChapters
+        if (autoUploadManga || autoDownloadManga || mergedDoc.tombstones.deletedChapters.isNotEmpty()) {
+            val (u, d, usageDelta) = syncMangaChaptersDelta(
+                accessToken = accessToken,
+                allRemote = allRemote,
+                mergedDoc = mergedDoc,
+                autoUpload = autoUploadManga,
+                autoDownload = autoDownloadManga,
+            )
             chUp = u
             chDown = d
             totalUsageBytes = (totalUsageBytes + usageDelta).coerceAtLeast(0L)
@@ -733,41 +753,53 @@ class GoogleDriveSyncManager(
         accessToken: String,
         allRemote: List<DriveFileMeta>,
         mergedDoc: SyncStateDocument,
+        autoUpload: Boolean,
+        autoDownload: Boolean,
     ): Triple<Int, Int, Long> {
         val remoteChapters = allRemote.filter { it.name.startsWith(CHAPTER_PREFIX) && it.name.endsWith(".zip") }
             .associateBy { it.name.removePrefix(CHAPTER_PREFIX).removeSuffix(".zip") }
+            .toMutableMap()
         val activeChapterIds = mergedDoc.savedTabs.mapNotNull { TranslatedChapterStore.extractChapterId(it.url) }.toSet()
-        val localIds = chapterStore.listChapterIds().filter { it in activeChapterIds }.toSet()
+        val localIds = chapterStore.listChapterIds().filter { it in activeChapterIds && chapterStore.hasLocalData(it) }.toSet()
+        val locallyEvicted = tokenStore.getLocallyEvictedChapterIds()
 
         var up = 0
         var down = 0
         var usageDelta = 0L
 
-        for (chId in localIds) {
-            if (chId in mergedDoc.tombstones.deletedChapters) continue
-            if (chId in remoteChapters) continue
-            refreshUi { it.copy(statusText = "Đang tải lên truyện đã dịch ($chId)…", progressFraction = 0.85f) }
-            val zipBytes = chapterStore.exportChapterZipBytes(chId) ?: continue
-            val meta = driveClient.uploadMultipart(
-                accessToken = accessToken,
-                existingFileId = null,
-                name = "$CHAPTER_PREFIX$chId.zip",
-                mimeType = "application/zip",
-                bytes = zipBytes,
-            )
-            usageDelta += meta.sizeBytes
-            up++
+        if (autoUpload) {
+            for (chId in localIds) {
+                if (chId in mergedDoc.tombstones.deletedChapters) continue
+                if (chId in remoteChapters) continue
+                refreshUi { it.copy(statusText = "Đang tải lên truyện đã dịch ($chId)…", progressFraction = 0.85f) }
+                val zipBytes = chapterStore.exportChapterZipBytes(chId) ?: continue
+                val meta = driveClient.uploadMultipart(
+                    accessToken = accessToken,
+                    existingFileId = null,
+                    name = "$CHAPTER_PREFIX$chId.zip",
+                    mimeType = "application/zip",
+                    bytes = zipBytes,
+                )
+                remoteChapters[chId] = meta
+                usageDelta += meta.sizeBytes
+                up++
+            }
         }
 
-        for ((chId, remote) in remoteChapters) {
+        val remoteIterator = remoteChapters.entries.iterator()
+        while (remoteIterator.hasNext()) {
+            val (chId, remote) = remoteIterator.next()
             if (chId in mergedDoc.tombstones.deletedChapters || chId !in activeChapterIds) {
                 runCatching {
                     driveClient.deleteFile(accessToken, remote.id)
                     usageDelta -= remote.sizeBytes
+                    remoteIterator.remove()
                 }
                 continue
             }
+            if (!autoDownload) continue
             if (chId in localIds) continue
+            if (chId in locallyEvicted) continue
             refreshUi { it.copy(statusText = "Đang tải xuống truyện đã dịch ($chId)…", progressFraction = 0.92f) }
             val zipBytes = driveClient.downloadBytes(accessToken, remote.id)
             if (chapterStore.importChapterZipBytes(chId, zipBytes)) {
@@ -775,7 +807,81 @@ class GoogleDriveSyncManager(
             }
         }
 
+        val updatedRemoteIds = remoteChapters.keys.toSet()
+        tokenStore.setRemoteChapterIds(updatedRemoteIds)
+        _remoteChapterIds.value = updatedRemoteIds
+
         return Triple(up, down, usageDelta)
+    }
+
+    /** Downloads a single translated chapter on-demand from Google Drive `appDataFolder`. */
+    suspend fun downloadChapterOnDemand(chapterId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!tokenStore.isConfigured() || !tokenStore.isSignedIn()) {
+            return@withContext Result.failure(IllegalStateException("Chưa đăng nhập Google Drive trong Cài đặt"))
+        }
+        if (chapterId in _downloadingChapterIds.value) {
+            return@withContext Result.success(false)
+        }
+        _downloadingChapterIds.value = _downloadingChapterIds.value + chapterId
+        try {
+            suspend fun attempt(forceRefresh: Boolean): Result<Boolean> {
+                val accessToken = getValidAccessToken(forceRefresh = forceRefresh)
+                val targetName = "$CHAPTER_PREFIX$chapterId.zip"
+                val allRemote = driveClient.listFiles(accessToken)
+                val known = allRemote
+                    .filter { it.name.startsWith(CHAPTER_PREFIX) && it.name.endsWith(".zip") }
+                    .map { it.name.removePrefix(CHAPTER_PREFIX).removeSuffix(".zip") }
+                    .toSet()
+                tokenStore.setRemoteChapterIds(known)
+                _remoteChapterIds.value = known
+
+                val target = allRemote.firstOrNull { it.name == targetName }
+                    ?: return Result.failure(IllegalStateException("Chưa có bản sao lưu truyện này trên Google Drive"))
+                val zipBytes = driveClient.downloadBytes(accessToken, target.id)
+                val ok = chapterStore.importChapterZipBytes(chapterId, zipBytes)
+                if (!ok) {
+                    return Result.failure(IllegalStateException("Không thể giải nén dữ liệu truyện đã tải"))
+                }
+                tokenStore.removeLocallyEvictedChapterId(chapterId)
+                return Result.success(true)
+            }
+            try {
+                attempt(forceRefresh = false)
+            } catch (_: DriveAuthExpiredException) {
+                attempt(forceRefresh = true)
+            }
+        } catch (t: Throwable) {
+            Result.failure(IllegalStateException(t.message?.takeIf { it.isNotBlank() } ?: "Tải truyện thất bại", t))
+        } finally {
+            _downloadingChapterIds.value = _downloadingChapterIds.value - chapterId
+        }
+    }
+
+    /**
+     * Deletes local files for [chapterId] to free device storage WITHOUT deleting the tab,
+     * WITHOUT removing it from Tab Groups, and WITHOUT recording a Drive tombstone.
+     */
+    fun freeLocalChapterStorage(chapterId: String): Long {
+        val bytes = chapterStore.getChapterDiskSizeBytes(chapterId)
+        val deleted = chapterStore.deleteChapter(chapterId)
+        if (deleted) {
+            tokenStore.addLocallyEvictedChapterId(chapterId)
+        }
+        return if (deleted) bytes else 0L
+    }
+
+    fun freeLocalChaptersStorage(chapterIds: Collection<String>): Pair<Int, Long> {
+        var count = 0
+        var totalBytes = 0L
+        for (id in chapterIds.distinct()) {
+            val bytes = chapterStore.getChapterDiskSizeBytes(id)
+            if (chapterStore.deleteChapter(id)) {
+                tokenStore.addLocallyEvictedChapterId(id)
+                count++
+                totalBytes += bytes
+            }
+        }
+        return count to totalBytes
     }
 
     companion object {

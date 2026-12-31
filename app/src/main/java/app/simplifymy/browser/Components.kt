@@ -89,6 +89,8 @@ private val consumeSaveToPdfResults: Middleware<BrowserState, BrowserAction> = {
 
 class Components(private val context: Context) {
 
+    val appContext: Context get() = context.applicationContext
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     val tabsRestored = CompletableDeferred<Unit>()

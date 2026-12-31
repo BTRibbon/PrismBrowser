@@ -120,6 +120,30 @@ class GDriveTokenStore(context: Context) {
         prefs.edit().putString(KEY_LAST_SYNC_ERROR, message.take(280)).apply()
     }
 
+    fun getRemoteChapterIds(): Set<String> =
+        prefs.getStringSet(KEY_REMOTE_CHAPTER_IDS, emptySet()).orEmpty().toSet()
+
+    fun setRemoteChapterIds(ids: Set<String>) {
+        prefs.edit().putStringSet(KEY_REMOTE_CHAPTER_IDS, ids.toSet()).apply()
+    }
+
+    fun getLocallyEvictedChapterIds(): Set<String> =
+        prefs.getStringSet(KEY_LOCALLY_EVICTED_CHAPTER_IDS, emptySet()).orEmpty().toSet()
+
+    fun addLocallyEvictedChapterId(chapterId: String) = synchronized(lock) {
+        val next = getLocallyEvictedChapterIds().toMutableSet()
+        if (next.add(chapterId)) {
+            prefs.edit().putStringSet(KEY_LOCALLY_EVICTED_CHAPTER_IDS, next).apply()
+        }
+    }
+
+    fun removeLocallyEvictedChapterId(chapterId: String) = synchronized(lock) {
+        val next = getLocallyEvictedChapterIds().toMutableSet()
+        if (next.remove(chapterId)) {
+            prefs.edit().putStringSet(KEY_LOCALLY_EVICTED_CHAPTER_IDS, next).apply()
+        }
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null)
@@ -187,6 +211,8 @@ class GDriveTokenStore(context: Context) {
         private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         private const val KEY_APPDATA_USAGE_BYTES = "appdata_usage_bytes"
         private const val KEY_SETTINGS_UPDATED_AT_MS = "settings_updated_at_ms"
+        private const val KEY_REMOTE_CHAPTER_IDS = "remote_chapter_ids"
+        private const val KEY_LOCALLY_EVICTED_CHAPTER_IDS = "locally_evicted_chapter_ids"
 
         /**
          * Parses a Google Cloud Console OAuth 2.0 client JSON snippet (`"installed"`, `"web"`,

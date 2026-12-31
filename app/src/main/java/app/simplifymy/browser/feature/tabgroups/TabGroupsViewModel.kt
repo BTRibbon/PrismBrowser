@@ -12,6 +12,7 @@ import app.simplifymy.browser.core.database.TabGroupEntity
 import app.simplifymy.browser.core.database.TabGroupSortMode
 import app.simplifymy.browser.core.database.TabGroupSummary
 import app.simplifymy.browser.core.importexport.ImportedTabGroup
+import app.simplifymy.browser.core.manga.TranslatedChapterStore
 import app.simplifymy.browser.core.previews.BadPreviewDetector
 import app.simplifymy.browser.core.previews.BadPreviewMatch
 import app.simplifymy.browser.core.previews.BadPreviewScanProgress
@@ -19,6 +20,7 @@ import app.simplifymy.browser.core.previews.HydrationProgress
 import app.simplifymy.browser.core.tabgroups.GROUP_PALETTE
 import app.simplifymy.browser.core.tabgroups.TabGroupRepository
 import app.simplifymy.browser.core.tabgroups.TabGroupSorter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,17 +30,98 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TabGroupsViewModel(private val components: Components) : ViewModel() {
 
     private val repo = components.tabGroupRepository
     private val hydrator = components.previewHydrator
+    private val virtualPrefs = components.appContext.getSharedPreferences("prism_virtual_groups", android.content.Context.MODE_PRIVATE)
+    private val _virtualSortMode = MutableStateFlow(
+        virtualPrefs.getString("translated_sort_mode", TabGroupSortMode.ADDED_DESC.name) ?: TabGroupSortMode.ADDED_DESC.name,
+    )
+    private val _virtualGridColumns = MutableStateFlow(
+        virtualPrefs.getInt("translated_grid_cols", 0),
+    )
 
     val groups: StateFlow<List<TabGroupSummary>> = repo.groupSummaries
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val translatedTabsFlow: StateFlow<List<SavedTabInGroup>> = repo.observeTranslatedTabs()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val translatedGroupSummary: StateFlow<TabGroupSummary> = combine(
+        translatedTabsFlow,
+        _virtualSortMode,
+        _virtualGridColumns,
+    ) { items, sortMode, gridCols ->
+        val isVi = Locale.getDefault().language == "vi"
+        val entity = TabGroupEntity(
+            id = TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID,
+            name = if (isVi) "Thẻ đã dịch" else "Translated Tabs",
+            colorArgb = 0xFFA98BFFL,
+            sortOrder = -1,
+            sortMode = sortMode,
+            gridColumns = gridCols,
+            isPinned = true,
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+        TabGroupSummary(
+            group = entity,
+            tabCount = items.size,
+            previewKeys = items.filter { it.tab.parsedPreviewMode.hasPreview }.take(4).map { it.tab.previewKey },
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        TabGroupSummary(
+            group = TabGroupEntity(
+                id = TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID,
+                name = if (Locale.getDefault().language == "vi") "Thẻ đã dịch" else "Translated Tabs",
+                colorArgb = 0xFFA98BFFL,
+                sortOrder = -1,
+                isPinned = true,
+            ),
+            tabCount = 0,
+            previewKeys = emptyList(),
+        ),
+    )
+
+    val localChapterIds: StateFlow<Set<String>> = components.translatedChapterStore.version
+        .map {
+            withContext(Dispatchers.IO) {
+                val store = components.translatedChapterStore
+                store.listChapterIds().filter { store.hasLocalData(it) }.toSet()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val totalTranslatedDiskBytes: StateFlow<Long> = components.translatedChapterStore.version
+        .map {
+            withContext(Dispatchers.IO) {
+                components.translatedChapterStore.getTotalDiskSizeBytes()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+    val remoteChapterIds: StateFlow<Set<String>> = components.driveSyncManager.remoteChapterIds
+    val downloadingChapterIds: StateFlow<Set<String>> = components.driveSyncManager.downloadingChapterIds
+
+    val realGroupNamesByTabId: StateFlow<Map<String, List<String>>> = combine(
+        repo.observeAllGroups(),
+        repo.observeAllMemberships(),
+    ) { allGroups, allMemberships ->
+        val nameById = allGroups.associate { it.id to it.name }
+        allMemberships.groupBy { it.savedTabId }.mapValues { (_, list) ->
+            list.mapNotNull { nameById[it.groupId] }.distinct()
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val _activeGroupId = MutableStateFlow<String?>(null)
     val activeGroupId: StateFlow<String?> = _activeGroupId.asStateFlow()
@@ -47,11 +130,23 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     val activeGroup: StateFlow<TabGroupEntity?> = _activeGroupId
-        .flatMapLatest { id -> if (id == null) flowOf(null) else repo.observeGroup(id) }
+        .flatMapLatest { id ->
+            when (id) {
+                null -> flowOf(null)
+                TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID -> translatedGroupSummary.map { it.group }
+                else -> repo.observeGroup(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val activeTabs: StateFlow<List<SavedTabInGroup>> = combine(
-        _activeGroupId.flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeTabsInGroup(id) },
+        _activeGroupId.flatMapLatest { id ->
+            when (id) {
+                null -> flowOf(emptyList())
+                TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID -> repo.observeTranslatedTabs()
+                else -> repo.observeTabsInGroup(id)
+            }
+        },
         activeGroup,
         _searchQuery,
     ) { items, group, query ->
@@ -124,7 +219,11 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
                 )
             }
             if (rehydrateAfter) {
-                hydrator.startLiveRenderQueue(tabs.map { it.copy(previewMode = app.simplifymy.browser.core.database.PreviewMode.NONE.name) }, onlyMissing = true)
+                hydrator.startLiveRenderQueue(
+                    tabs.map { it.copy(previewMode = app.simplifymy.browser.core.database.PreviewMode.NONE.name) },
+                    onlyMissing = true,
+                    skipMetadataPhase = true,
+                )
             }
             onDone(tabs.size)
         }
@@ -167,11 +266,53 @@ class TabGroupsViewModel(private val components: Components) : ViewModel() {
     }
 
     fun setSortMode(groupId: String, mode: TabGroupSortMode) {
+        if (groupId == TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID) {
+            _virtualSortMode.value = mode.name
+            virtualPrefs.edit().putString("translated_sort_mode", mode.name).apply()
+            return
+        }
         viewModelScope.launch { repo.setGroupSortMode(groupId, mode) }
     }
 
     fun setGridColumns(groupId: String, columns: Int) {
+        if (groupId == TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID) {
+            _virtualGridColumns.value = columns
+            virtualPrefs.edit().putInt("translated_grid_cols", columns).apply()
+            return
+        }
         viewModelScope.launch { repo.setGroupGridColumns(groupId, columns) }
+    }
+
+    fun downloadTranslatedChapters(
+        chapterIds: List<String>,
+        onDone: (downloaded: Int, failed: Int) -> Unit = { _, _ -> },
+    ) {
+        val unique = chapterIds.distinct()
+        if (unique.isEmpty()) {
+            onDone(0, 0)
+            return
+        }
+        viewModelScope.launch {
+            var ok = 0
+            var fail = 0
+            for (chId in unique) {
+                val res = components.driveSyncManager.downloadChapterOnDemand(chId)
+                if (res.getOrDefault(false)) ok++ else if (res.isFailure) fail++
+            }
+            onDone(ok, fail)
+        }
+    }
+
+    fun freeLocalChapters(
+        chapterIds: List<String>,
+        onDone: (freedCount: Int, freedBytes: Long) -> Unit = { _, _ -> },
+    ) {
+        viewModelScope.launch {
+            val (count, bytes) = withContext(Dispatchers.IO) {
+                components.driveSyncManager.freeLocalChaptersStorage(chapterIds)
+            }
+            onDone(count, bytes)
+        }
     }
 
     fun savePageToGroups(

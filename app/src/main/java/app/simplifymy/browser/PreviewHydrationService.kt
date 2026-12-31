@@ -126,13 +126,18 @@ class PreviewHydrationService : Service() {
 
     private fun buildNotification(progress: HydrationProgress): Notification {
         val isVi = Locale.getDefault().language == "vi"
+        val isMetadata = progress.phase == "metadata"
+        val displayDone = if (isMetadata) progress.scanned else progress.completed
         val title = when {
             progress.paused -> getString(R.string.hydration_notif_paused, progress.completed, progress.total)
+            isMetadata -> getString(R.string.hydration_notif_scanning, displayDone, progress.total)
             else -> getString(R.string.hydration_notif_title, progress.completed, progress.total)
         }
         val etaText = PreviewHydrator.formatEta(progress.estimatedRemainingMs, isVi)
         val contentParts = buildList {
-            if (etaText.isNotEmpty() && !progress.paused) {
+            if (progress.cooldownNote.isNotBlank()) {
+                add(progress.cooldownNote)
+            } else if (etaText.isNotEmpty() && !progress.paused) {
                 add(if (isVi) "Còn $etaText" else "$etaText left")
             }
             if (progress.currentTitle.isNotBlank()) {

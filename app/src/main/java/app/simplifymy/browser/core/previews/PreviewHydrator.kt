@@ -39,15 +39,18 @@ data class HydrationProgress(
     val paused: Boolean = false,
     val estimatedRemainingMs: Long? = null,
     val cooldownNote: String = "",
+    val scanned: Int = 0,
+    val phase: String = "",
+    val activeWaitMs: Long = 0L,
 )
 
 /**
- * 2-stage non-blocking, background-safe preview hydrator with ETA estimation:
+ * 2-stage non-blocking, background-safe preview hydrator with unified progress & accurate ETA:
  * - Stage 1 (Metadata / OG image): concurrent IO fetch inside [scope] so it keeps running even
  *   while the app is in the background. Never overwrites existing AUTO_VIEWPORT, PINNED_VIEWPORT,
  *   CUSTOM_CROP, or CUSTOM_IMAGE previews.
- * - Stage 2 (Offscreen Gecko Render): publishes a live queue of URLs that an optional offscreen
- *   GeckoView renders one-at-a-time (pause/cancel/resume supported) and unmounts once done.
+ * - Stage 2 (Offscreen Gecko Render): continues the SAME overall `completed/total` counter for
+ *   only the tabs still needing a live capture (never resets 300/300 → 0/300!).
  */
 class PreviewHydrator(
     private val scope: CoroutineScope,
@@ -69,35 +72,51 @@ class PreviewHydrator(
     private val lastRequestByDomain = ConcurrentHashMap<String, Long>()
     private val domainBackoffUntilMs = ConcurrentHashMap<String, Long>()
     private val domainStrikeCount = ConcurrentHashMap<String, Int>()
+    private val activeCooldownByHost = ConcurrentHashMap<String, Pair<Long, Boolean>>()
     @Volatile private var lastGlobalRequestMs = 0L
 
-    private var stageStartedMs = 0L
-    private var lastStepMs = 0L
-    private var ewmaMsPerItem = 0.0
+    @Volatile private var stageStartedMs = 0L
+    @Volatile private var lastStepMs = 0L
+    @Volatile private var pausedAtMs = 0L
+    @Volatile private var ewmaMsPerItem = 0.0
+    @Volatile private var totalTargetCount = 0
+    private val metadataResolvedCount = AtomicInteger(0)
 
     private fun resetTiming(initialMsPerItem: Double) {
         val now = SystemClock.elapsedRealtime()
         stageStartedMs = now
         lastStepMs = now
+        pausedAtMs = 0L
         ewmaMsPerItem = initialMsPerItem
     }
 
-    private fun computeEtaMs(completed: Int, total: Int): Long? {
-        val remaining = (total - completed).coerceAtLeast(0)
-        if (total <= 0) return null
-        if (remaining == 0) return 0L
+    internal fun buildActiveCooldownState(now: Long = SystemClock.elapsedRealtime()): Pair<String, Long> =
+        formatActiveCooldownState(activeCooldownByHost, now)
+
+    internal fun computeEtaMs(
+        completed: Int,
+        total: Int,
+        activeWaitMs: Long = buildActiveCooldownState().second,
+        advanceStep: Boolean = true,
+    ): Long? {
         val now = SystemClock.elapsedRealtime()
         val rateDelayFloor = rateLimitProvider().defaultDelayMs.toDouble()
-        val avgMs = if (completed > 0) {
-            val cumulativeAvg = (now - stageStartedMs).coerceAtLeast(100L).toDouble() / completed.toDouble()
-            val stepDelta = (now - lastStepMs).coerceIn(50L, 35_000L).toDouble()
+        val (eta, nextEwma) = computeHydrationEtaMs(
+            completed = completed,
+            total = total,
+            activeWaitMs = activeWaitMs,
+            nowMs = now,
+            stageStartedMs = stageStartedMs,
+            lastStepMs = lastStepMs,
+            ewmaMsPerItem = ewmaMsPerItem,
+            rateDelayFloorMs = rateDelayFloor,
+            advanceStep = advanceStep,
+        )
+        if (advanceStep && completed > 0 && completed < total) {
             lastStepMs = now
-            ewmaMsPerItem = ewmaMsPerItem * 0.65 + stepDelta * 0.35
-            (cumulativeAvg * 0.55 + ewmaMsPerItem * 0.45).coerceAtLeast(maxOf(150.0, rateDelayFloor * 0.5))
-        } else {
-            (ewmaMsPerItem + rateDelayFloor).coerceAtLeast(300.0)
+            ewmaMsPerItem = nextEwma
         }
-        return (remaining * avgMs).roundToLong().coerceAtLeast(0L)
+        return eta
     }
 
     fun hydrateMetadataAsync(tabs: List<SavedTabEntity>? = null) {
@@ -107,6 +126,9 @@ class PreviewHydrator(
                 .filter { PreviewOverwritePolicy.canMetadataOverwrite(it.parsedPreviewMode) }
             if (targets.isEmpty()) return@launch
 
+            totalTargetCount = targets.size
+            metadataResolvedCount.set(0)
+            activeCooldownByHost.clear()
             resetTiming(initialMsPerItem = 1_500.0)
             _progress.value = HydrationProgress(
                 active = true,
@@ -114,19 +136,21 @@ class PreviewHydrator(
                 completed = 0,
                 total = targets.size,
                 currentTitle = targets.first().title.ifBlank { targets.first().domain },
-                estimatedRemainingMs = computeEtaMs(0, targets.size),
+                estimatedRemainingMs = computeEtaMs(0, targets.size, 0L, advanceStep = false),
+                scanned = 0,
+                phase = "metadata",
             )
             onHydrationStarted?.invoke()
             runMetadataBatch(targets)
             if (_renderQueue.value.isEmpty()) {
-                _progress.value = HydrationProgress()
+                finishLiveRenderQueue()
             }
         }
     }
 
     private suspend fun runMetadataBatch(targets: List<SavedTabEntity>): List<SavedTabEntity> {
         val semaphore = Semaphore(3)
-        val done = AtomicInteger(0)
+        val scanned = AtomicInteger(0)
         val stillMissing = ConcurrentHashMap.newKeySet<String>()
         try {
             coroutineScope {
@@ -161,18 +185,26 @@ class PreviewHydrator(
                                     }
                                 }
                             }
-                            if (!savedImage) {
+                            val resolvedNow = if (savedImage) {
+                                metadataResolvedCount.incrementAndGet()
+                            } else {
                                 stillMissing.add(tab.id)
+                                metadataResolvedCount.get()
                             }
-                            val completed = done.incrementAndGet()
+                            val scannedNow = scanned.incrementAndGet()
+                            val (cooldownNote, activeWaitMs) = buildActiveCooldownState()
                             _progress.value = HydrationProgress(
                                 active = true,
                                 stage = "Fetching previews",
-                                completed = completed,
-                                total = targets.size,
+                                completed = resolvedNow,
+                                total = totalTargetCount.coerceAtLeast(targets.size),
                                 currentTitle = meta.title ?: tab.title.ifBlank { tab.domain },
                                 paused = _paused.value,
-                                estimatedRemainingMs = computeEtaMs(completed, targets.size),
+                                estimatedRemainingMs = computeEtaMs(scannedNow, targets.size, activeWaitMs),
+                                cooldownNote = cooldownNote,
+                                scanned = scannedNow,
+                                phase = "metadata",
+                                activeWaitMs = activeWaitMs,
                             )
                         }
                     }
@@ -199,16 +231,22 @@ class PreviewHydrator(
         val host = PreviewRateLimitConfig.extractNormalizedHost(url) ?: return
         domainStrikeCount.remove(host)
         domainBackoffUntilMs.remove(host)
+        activeCooldownByHost.remove(host)
     }
 
     /**
-     * 2-phase background-safe preview loader:
-     * - If [onlyMissing] is true, Phase A runs lightweight IO metadata/og:image fetching first
-     *   (works even when app is backgrounded!), then Phase B queues only tabs still lacking a
-     *   preview for live offscreen GeckoView capture.
-     * - If [onlyMissing] is false, queues all unpinned eligible tabs directly for fresh render.
+     * 2-phase background-safe preview loader with a single unified `completed/total` counter:
+     * - If [onlyMissing] is true and [skipMetadataPhase] is false, Phase A scans metadata/og:image
+     *   first, then Phase B renders only the remaining tabs while keeping `total` unchanged so the
+     *   banner smoothly progresses `14/300 → 15/300 → ... → 300/300`.
+     * - If [skipMetadataPhase] is true (e.g. repairing bad/rate-limited previews) or [onlyMissing]
+     *   is false, jumps straight to Phase B live GeckoView capture with adaptive backoff.
      */
-    fun startLiveRenderQueue(tabs: List<SavedTabEntity>, onlyMissing: Boolean = true) {
+    fun startLiveRenderQueue(
+        tabs: List<SavedTabEntity>,
+        onlyMissing: Boolean = true,
+        skipMetadataPhase: Boolean = false,
+    ) {
         val eligible = interleaveByDomain(
             tabs.filter { tab ->
                 if (onlyMissing) {
@@ -222,34 +260,42 @@ class PreviewHydrator(
 
         metadataJob?.cancel()
         renderedIds.clear()
+        activeCooldownByHost.clear()
+        metadataResolvedCount.set(0)
+        totalTargetCount = eligible.size
         _paused.value = false
 
-        if (onlyMissing) {
+        if (onlyMissing && !skipMetadataPhase) {
             resetTiming(initialMsPerItem = 1_500.0)
             _progress.value = HydrationProgress(
                 active = true,
                 stage = "Fetching previews",
                 completed = 0,
-                total = eligible.size,
+                total = totalTargetCount,
                 currentTitle = eligible.first().title.ifBlank { eligible.first().domain },
-                estimatedRemainingMs = computeEtaMs(0, eligible.size),
+                estimatedRemainingMs = computeEtaMs(0, totalTargetCount, 0L, advanceStep = false),
+                scanned = 0,
+                phase = "metadata",
             )
             onHydrationStarted?.invoke()
             metadataJob = scope.launch(Dispatchers.IO) {
                 val remaining = runMetadataBatch(eligible)
                 if (remaining.isEmpty()) {
-                    _progress.value = HydrationProgress()
+                    finishLiveRenderQueue()
                     return@launch
                 }
+                val alreadyDone = metadataResolvedCount.get().coerceIn(0, totalTargetCount)
                 resetTiming(initialMsPerItem = 3_500.0)
                 _renderQueue.value = remaining
                 _progress.value = HydrationProgress(
                     active = true,
                     stage = "Rendering live previews",
-                    completed = 0,
-                    total = remaining.size,
+                    completed = alreadyDone,
+                    total = totalTargetCount,
                     currentTitle = remaining.first().title.ifBlank { remaining.first().domain },
-                    estimatedRemainingMs = computeEtaMs(0, remaining.size),
+                    estimatedRemainingMs = computeEtaMs(alreadyDone, totalTargetCount, 0L, advanceStep = false),
+                    scanned = totalTargetCount,
+                    phase = "rendering",
                 )
             }
         } else {
@@ -259,9 +305,11 @@ class PreviewHydrator(
                 active = true,
                 stage = "Rendering live previews",
                 completed = 0,
-                total = eligible.size,
+                total = totalTargetCount,
                 currentTitle = eligible.first().title.ifBlank { eligible.first().domain },
-                estimatedRemainingMs = computeEtaMs(0, eligible.size),
+                estimatedRemainingMs = computeEtaMs(0, totalTargetCount, 0L, advanceStep = false),
+                scanned = totalTargetCount,
+                phase = "rendering",
             )
             onHydrationStarted?.invoke()
         }
@@ -276,29 +324,53 @@ class PreviewHydrator(
     fun completedRenderedCount(): Int = renderedIds.size
 
     fun setPaused(paused: Boolean) {
+        val wasPaused = _paused.value
         _paused.value = paused
-        if (!paused) {
-            lastStepMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        if (paused && !wasPaused) {
+            pausedAtMs = now
+        } else if (!paused && wasPaused) {
+            if (pausedAtMs > 0L) {
+                val pausedDuration = (now - pausedAtMs).coerceAtLeast(0L)
+                stageStartedMs += pausedDuration
+                pausedAtMs = 0L
+            }
+            lastStepMs = now
         }
         _progress.value = _progress.value.copy(paused = paused)
     }
 
     fun isPaused(): Boolean = _paused.value
 
+    /**
+     * Reports render step progress using unified run totals (`metadataResolvedCount + completed`
+     * over `totalTargetCount`) so Phase B seamlessly continues from Phase A.
+     */
     fun reportRenderStep(completed: Int, total: Int, currentTitle: String) {
+        val overallTotal = if (totalTargetCount > 0) maxOf(totalTargetCount, total) else total
+        val overallDone = (metadataResolvedCount.get() + completed).coerceIn(0, overallTotal.coerceAtLeast(0))
+        val (cooldownNote, activeWaitMs) = buildActiveCooldownState()
         _progress.value = HydrationProgress(
             active = true,
             stage = "Rendering live previews",
-            completed = completed,
-            total = total,
+            completed = overallDone,
+            total = overallTotal,
             currentTitle = currentTitle,
             paused = _paused.value,
-            estimatedRemainingMs = computeEtaMs(completed, total),
+            estimatedRemainingMs = computeEtaMs(overallDone, overallTotal, activeWaitMs),
+            cooldownNote = cooldownNote,
+            scanned = overallTotal,
+            phase = "rendering",
+            activeWaitMs = activeWaitMs,
         )
     }
 
     fun finishLiveRenderQueue() {
         renderedIds.clear()
+        activeCooldownByHost.clear()
+        metadataResolvedCount.set(0)
+        totalTargetCount = 0
+        pausedAtMs = 0L
         _renderQueue.value = emptyList()
         _paused.value = false
         _progress.value = HydrationProgress()
@@ -317,14 +389,16 @@ class PreviewHydrator(
     }
 
     /**
-     * Honors global and per-domain cooldowns before issuing a preview request so sites like
-     * youtube.com never get hammered or rate-limited. Sleeps in 150ms slices for instant Pause/Cancel.
+     * Honors global and per-domain cooldowns before issuing a preview request.
+     * Registers active waits in [activeCooldownByHost] and emits ETA/countdown updates at 1 Hz
+     * (only when rounded seconds change) so concurrent workers never cause banner flicker.
      */
     suspend fun awaitRateLimit(url: String, title: String) {
         val cfg = rateLimitProvider()
         val host = PreviewRateLimitConfig.extractNormalizedHost(url)
         val matchedRule = cfg.matchedRuleHost(url)
         val domainKey = matchedRule ?: host
+        val noteHost = matchedRule ?: host ?: ""
         val strikes = if (host != null) domainStrikeCount[host] ?: 0 else 0
         val adaptiveFloorMs = if (strikes > 0) 4_000L else 0L
         val delayMs = maxOf(cfg.delayForUrl(url), adaptiveFloorMs)
@@ -335,32 +409,55 @@ class PreviewHydrator(
         val lastRef = if (matchedRule != null) lastForDomain else maxOf(lastGlobalRequestMs, lastForDomain)
         val configuredUntil = if (lastRef == 0L || delayMs <= 0L) 0L else lastRef + delayMs
         val targetUntil = maxOf(configuredUntil, backoffUntil)
-        var waitRemaining = (targetUntil - now).coerceAtLeast(0L)
         val isBackoff = backoffUntil > configuredUntil && backoffUntil > now
+        var waitRemaining = (targetUntil - now).coerceAtLeast(0L)
+        var lastEmittedSec = -1L
 
-        while (waitRemaining > 0L) {
-            waitWhilePaused()
-            val sec = ((waitRemaining + 999L) / 1000L).coerceAtLeast(1L)
-            val label = matchedRule ?: host ?: ""
-            val note = when {
-                isBackoff && label.isNotEmpty() -> "Bị giới hạn tốc độ ($label) — chờ ${sec}s…"
-                isBackoff -> "Bị giới hạn tốc độ — chờ ${sec}s…"
-                label.isNotEmpty() -> "Chờ ${sec}s ($label)…"
-                else -> "Chờ ${sec}s…"
+        if (waitRemaining > 0L && noteHost.isNotEmpty()) {
+            activeCooldownByHost.compute(noteHost) { _, existing ->
+                if (existing == null || targetUntil >= existing.first) targetUntil to isBackoff else existing
             }
-            _progress.value = _progress.value.copy(
-                currentTitle = title,
-                cooldownNote = note,
-            )
-            val slice = minOf(150L, waitRemaining)
-            delay(slice)
-            waitRemaining -= slice
+        }
+        try {
+            while (waitRemaining > 0L) {
+                waitWhilePaused()
+                val curNow = SystemClock.elapsedRealtime()
+                waitRemaining = (targetUntil - curNow).coerceAtLeast(0L)
+                if (waitRemaining <= 0L) break
+                val (note, maxWaitMs) = buildActiveCooldownState(curNow)
+                val roundedSec = ((maxWaitMs + 999L) / 1000L).coerceAtLeast(1L)
+                if (roundedSec != lastEmittedSec) {
+                    lastEmittedSec = roundedSec
+                    val cur = _progress.value
+                    val progressForEta = if (cur.phase == "metadata") cur.scanned else cur.completed
+                    val eta = computeEtaMs(progressForEta, cur.total, maxWaitMs, advanceStep = false)
+                    _progress.value = cur.copy(
+                        currentTitle = title,
+                        cooldownNote = note,
+                        activeWaitMs = maxWaitMs,
+                        estimatedRemainingMs = eta,
+                    )
+                }
+                val slice = minOf(200L, waitRemaining)
+                delay(slice)
+            }
+        } finally {
+            if (noteHost.isNotEmpty()) {
+                activeCooldownByHost.remove(noteHost, targetUntil to isBackoff)
+            }
         }
         val stamp = SystemClock.elapsedRealtime()
         lastGlobalRequestMs = stamp
         if (domainKey != null) lastRequestByDomain[domainKey] = stamp
-        if (_progress.value.cooldownNote.isNotEmpty()) {
-            _progress.value = _progress.value.copy(cooldownNote = "")
+        val (remainingNote, remainingWaitMs) = buildActiveCooldownState(stamp)
+        val cur = _progress.value
+        if (cur.cooldownNote != remainingNote || cur.activeWaitMs != remainingWaitMs) {
+            val progressForEta = if (cur.phase == "metadata") cur.scanned else cur.completed
+            _progress.value = cur.copy(
+                cooldownNote = remainingNote,
+                activeWaitMs = remainingWaitMs,
+                estimatedRemainingMs = computeEtaMs(progressForEta, cur.total, remainingWaitMs, advanceStep = false),
+            )
         }
     }
 
@@ -482,6 +579,72 @@ class PreviewHydrator(
                 if (!added) break
             }
             return result
+        }
+
+        internal fun formatActiveCooldownState(
+            entries: MutableMap<String, Pair<Long, Boolean>>,
+            now: Long,
+        ): Pair<String, Long> {
+            var bestHost = ""
+            var bestRem = 0L
+            var bestIsBackoff = false
+            val it = entries.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                val rem = entry.value.first - now
+                if (rem <= 0L) {
+                    it.remove()
+                } else if (rem > bestRem) {
+                    bestRem = rem
+                    bestHost = entry.key
+                    bestIsBackoff = entry.value.second
+                }
+            }
+            if (bestRem <= 0L) return "" to 0L
+            val sec = ((bestRem + 999L) / 1000L).coerceAtLeast(1L)
+            val note = when {
+                bestIsBackoff && bestHost.isNotEmpty() -> "Bị giới hạn tốc độ ($bestHost) · chờ ${sec}s"
+                bestIsBackoff -> "Bị giới hạn tốc độ · chờ ${sec}s"
+                bestHost.isNotEmpty() -> "Chờ ${sec}s ($bestHost)"
+                else -> "Chờ ${sec}s"
+            }
+            return note to bestRem
+        }
+
+        internal fun computeHydrationEtaMs(
+            completed: Int,
+            total: Int,
+            activeWaitMs: Long,
+            nowMs: Long,
+            stageStartedMs: Long,
+            lastStepMs: Long,
+            ewmaMsPerItem: Double,
+            rateDelayFloorMs: Double,
+            advanceStep: Boolean,
+        ): Pair<Long?, Double> {
+            val remaining = (total - completed).coerceAtLeast(0)
+            if (total <= 0) return null to ewmaMsPerItem
+            if (remaining == 0) return 0L to ewmaMsPerItem
+            var nextEwma = ewmaMsPerItem
+            val avgMs = if (completed > 0) {
+                val cumulativeAvg = (nowMs - stageStartedMs).coerceAtLeast(100L).toDouble() / completed.toDouble()
+                if (advanceStep) {
+                    val stepDelta = (nowMs - lastStepMs).coerceIn(50L, 35_000L).toDouble()
+                    nextEwma = ewmaMsPerItem * 0.65 + stepDelta * 0.35
+                }
+                (cumulativeAvg * 0.55 + nextEwma * 0.45).coerceAtLeast(maxOf(150.0, rateDelayFloorMs * 0.5))
+            } else {
+                (ewmaMsPerItem + rateDelayFloorMs).coerceAtLeast(300.0)
+            }
+            val safeWait = activeWaitMs.coerceAtLeast(0L)
+            val remainingAfterWait = (remaining - 1).coerceAtLeast(0)
+            val eta = if (remaining == 1) {
+                maxOf(safeWait, safeWait + 1_500L)
+            } else {
+                val baseWorkMs = (remainingAfterWait * avgMs).roundToLong()
+                maxOf(safeWait, safeWait + baseWorkMs)
+            }
+            return eta.coerceAtLeast(safeWait) to nextEwma
         }
 
         fun formatEta(ms: Long?, isVietnamese: Boolean): String {

@@ -138,6 +138,7 @@ data class BrowserSettings(
     val driveSyncWifiOnly: Boolean = false,
     val driveSyncPreviews: Boolean = true,
     val driveSyncMangaChapters: Boolean = false,
+    val driveAutoDownloadMangaChapters: Boolean = false,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("settings")
@@ -195,6 +196,7 @@ private object Keys {
     val driveSyncWifiOnly = booleanPreferencesKey("drive_sync_wifi_only")
     val driveSyncPreviews = booleanPreferencesKey("drive_sync_previews")
     val driveSyncMangaChapters = booleanPreferencesKey("drive_sync_manga_chapters")
+    val driveAutoDownloadMangaChapters = booleanPreferencesKey("drive_auto_download_manga_chapters")
     val defaultBrowserOffered = booleanPreferencesKey("default_browser_offered")
     val layoutV13Migrated = booleanPreferencesKey("layout_v13_migrated")
     val mangaV29DefaultMigrated = booleanPreferencesKey("manga_v29_gemma4_migrated")
@@ -270,6 +272,7 @@ class SettingsRepository(private val context: Context) {
             driveSyncWifiOnly = p[Keys.driveSyncWifiOnly] ?: defaults.driveSyncWifiOnly,
             driveSyncPreviews = p[Keys.driveSyncPreviews] ?: defaults.driveSyncPreviews,
             driveSyncMangaChapters = p[Keys.driveSyncMangaChapters] ?: defaults.driveSyncMangaChapters,
+            driveAutoDownloadMangaChapters = p[Keys.driveAutoDownloadMangaChapters] ?: defaults.driveAutoDownloadMangaChapters,
         )
     }
 
@@ -352,6 +355,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDriveSyncWifiOnly(value: Boolean) = put(Keys.driveSyncWifiOnly, value)
     suspend fun setDriveSyncPreviews(value: Boolean) = put(Keys.driveSyncPreviews, value)
     suspend fun setDriveSyncMangaChapters(value: Boolean) = put(Keys.driveSyncMangaChapters, value)
+    suspend fun setDriveAutoDownloadMangaChapters(value: Boolean) = put(Keys.driveAutoDownloadMangaChapters, value)
 
     private suspend fun put(key: Preferences.Key<String>, value: Enum<*>) = put(key, value.name)
 
@@ -362,7 +366,8 @@ class SettingsRepository(private val context: Context) {
             key != Keys.driveSyncIntervalMinutes &&
             key != Keys.driveSyncWifiOnly &&
             key != Keys.driveSyncPreviews &&
-            key != Keys.driveSyncMangaChapters
+            key != Keys.driveSyncMangaChapters &&
+            key != Keys.driveAutoDownloadMangaChapters
         ) {
             onSettingsChanged?.invoke()
         }

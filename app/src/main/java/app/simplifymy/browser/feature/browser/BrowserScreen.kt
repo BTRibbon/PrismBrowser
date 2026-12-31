@@ -500,7 +500,7 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         val chapterId = TranslatedChapterStore.extractChapterId(saved.url)
         if (chapterId != null) {
             activeMangaSavedTab = saved
-            activeMangaGroupId = group.id
+            activeMangaGroupId = group.id.takeUnless { it == app.simplifymy.browser.core.tabgroups.TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID }
             val morphRect = cardRect ?: cardRectsByKey[saved.id]
             if (morphRect != null) {
                 lastCardRect = morphRect
@@ -1328,7 +1328,9 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                     onCropPreviewBitmap = { bmp ->
                         cropTarget = CropTarget(activeMangaSavedTab?.id, chTitle, chUrl, bmp)
                     },
-                    onAlignToSource = activeMangaGroupId?.let { gid ->
+                    onAlignToSource = activeMangaGroupId
+                        ?.takeUnless { it == app.simplifymy.browser.core.tabgroups.TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID }
+                        ?.let { gid ->
                         {
                             groupsViewModel.alignChapterToSourceInGroup(gid, chId) { res ->
                                 val sortHint = if (res.nonPositionalSort) context.getString(R.string.align_sort_mode_hint) else ""
@@ -1355,7 +1357,11 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                         val lookupKey = saved?.id
                         val fallback = lastCardRect ?: Rect(120f, 520f, 540f, 1100f)
                         val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: fallback
-                        if (gid != null) groupsViewModel.selectGroup(gid)
+                        if (gid != null) {
+                            groupsViewModel.selectGroup(gid)
+                        } else if (saved != null && TranslatedChapterStore.extractChapterId(saved.url) != null) {
+                            groupsViewModel.selectGroup(app.simplifymy.browser.core.tabgroups.TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID)
+                        }
                         lastSwitcherModeName = TabSwitcherMode.Groups.name
                         suppressOverlayAnim = true
                         val morphBmp = exitBmp?.takeUnless { it.isRecycled }

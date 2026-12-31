@@ -253,6 +253,12 @@ class TabGroupRepository(
 
     fun observeTabsInGroup(groupId: String): Flow<List<SavedTabInGroup>> = dao.observeTabsInGroup(groupId)
 
+    fun observeTranslatedTabs(): Flow<List<SavedTabInGroup>> = dao.observeAllTranslatedTabs()
+
+    fun observeAllMemberships(): Flow<List<TabGroupMembershipEntity>> = dao.observeAllMemberships()
+
+    fun observeAllGroups(): Flow<List<TabGroupEntity>> = dao.observeGroups()
+
     fun observeGroupIdsForUrl(url: String): Flow<List<String>> {
         val norm = UrlNormalizer.normalize(url)
         return if (norm.isEmpty()) flowOf(emptyList()) else dao.observeGroupIdsForUrl(norm)
@@ -844,5 +850,9 @@ class TabGroupRepository(
             onLocalDataChanged?.invoke()
         }
         updated
+    }
+
+    companion object {
+        const val VIRTUAL_TRANSLATED_GROUP_ID = "__prism_virtual_translated__"
     }
 }

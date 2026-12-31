@@ -118,10 +118,19 @@ fun TranslatedMangaReaderScreen(
     val batchProgress by context.components.mangaBatchTranslator.progress.collectAsStateWithLifecycle()
     val serverState by context.components.mangaTranslator.serverState.collectAsStateWithLifecycle()
     val pcState by context.components.pcAiDiscovery.state.collectAsStateWithLifecycle()
+    val driveSyncState by context.components.driveSyncManager.uiState.collectAsStateWithLifecycle()
+    val remoteChapterIds by context.components.driveSyncManager.remoteChapterIds.collectAsStateWithLifecycle()
+    val downloadingChapterIds by context.components.driveSyncManager.downloadingChapterIds.collectAsStateWithLifecycle()
     val storeVersion by chapterStore.version.collectAsStateWithLifecycle()
     val scrollStore = context.components.scrollPositionStore
 
     val meta = remember(chapterId, storeVersion) { chapterStore.loadMeta(chapterId) }
+    val chapterSizeBytes = remember(chapterId, storeVersion) { chapterStore.getChapterDiskSizeBytes(chapterId) }
+    val isDownloadingChapter = chapterId in downloadingChapterIds
+    val isBackedUpOnDrive = chapterId in remoteChapterIds
+    var downloadError by remember(chapterId) { mutableStateOf<String?>(null) }
+    var readerNotice by remember(chapterId) { mutableStateOf<String?>(null) }
+    var confirmFreeStorage by remember { mutableStateOf(false) }
     var showTranslatedFirst by remember(chapterId) { mutableStateOf(meta?.showTranslatedFirst ?: true) }
     LaunchedEffect(meta?.showTranslatedFirst) {
         if (meta != null) showTranslatedFirst = meta.showTranslatedFirst
@@ -272,24 +281,118 @@ fun TranslatedMangaReaderScreen(
                 },
         )
         if (pages.isEmpty()) {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (isBatchingThis) {
+            if (isBatchingThis) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     CircularProgressIndicator(color = BrowserTheme.colors.accent)
                     Text(
                         stringResource(R.string.manga_reader_waiting_first_page),
                         style = BrowserTheme.type.body,
                         color = Color.White,
                     )
-                } else {
-                    Text(
-                        stringResource(R.string.manga_reader_empty),
-                        style = BrowserTheme.type.body,
-                        color = Color.White.copy(alpha = 0.78f),
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .widthIn(max = 380.dp)
+                        .liquidGlass(shape = RoundedCornerShape(26.dp), elevated = true, surfaceAlpha = 0.88f, useBackdropBlur = false, luminousSheen = true)
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        BrowserIcons.Download,
+                        contentDescription = null,
+                        tint = BrowserTheme.colors.accent,
+                        modifier = Modifier.size(32.dp),
                     )
+                    Text(
+                        stringResource(R.string.manga_reader_cloud_missing_title),
+                        style = BrowserTheme.type.title,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = when {
+                            isBackedUpOnDrive -> stringResource(R.string.manga_reader_cloud_available_body)
+                            driveSyncState.signedIn -> stringResource(R.string.manga_reader_cloud_not_backed_up_body)
+                            else -> stringResource(R.string.manga_reader_cloud_signin_hint)
+                        },
+                        style = BrowserTheme.type.meta,
+                        color = Color.White.copy(alpha = 0.78f),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    downloadError?.let { err ->
+                        Text(
+                            text = err,
+                            style = BrowserTheme.type.meta,
+                            color = Color(0xFFFF6B6B),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                    if (driveSyncState.signedIn) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    shape = CircleShape,
+                                    elevated = true,
+                                    accentTint = BrowserTheme.colors.accent,
+                                    variant = app.simplifymy.browser.ui.component.GlassVariant.Prominent,
+                                    useBackdropBlur = false,
+                                )
+                                .tactilePress(enabled = !isDownloadingChapter, scaleDown = 0.95f) {
+                                    downloadError = null
+                                    Haptics.click(context)
+                                    scope.launch {
+                                        val res = context.components.driveSyncManager.downloadChapterOnDemand(chapterId)
+                                        res.onSuccess { ok ->
+                                            if (ok) {
+                                                Haptics.success(context)
+                                                readerNotice = context.getString(R.string.manga_reader_download_ok)
+                                            }
+                                        }.onFailure { err ->
+                                            downloadError = err.message ?: context.getString(R.string.manga_reader_download_failed)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isDownloadingChapter) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                    Text(
+                                        stringResource(R.string.manga_reader_downloading_drive),
+                                        style = BrowserTheme.type.label,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    stringResource(R.string.manga_reader_download_drive_btn),
+                                    style = BrowserTheme.type.label,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -555,6 +658,17 @@ fun TranslatedMangaReaderScreen(
                                     },
                                     icon = BrowserIcons.Translate,
                                 )
+                                if (chapterSizeBytes > 0L) {
+                                    MenuRow(
+                                        label = stringResource(R.string.manga_reader_free_storage_menu, formatBytesShort(chapterSizeBytes)),
+                                        onClick = {
+                                            showReaderMenu = false
+                                            confirmFreeStorage = true
+                                        },
+                                        icon = BrowserIcons.Delete,
+                                        destructive = true,
+                                    )
+                                }
                             }
                             MenuRow(
                                 label = stringResource(R.string.manga_quick_title),
@@ -758,6 +872,54 @@ fun TranslatedMangaReaderScreen(
                         }
                     }
                 }
+            }
+        }
+
+        readerNotice?.let { msg ->
+            LaunchedEffect(msg) {
+                kotlinx.coroutines.delay(2_400L)
+                if (readerNotice == msg) readerNotice = null
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 20.dp, vertical = 28.dp)
+                    .liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.90f, useBackdropBlur = false)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = msg,
+                    style = BrowserTheme.type.label,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (confirmFreeStorage) {
+            BrowserDialog(
+                title = stringResource(R.string.manga_reader_free_storage_title),
+                onDismiss = { confirmFreeStorage = false },
+                confirmLabel = stringResource(R.string.manga_reader_free_storage_confirm),
+                onConfirm = {
+                    confirmFreeStorage = false
+                    val freed = context.components.driveSyncManager.freeLocalChapterStorage(chapterId)
+                    Haptics.success(context)
+                    readerNotice = context.getString(R.string.manga_reader_free_storage_done, formatBytesShort(freed))
+                },
+                dismissLabel = stringResource(R.string.action_cancel),
+                destructiveConfirm = true,
+            ) {
+                Text(
+                    text = if (isBackedUpOnDrive) {
+                        stringResource(R.string.manga_reader_free_storage_msg_backed_up, formatBytesShort(chapterSizeBytes))
+                    } else {
+                        stringResource(R.string.manga_reader_free_storage_msg_not_backed_up, formatBytesShort(chapterSizeBytes))
+                    },
+                    style = BrowserTheme.type.body,
+                    color = BrowserTheme.colors.textMuted,
+                )
             }
         }
 
@@ -1105,3 +1267,15 @@ private fun decodeSampledBitmap(file: File, targetWidthPx: Int): Bitmap? = runCa
     }
     BitmapFactory.decodeFile(path, opts)
 }.getOrNull()
+
+internal fun formatBytesShort(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(java.util.Locale.US, "%.1f GB", gb)
+        mb >= 1.0 -> String.format(java.util.Locale.US, "%.1f MB", mb)
+        else -> String.format(java.util.Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+    }
+}

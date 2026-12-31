@@ -317,6 +317,18 @@ class TranslatedChapterStore(private val rootDir: File) {
         dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
+    fun getChapterDiskSizeBytes(chapterId: String): Long = chapterDiskSizeBytes(chapterId)
+
+    fun hasLocalData(chapterId: String): Boolean = synchronized(lock) {
+        val meta = readMetaLocked(chapterId) ?: return@synchronized false
+        meta.pages.isNotEmpty()
+    }
+
+    fun getTotalDiskSizeBytes(): Long = synchronized(lock) {
+        if (!rootDir.exists()) return@synchronized 0L
+        rootDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
     fun listChapterIds(): List<String> = synchronized(lock) {
         if (!rootDir.exists()) return@synchronized emptyList()
         rootDir.listFiles { f -> f.isDirectory && File(f, "meta.json").exists() }

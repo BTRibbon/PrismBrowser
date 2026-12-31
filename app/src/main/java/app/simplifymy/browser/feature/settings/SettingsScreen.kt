@@ -808,6 +808,12 @@ fun SettingsContent(
                             onChange = { update { setDriveSyncMangaChapters(it) } },
                             hint = stringResource(R.string.drive_sync_manga_hint),
                         )
+                        ToggleSetting(
+                            label = stringResource(R.string.drive_sync_manga_autodownload),
+                            checked = settings.driveAutoDownloadMangaChapters,
+                            onChange = { update { setDriveAutoDownloadMangaChapters(it) } },
+                            hint = stringResource(R.string.drive_sync_manga_autodownload_hint),
+                        )
                         LinkSetting(
                             label = stringResource(R.string.drive_sync_copy_config),
                             onClick = onCopyDriveConfig,

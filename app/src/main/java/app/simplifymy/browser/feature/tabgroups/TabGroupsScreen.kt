@@ -7,6 +7,9 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,7 +19,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.material3.CircularProgressIndicator
+import app.simplifymy.browser.feature.manga.formatBytesShort
 import androidx.compose.ui.res.stringResource
 import app.simplifymy.browser.R
 import androidx.compose.foundation.background
@@ -146,6 +150,13 @@ fun TabGroupsHub(
     currentLiveUrl: String,
     activeSavedTabId: String? = null,
     hiddenMorphKey: String? = null,
+    localChapterIds: Set<String> = emptySet(),
+    remoteChapterIds: Set<String> = emptySet(),
+    downloadingChapterIds: Set<String> = emptySet(),
+    totalTranslatedDiskBytes: Long = 0L,
+    realGroupNamesByTabId: Map<String, List<String>> = emptyMap(),
+    onDownloadChapters: (List<String>) -> Unit = {},
+    onFreeChapters: (List<String>) -> Unit = {},
     onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     onOpenImport: () -> Unit,
     onOpenSettings: () -> Unit = {},
@@ -153,6 +164,12 @@ fun TabGroupsHub(
     modifier: Modifier = Modifier,
 ) {
     val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val translatedSummary by viewModel.translatedGroupSummary.collectAsStateWithLifecycle()
+    val localChapterIds by viewModel.localChapterIds.collectAsStateWithLifecycle()
+    val remoteChapterIds by viewModel.remoteChapterIds.collectAsStateWithLifecycle()
+    val downloadingChapterIds by viewModel.downloadingChapterIds.collectAsStateWithLifecycle()
+    val totalTranslatedDiskBytes by viewModel.totalTranslatedDiskBytes.collectAsStateWithLifecycle()
+    val realGroupNamesByTabId by viewModel.realGroupNamesByTabId.collectAsStateWithLifecycle()
     val activeGroupId by viewModel.activeGroupId.collectAsStateWithLifecycle()
     val activeGroup by viewModel.activeGroup.collectAsStateWithLifecycle()
     val activeTabs by viewModel.activeTabs.collectAsStateWithLifecycle()
@@ -161,6 +178,24 @@ fun TabGroupsHub(
     val badScanProgress by viewModel.badScanProgress.collectAsStateWithLifecycle()
     val badScanResults by viewModel.badScanResults.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    val onDownloadChapters: (List<String>) -> Unit = { ids ->
+        viewModel.downloadTranslatedChapters(ids) { ok, fail ->
+            if (ok > 0) Haptics.success(context)
+            val msg = when {
+                ok > 0 && fail > 0 -> context.getString(R.string.translated_download_partial, ok, fail)
+                ok > 0 -> context.getString(R.string.translated_download_done, ok)
+                else -> context.getString(R.string.translated_download_none)
+            }
+            onNotice(msg)
+        }
+    }
+    val onFreeChapters: (List<String>) -> Unit = { ids ->
+        viewModel.freeLocalChapters(ids) { count, bytes ->
+            if (count > 0) Haptics.success(context)
+            onNotice(context.getString(R.string.translated_free_done, count, formatBytesShort(bytes)))
+        }
+    }
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<TabGroupEntity?>(null) }
@@ -203,13 +238,23 @@ fun TabGroupsHub(
                         IconAction(BrowserIcons.Settings, stringResource(R.string.action_settings), onOpenSettings, tint = BrowserTheme.colors.textMuted)
                         IconAction(BrowserIcons.Plus, stringResource(R.string.tab_groups_new), { showCreateDialog = true }, tint = BrowserTheme.colors.accent)
                     }
-                    if (groups.isEmpty()) {
+                    if (groups.isEmpty() && translatedSummary.tabCount == 0) {
                         EmptyState(stringResource(R.string.tab_groups_sidebar_empty), icon = BrowserIcons.Folder)
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            item(key = TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID) {
+                                TabletGroupRow(
+                                    summary = translatedSummary,
+                                    selected = activeGroupId == TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID,
+                                    isVirtual = true,
+                                    storageLabel = if (totalTranslatedDiskBytes > 0L) formatBytesShort(totalTranslatedDiskBytes) else null,
+                                    onClick = { viewModel.selectGroup(TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID) },
+                                    onEdit = {},
+                                )
+                            }
                             items(groups, key = { it.group.id }) { summary ->
                                 val selected = summary.group.id == activeGroupId
                                 TabletGroupRow(
@@ -237,6 +282,13 @@ fun TabGroupsHub(
                             currentLiveUrl = currentLiveUrl,
                             activeSavedTabId = activeSavedTabId,
                             hiddenMorphKey = hiddenMorphKey,
+                            localChapterIds = localChapterIds,
+                            remoteChapterIds = remoteChapterIds,
+                            downloadingChapterIds = downloadingChapterIds,
+                            totalTranslatedDiskBytes = totalTranslatedDiskBytes,
+                            realGroupNamesByTabId = realGroupNamesByTabId,
+                            onDownloadChapters = onDownloadChapters,
+                            onFreeChapters = onFreeChapters,
                             onCardBoundsReported = onCardBoundsReported,
                             onBack = {},
                             onSearchChange = viewModel::setSearchQuery,
@@ -331,7 +383,11 @@ fun TabGroupsHub(
                 },
                 label = "group_hub_transition",
             ) { groupId ->
-            val currentGroup = groupId?.let { id -> groups.firstOrNull { it.group.id == id }?.group }
+            val currentGroup = when (groupId) {
+                null -> null
+                TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID -> translatedSummary.group
+                else -> groups.firstOrNull { it.group.id == groupId }?.group
+            }
             if (currentGroup != null) {
                 TabGroupDetailContent(
                     group = currentGroup,
@@ -343,6 +399,13 @@ fun TabGroupsHub(
                     currentLiveUrl = currentLiveUrl,
                     activeSavedTabId = activeSavedTabId,
                     hiddenMorphKey = hiddenMorphKey,
+                    localChapterIds = localChapterIds,
+                    remoteChapterIds = remoteChapterIds,
+                    downloadingChapterIds = downloadingChapterIds,
+                    totalTranslatedDiskBytes = totalTranslatedDiskBytes,
+                    realGroupNamesByTabId = realGroupNamesByTabId,
+                    onDownloadChapters = onDownloadChapters,
+                    onFreeChapters = onFreeChapters,
                     onCardBoundsReported = onCardBoundsReported,
                     onBack = { viewModel.selectGroup(null) },
                     onSearchChange = viewModel::setSearchQuery,
@@ -420,6 +483,8 @@ fun TabGroupsHub(
             } else {
                 PhoneGroupsOverview(
                     groups = groups,
+                    translatedSummary = translatedSummary,
+                    totalTranslatedDiskBytes = totalTranslatedDiskBytes,
                     hydration = hydration,
                     onSelectGroup = { viewModel.selectGroup(it.group.id) },
                     onEditGroup = { editingGroup = it.group },
@@ -533,6 +598,8 @@ fun TabGroupsHub(
 @Composable
 private fun PhoneGroupsOverview(
     groups: List<TabGroupSummary>,
+    translatedSummary: TabGroupSummary,
+    totalTranslatedDiskBytes: Long,
     hydration: HydrationProgress,
     onSelectGroup: (TabGroupSummary) -> Unit,
     onEditGroup: (TabGroupSummary) -> Unit,
@@ -614,7 +681,7 @@ private fun PhoneGroupsOverview(
             )
         }
 
-        if (groups.isEmpty()) {
+        if (groups.isEmpty() && translatedSummary.tabCount == 0) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 GroupsEmptyCallout(onCreateGroup = onCreateGroup, onImport = onImport)
             }
@@ -631,7 +698,7 @@ private fun PhoneGroupsOverview(
                     .distinctUntilChanged()
                     .debounce(100)
                     .collect { (idx, off) ->
-                        if (groups.isNotEmpty()) overviewScrollStore.save(overviewKey, idx, off)
+                        if (groups.isNotEmpty() || translatedSummary.tabCount > 0) overviewScrollStore.save(overviewKey, idx, off)
                     }
             }
             DisposableEffect(overviewGrid) {
@@ -656,6 +723,15 @@ private fun PhoneGroupsOverview(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    item(key = TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID) {
+                        GroupFolderCard(
+                            summary = translatedSummary,
+                            isVirtual = true,
+                            storageLabel = if (totalTranslatedDiskBytes > 0L) formatBytesShort(totalTranslatedDiskBytes) else null,
+                            onClick = { onSelectGroup(translatedSummary) },
+                            onLongClick = {},
+                        )
+                    }
                     items(groups, key = { it.group.id }) { summary ->
                         GroupFolderCard(
                             summary = summary,
@@ -666,7 +742,7 @@ private fun PhoneGroupsOverview(
                 }
                 GridScrollbarAndJumpOverlay(
                     gridState = overviewGrid,
-                    itemCount = groups.size,
+                    itemCount = groups.size + 1,
                     columns = 2,
                     bottomClearance = 88.dp,
                 )
@@ -679,6 +755,8 @@ private fun PhoneGroupsOverview(
 private fun GroupFolderCard(
     summary: TabGroupSummary,
     modifier: Modifier = Modifier,
+    isVirtual: Boolean = false,
+    storageLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -712,39 +790,64 @@ private fun GroupFolderCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 2x2 collage of permanent saved previews (concentric 24dp - 9dp = 15dp!)
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1.05f)
                 .clip(RoundedCornerShape(15.dp))
                 .background(colors.background.copy(alpha = if (colors.isLight) 0.55f else 0.85f)),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            for (r in 0..1) {
-                Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    for (c in 0..1) {
-                        val idx = r * 2 + c
-                        val key = summary.previewKeys.getOrNull(idx)
-                        if (key != null) {
-                            SavedTabPreview(
-                                previewKey = key,
-                                targetWidthPx = 240,
-                                modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)),
-                            )
-                        } else {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.surfaceAlt)
-                                    .background(accent.copy(alpha = 0.06f)),
-                            )
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                for (r in 0..1) {
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        for (c in 0..1) {
+                            val idx = r * 2 + c
+                            val key = summary.previewKeys.getOrNull(idx)
+                            if (key != null) {
+                                SavedTabPreview(
+                                    previewKey = key,
+                                    targetWidthPx = 240,
+                                    modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp)),
+                                )
+                            } else {
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.surfaceAlt)
+                                        .background(accent.copy(alpha = 0.06f)),
+                                )
+                            }
                         }
                     }
+                }
+            }
+            if (isVirtual && storageLabel != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(Radius.pill)
+                        .background(Color(0xB8000000))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = storageLabel,
+                        style = BrowserTheme.type.meta.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                 }
             }
         }
@@ -753,7 +856,11 @@ private fun GroupFolderCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(9.dp).clip(CircleShape).background(accent))
+            if (isVirtual) {
+                Icon(BrowserIcons.Translate, contentDescription = null, tint = accent, modifier = Modifier.size(13.dp))
+            } else {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(accent))
+            }
             Text(
                 summary.group.name,
                 style = BrowserTheme.type.label.copy(fontWeight = FontWeight.SemiBold),
@@ -784,6 +891,8 @@ private fun GroupFolderCard(
 private fun TabletGroupRow(
     summary: TabGroupSummary,
     selected: Boolean,
+    isVirtual: Boolean = false,
+    storageLabel: String? = null,
     onClick: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -803,15 +912,28 @@ private fun TabletGroupRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(11.dp).clip(CircleShape).background(Color(summary.group.colorArgb)))
-        Text(
-            summary.group.name,
-            style = BrowserTheme.type.label,
-            color = if (selected) colors.text else colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        if (isVirtual) {
+            Icon(BrowserIcons.Translate, contentDescription = null, tint = Color(summary.group.colorArgb), modifier = Modifier.size(14.dp))
+        } else {
+            Box(Modifier.size(11.dp).clip(CircleShape).background(Color(summary.group.colorArgb)))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                summary.group.name,
+                style = BrowserTheme.type.label,
+                color = if (selected) colors.text else colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isVirtual && storageLabel != null) {
+                Text(
+                    storageLabel,
+                    style = BrowserTheme.type.meta,
+                    color = colors.textFaint,
+                    maxLines = 1,
+                )
+            }
+        }
         Text(
             summary.tabCount.toString(),
             style = BrowserTheme.type.meta,
@@ -832,6 +954,13 @@ private fun TabGroupDetailContent(
     currentLiveUrl: String,
     activeSavedTabId: String? = null,
     hiddenMorphKey: String? = null,
+    localChapterIds: Set<String> = emptySet(),
+    remoteChapterIds: Set<String> = emptySet(),
+    downloadingChapterIds: Set<String> = emptySet(),
+    totalTranslatedDiskBytes: Long = 0L,
+    realGroupNamesByTabId: Map<String, List<String>> = emptyMap(),
+    onDownloadChapters: (List<String>) -> Unit = {},
+    onFreeChapters: (List<String>) -> Unit = {},
     onCardBoundsReported: (key: String, rect: Rect) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -873,6 +1002,7 @@ private fun TabGroupDetailContent(
     var confirmDeleteGroup by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     val multiSelect = selectedIds.isNotEmpty()
+    val isVirtualTranslated = group.id == TabGroupRepository.VIRTUAL_TRANSLATED_GROUP_ID
     var showMoveSheet by remember { mutableStateOf(false) }
     var showAddGroupsSheet by remember { mutableStateOf(false) }
     var showBulkMore by remember { mutableStateOf(false) }
@@ -881,6 +1011,7 @@ private fun TabGroupDetailContent(
     var targetIdsForPicker by remember { mutableStateOf<List<String>>(emptyList()) }
     var showRewriteDialog by remember { mutableStateOf(false) }
     var rewriteTargetIds by remember { mutableStateOf<Set<String>?>(null) }
+    var pendingFreeChapterIds by remember { mutableStateOf<List<String>?>(null) }
 
     BackHandler(enabled = multiSelect || searching || showBackButton) {
         when {
@@ -991,7 +1122,17 @@ private fun TabGroupDetailContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}",
+                            if (isVirtualTranslated) {
+                                buildString {
+                                    append(if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size))
+                                    if (totalTranslatedDiskBytes > 0L) {
+                                        append(" · ${formatBytesShort(totalTranslatedDiskBytes)}")
+                                    }
+                                    append(" · ${stringResource(R.string.translated_playlist_subtitle)}")
+                                }
+                            } else {
+                                "${if (tabs.size == 1) stringResource(R.string.tab_groups_count_one) else stringResource(R.string.tab_groups_count_many, tabs.size)} · ${stringResource(R.string.tab_groups_pinch_hint)}"
+                            },
                             style = BrowserTheme.type.meta,
                             color = colors.textMuted,
                             maxLines = 1,
@@ -1005,30 +1146,55 @@ private fun TabGroupDetailContent(
                             expanded = showOverflow,
                             onDismissRequest = { showOverflow = false },
                         ) {
-                            MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
-                            if (tabs.any { TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
-                                MenuRow(stringResource(R.string.align_all_translated_menu), {
-                                    showOverflow = false
-                                    Haptics.tick(context)
-                                    onAlignAllTranslated()
-                                }, icon = BrowserIcons.Move)
+                            if (isVirtualTranslated) {
+                                val missingLocalIds = tabs.mapNotNull { TranslatedChapterStore.extractChapterId(it.tab.url) }
+                                    .filter { it !in localChapterIds }
+                                val storedLocalIds = tabs.mapNotNull { TranslatedChapterStore.extractChapterId(it.tab.url) }
+                                    .filter { it in localChapterIds }
+                                if (missingLocalIds.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.translated_download_all_missing, missingLocalIds.size), {
+                                        showOverflow = false
+                                        Haptics.click(context)
+                                        onDownloadChapters(missingLocalIds)
+                                    }, icon = BrowserIcons.Download)
+                                }
+                                if (storedLocalIds.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.translated_free_all_storage, formatBytesShort(totalTranslatedDiskBytes)), {
+                                        showOverflow = false
+                                        pendingFreeChapterIds = storedLocalIds
+                                    }, icon = BrowserIcons.Delete, destructive = true)
+                                }
+                                if (tabs.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
+                                }
+                                MenuDivider()
+                                MenuRow(stringResource(R.string.action_settings), { showOverflow = false; onOpenSettings() }, icon = BrowserIcons.Settings)
+                            } else {
+                                MenuRow(stringResource(R.string.tab_groups_render_live), { showOverflow = false; onHydrateGroup() }, icon = BrowserIcons.Photo)
+                                if (tabs.any { TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
+                                    MenuRow(stringResource(R.string.align_all_translated_menu), {
+                                        showOverflow = false
+                                        Haptics.tick(context)
+                                        onAlignAllTranslated()
+                                    }, icon = BrowserIcons.Move)
+                                }
+                                if (tabs.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.rewrite_url_menu), {
+                                        showOverflow = false
+                                        rewriteTargetIds = null
+                                        showRewriteDialog = true
+                                    }, icon = BrowserIcons.Edit)
+                                }
+                                MenuRow(stringResource(R.string.tab_groups_import), { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
+                                MenuRow(stringResource(R.string.tab_groups_edit), { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
+                                if (tabs.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
+                                }
+                                MenuDivider()
+                                MenuRow(stringResource(R.string.action_settings), { showOverflow = false; onOpenSettings() }, icon = BrowserIcons.Settings)
+                                MenuDivider()
+                                MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete, destructive = true)
                             }
-                            if (tabs.isNotEmpty()) {
-                                MenuRow(stringResource(R.string.rewrite_url_menu), {
-                                    showOverflow = false
-                                    rewriteTargetIds = null
-                                    showRewriteDialog = true
-                                }, icon = BrowserIcons.Edit)
-                            }
-                            MenuRow(stringResource(R.string.tab_groups_import), { showOverflow = false; onOpenImport() }, icon = BrowserIcons.Import)
-                            MenuRow(stringResource(R.string.tab_groups_edit), { showOverflow = false; onEditGroup() }, icon = BrowserIcons.Edit)
-                            if (tabs.isNotEmpty()) {
-                                MenuRow(stringResource(R.string.tab_groups_select), { showOverflow = false; selectedIds = setOf(tabs.first().tab.id) }, icon = BrowserIcons.Check)
-                            }
-                            MenuDivider()
-                            MenuRow(stringResource(R.string.action_settings), { showOverflow = false; onOpenSettings() }, icon = BrowserIcons.Settings)
-                            MenuDivider()
-                            MenuRow(stringResource(R.string.tab_groups_delete), { showOverflow = false; confirmDeleteGroup = true }, icon = BrowserIcons.Delete, destructive = true)
                         }
                     }
                 }
@@ -1245,8 +1411,11 @@ private fun TabGroupDetailContent(
                 if (tabs.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         EmptyState(
-                            if (searchQuery.isNotBlank()) "Không tìm thấy thẻ khớp \"$searchQuery\""
-                            else "Chưa có thẻ nào trong nhóm.\nDùng nút lưu nhanh trên trang web hoặc Nhập dữ liệu.",
+                            when {
+                                searchQuery.isNotBlank() -> "Không tìm thấy thẻ khớp \"$searchQuery\""
+                                isVirtualTranslated -> stringResource(R.string.translated_playlist_empty)
+                                else -> "Chưa có thẻ nào trong nhóm.\nDùng nút lưu nhanh trên trang web hoặc Nhập dữ liệu."
+                            },
                         )
                     }
                 } else {
@@ -1275,6 +1444,12 @@ private fun TabGroupDetailContent(
                         items(tabs, key = { it.tab.id }) { item ->
                             val isSelected = item.tab.id in selectedIds
                             val isActiveOpen = activeSavedTabId != null && item.tab.id == activeSavedTabId
+                            val chId = TranslatedChapterStore.extractChapterId(item.tab.url)
+                            val realGroupsLabel = if (isVirtualTranslated) {
+                                realGroupNamesByTabId[item.tab.id]?.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                            } else {
+                                null
+                            }
                             SavedTabGridCard(
                                 item = item,
                                 columns = columns,
@@ -1283,6 +1458,9 @@ private fun TabGroupDetailContent(
                                 selected = isSelected,
                                 isActiveOpen = isActiveOpen,
                                 hiddenForMorph = hiddenMorphKey == item.tab.id,
+                                isCloudOnlyChapter = chId != null && chId !in localChapterIds,
+                                isDownloadingChapter = chId != null && chId in downloadingChapterIds,
+                                subtitleOverride = realGroupsLabel,
                                 onBoundsMeasured = { rect -> onCardBoundsReported(item.tab.id, rect) },
                                 onClick = { rect, bmp ->
                                     if (android.os.SystemClock.uptimeMillis() < suppressClickUntilMs) return@SavedTabGridCard
@@ -1331,20 +1509,22 @@ private fun TabGroupDetailContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BulkDockButton(
-                            icon = BrowserIcons.Move,
-                            label = stringResource(R.string.tab_groups_move),
-                            primary = true,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                targetIdsForPicker = selectedIds.toList()
-                                showMoveSheet = true
-                            },
-                        )
+                        if (!isVirtualTranslated) {
+                            BulkDockButton(
+                                icon = BrowserIcons.Move,
+                                label = stringResource(R.string.tab_groups_move),
+                                primary = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    targetIdsForPicker = selectedIds.toList()
+                                    showMoveSheet = true
+                                },
+                            )
+                        }
                         BulkDockButton(
                             icon = BrowserIcons.Layers,
                             label = stringResource(R.string.tab_groups_add_to),
-                            primary = false,
+                            primary = isVirtualTranslated,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 targetIdsForPicker = selectedIds.toList()
@@ -1390,7 +1570,26 @@ private fun TabGroupDetailContent(
                                     rewriteTargetIds = ids
                                     showRewriteDialog = true
                                 }, icon = BrowserIcons.Edit)
-                                if (tabs.any { it.tab.id in selectedIds && TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
+                                val selectedChapterIds = tabs.filter { it.tab.id in selectedIds }
+                                    .mapNotNull { TranslatedChapterStore.extractChapterId(it.tab.url) }
+                                val selMissingLocal = selectedChapterIds.filter { it !in localChapterIds }
+                                val selStoredLocal = selectedChapterIds.filter { it in localChapterIds }
+                                if (selMissingLocal.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.translated_download_selected, selMissingLocal.size), {
+                                        showBulkMore = false
+                                        selectedIds = emptySet()
+                                        Haptics.click(context)
+                                        onDownloadChapters(selMissingLocal)
+                                    }, icon = BrowserIcons.Download)
+                                }
+                                if (selStoredLocal.isNotEmpty()) {
+                                    MenuRow(stringResource(R.string.translated_free_selected, selStoredLocal.size), {
+                                        showBulkMore = false
+                                        selectedIds = emptySet()
+                                        pendingFreeChapterIds = selStoredLocal
+                                    }, icon = BrowserIcons.Delete)
+                                }
+                                if (!isVirtualTranslated && tabs.any { it.tab.id in selectedIds && TranslatedChapterStore.extractChapterId(it.tab.url) != null }) {
                                     MenuRow(stringResource(R.string.align_selected_translated_menu), {
                                         val ids = selectedIds.toList()
                                         showBulkMore = false
@@ -1411,11 +1610,13 @@ private fun TabGroupDetailContent(
                                     }
                                 }
                                 MenuDivider()
-                                MenuRow(stringResource(R.string.remove_from_group_count, selectedIds.size), {
-                                    showBulkMore = false
-                                    onRemoveTabsFromGroup(selectedIds.toList())
-                                    selectedIds = emptySet()
-                                }, icon = BrowserIcons.Close)
+                                if (!isVirtualTranslated) {
+                                    MenuRow(stringResource(R.string.remove_from_group_count, selectedIds.size), {
+                                        showBulkMore = false
+                                        onRemoveTabsFromGroup(selectedIds.toList())
+                                        selectedIds = emptySet()
+                                    }, icon = BrowserIcons.Close)
+                                }
                                 MenuRow(stringResource(R.string.delete_everywhere_count, selectedIds.size), {
                                     showBulkMore = false
                                     onDeleteTabsEverywhere(selectedIds.toList())
@@ -1433,12 +1634,28 @@ private fun TabGroupDetailContent(
     activeTabMenu?.let { item ->
         val isCurrentLive = currentLiveUrl.isNotBlank() &&
             item.tab.normalizedUrl == app.simplifymy.browser.core.tabgroups.UrlNormalizer.normalize(currentLiveUrl)
-        val isTranslatedChapter = TranslatedChapterStore.extractChapterId(item.tab.url) != null
+        val chId = TranslatedChapterStore.extractChapterId(item.tab.url)
+        val isTranslatedChapter = chId != null
+        val isLocal = chId != null && chId in localChapterIds
         SingleTabActionSheet(
             item = item,
             isCurrentLive = isCurrentLive,
             isTranslatedChapter = isTranslatedChapter,
-            onAlignToSource = if (isTranslatedChapter) {
+            isVirtualGroup = isVirtualTranslated,
+            onDownloadChapter = if (chId != null && !isLocal) {
+                {
+                    activeTabMenu = null
+                    Haptics.click(context)
+                    onDownloadChapters(listOf(chId))
+                }
+            } else null,
+            onFreeChapterStorage = if (chId != null && isLocal) {
+                {
+                    activeTabMenu = null
+                    pendingFreeChapterIds = listOf(chId)
+                }
+            } else null,
+            onAlignToSource = if (isTranslatedChapter && !isVirtualTranslated) {
                 {
                     activeTabMenu = null
                     Haptics.tick(context)
@@ -1528,6 +1745,31 @@ private fun TabGroupDetailContent(
             dismissLabel = stringResource(R.string.action_cancel),
         ) {
             InputField(value = text, onValueChange = { text = it }, placeholder = stringResource(R.string.rename_tab_placeholder), modifier = Modifier.fillMaxWidth())
+        }
+    }
+
+    pendingFreeChapterIds?.let { ids ->
+        val allBackedUp = ids.all { it in remoteChapterIds }
+        BrowserDialog(
+            title = stringResource(R.string.translated_free_confirm_title, ids.size),
+            onDismiss = { pendingFreeChapterIds = null },
+            confirmLabel = stringResource(R.string.manga_reader_free_storage_confirm),
+            onConfirm = {
+                pendingFreeChapterIds = null
+                onFreeChapters(ids)
+            },
+            dismissLabel = stringResource(R.string.action_cancel),
+            destructiveConfirm = true,
+        ) {
+            Text(
+                text = if (allBackedUp) {
+                    stringResource(R.string.translated_free_confirm_backed_up)
+                } else {
+                    stringResource(R.string.translated_free_confirm_not_all_backed_up)
+                },
+                style = BrowserTheme.type.body,
+                color = colors.textMuted,
+            )
         }
     }
 
@@ -1803,6 +2045,9 @@ private fun SavedTabGridCard(
     selected: Boolean,
     isActiveOpen: Boolean = false,
     hiddenForMorph: Boolean = false,
+    isCloudOnlyChapter: Boolean = false,
+    isDownloadingChapter: Boolean = false,
+    subtitleOverride: String? = null,
     onBoundsMeasured: (Rect) -> Unit = {},
     onClick: (Rect?, Bitmap?) -> Unit,
     onLongClick: () -> Unit,
@@ -1903,6 +2148,31 @@ private fun SavedTabGridCard(
                     Icon(BrowserIcons.Pin, contentDescription = "Custom pinned preview", tint = colors.accent, modifier = Modifier.size(11.dp))
                 }
             }
+            if (!multiSelect && (isDownloadingChapter || isCloudOnlyChapter) && columns <= 4) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(Radius.pill)
+                        .background(Color(0xC8000000))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    if (isDownloadingChapter) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.6.dp,
+                            color = colors.accent,
+                        )
+                    } else {
+                        Icon(
+                            BrowserIcons.Download,
+                            contentDescription = "Cloud only",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
+            }
             if (!multiSelect && item.groupCount > 1 && columns <= 3) {
                 Box(
                     modifier = Modifier
@@ -1932,7 +2202,7 @@ private fun SavedTabGridCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        item.tab.domain,
+                        subtitleOverride ?: item.tab.domain,
                         style = BrowserTheme.type.meta,
                         color = colors.textMuted,
                         maxLines = 1,
@@ -2049,46 +2319,80 @@ private fun HydrationStatusBanner(
     modifier: Modifier = Modifier,
 ) {
     val colors = BrowserTheme.colors
+    val isVi = Locale.getDefault().language == "vi"
+    val isMetadata = hydration.phase == "metadata"
+    val localizedStage = when {
+        isMetadata -> stringResource(R.string.hydrating_scanning_fast)
+        hydration.stage.startsWith("Rendering") -> stringResource(R.string.hydrating_rendering)
+        hydration.stage.startsWith("Fetching") -> stringResource(R.string.hydrating_fetching)
+        else -> hydration.stage
+    }
+    val progressLabel = if (isMetadata) {
+        if (hydration.completed > 0) {
+            stringResource(R.string.hydrating_scanned_with_done, hydration.scanned, hydration.total, hydration.completed)
+        } else {
+            "$localizedStage (${hydration.scanned}/${hydration.total})"
+        }
+    } else {
+        "$localizedStage (${hydration.completed}/${hydration.total})"
+    }
+    val etaText = if (!hydration.paused) PreviewHydrator.formatEta(hydration.estimatedRemainingMs, isVi) else ""
+    val rawFraction = if (hydration.total > 0) {
+        if (isMetadata) {
+            ((hydration.scanned * 0.15f + hydration.completed * 0.85f) / hydration.total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            (hydration.completed.toFloat() / hydration.total.toFloat()).coerceIn(0f, 1f)
+        }
+    } else {
+        0f
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(240),
+        label = "hydration_progress",
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = false, surfaceAlpha = 0.90f)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 420f))
+            .liquidGlass(shape = RoundedCornerShape(16.dp), elevated = false, surfaceAlpha = 0.92f)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                val localizedStage = when {
-                    hydration.stage.startsWith("Fetching") -> stringResource(R.string.hydrating_fetching)
-                    hydration.stage.startsWith("Rendering") -> stringResource(R.string.hydrating_rendering)
-                    else -> hydration.stage
-                }
-                val isVi = Locale.getDefault().language == "vi"
-                val etaText = if (!hydration.paused) PreviewHydrator.formatEta(hydration.estimatedRemainingMs, isVi) else ""
-                val headerLine = if (etaText.isNotEmpty()) {
-                    "$localizedStage (${hydration.completed}/${hydration.total}) · $etaText"
-                } else {
-                    "$localizedStage (${hydration.completed}/${hydration.total})"
-                }
-                Text(
-                    headerLine,
-                    style = BrowserTheme.type.meta,
-                    color = colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subLine = when {
-                    hydration.cooldownNote.isNotBlank() -> "${hydration.cooldownNote} · ${hydration.currentTitle}".trimEnd(' ', '·')
-                    hydration.currentTitle.isNotBlank() -> hydration.currentTitle
-                    else -> ""
-                }
-                if (subLine.isNotBlank()) {
+        // Row 1: Stage + counter on left, dedicated tabular-num ETA pill + controls on right
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = progressLabel,
+                style = BrowserTheme.type.meta.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (etaText.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(Radius.pill)
+                        .background(colors.background.copy(alpha = 0.72f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
                     Text(
-                        subLine,
-                        style = BrowserTheme.type.meta,
-                        color = if (hydration.cooldownNote.isNotBlank()) colors.accent else colors.textMuted,
+                        text = etaText,
+                        style = BrowserTheme.type.meta.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.textMuted,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                     )
                 }
             }
@@ -2097,14 +2401,41 @@ private fun HydrationStatusBanner(
                     icon = if (hydration.paused) BrowserIcons.Play else BrowserIcons.Pause,
                     label = if (hydration.paused) "Resume" else "Pause",
                     onClick = onTogglePause,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(30.dp),
                 )
             }
-            IconAction(BrowserIcons.Close, "Cancel", onCancel, modifier = Modifier.size(34.dp), tint = colors.textMuted)
+            IconAction(BrowserIcons.Close, "Cancel", onCancel, modifier = Modifier.size(30.dp), tint = colors.textMuted)
         }
-        val fraction = if (hydration.total > 0) hydration.completed.toFloat() / hydration.total.toFloat() else 0f
+        // Row 2: Always-present single-line item title (prevents vertical jitter!)
+        Text(
+            text = hydration.currentTitle.ifBlank { " " },
+            style = BrowserTheme.type.meta,
+            color = colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        // Row 3: Dedicated full-width rate-limit/cooldown pill (never truncated, no double ellipsis!)
+        if (hydration.cooldownNote.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.accent.copy(alpha = 0.12f))
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = hydration.cooldownNote,
+                    style = BrowserTheme.type.meta.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.accent,
+                    maxLines = 2,
+                )
+            }
+        }
         LinearProgressIndicator(
-            progress = { fraction },
+            progress = { animatedFraction },
             modifier = Modifier.fillMaxWidth().height(3.dp).clip(Radius.pill),
             color = colors.accent,
             trackColor = colors.background,
@@ -2347,6 +2678,9 @@ private fun SingleTabActionSheet(
     item: SavedTabInGroup,
     isCurrentLive: Boolean,
     isTranslatedChapter: Boolean = false,
+    isVirtualGroup: Boolean = false,
+    onDownloadChapter: (() -> Unit)? = null,
+    onFreeChapterStorage: (() -> Unit)? = null,
     onAlignToSource: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
@@ -2388,11 +2722,19 @@ private fun SingleTabActionSheet(
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                 item { MenuRow(stringResource(R.string.tab_groups_open), onOpen, icon = BrowserIcons.Forward) }
                 item { MenuRow(stringResource(R.string.tab_groups_open_new_tab), onOpenNewTab, icon = BrowserIcons.Plus) }
+                if (isTranslatedChapter && onDownloadChapter != null) {
+                    item { MenuRow(stringResource(R.string.translated_download_single), onDownloadChapter, icon = BrowserIcons.Download) }
+                }
+                if (isTranslatedChapter && onFreeChapterStorage != null) {
+                    item { MenuRow(stringResource(R.string.translated_free_single), onFreeChapterStorage, icon = BrowserIcons.Delete) }
+                }
                 if (isTranslatedChapter && onAlignToSource != null) {
                     item { MenuRow(stringResource(R.string.align_single_translated_menu), onAlignToSource, icon = BrowserIcons.Move) }
                 }
                 item { MenuRow(stringResource(R.string.tab_groups_select_multiple), onSelectMultiple, icon = BrowserIcons.Check) }
-                item { MenuRow(stringResource(R.string.tab_groups_move_ellipsis), onMove, icon = BrowserIcons.Move) }
+                if (!isVirtualGroup) {
+                    item { MenuRow(stringResource(R.string.tab_groups_move_ellipsis), onMove, icon = BrowserIcons.Move) }
+                }
                 item { MenuRow(stringResource(R.string.tab_groups_add_more_ellipsis), onAddToGroups, icon = BrowserIcons.Layers) }
                 item { MenuDivider() }
                 if (isCurrentLive) {
@@ -2409,7 +2751,9 @@ private fun SingleTabActionSheet(
                 item { MenuRow(stringResource(R.string.tab_groups_copy_url), onCopyUrl, icon = BrowserIcons.Copy) }
                 item { MenuRow(stringResource(R.string.action_share), onShare, icon = BrowserIcons.Share) }
                 item { MenuDivider() }
-                item { MenuRow(stringResource(R.string.tab_groups_remove_from_group), onRemoveFromGroup, icon = BrowserIcons.Close) }
+                if (!isVirtualGroup) {
+                    item { MenuRow(stringResource(R.string.tab_groups_remove_from_group), onRemoveFromGroup, icon = BrowserIcons.Close) }
+                }
                 item { MenuRow(stringResource(R.string.tab_groups_delete_all), onDeleteEverywhere, icon = BrowserIcons.Delete, destructive = true) }
             }
         }

@@ -206,6 +206,17 @@ interface TabGroupDao {
 
     @Query(
         """
+        SELECT st.*, 0 AS member_position, st.addedAt AS member_added_at,
+               (SELECT COUNT(*) FROM tab_group_memberships m2 WHERE m2.savedTabId = st.id) AS group_count
+        FROM saved_tabs st
+        WHERE st.url LIKE 'https://prism-manga.local/chapter/%'
+        ORDER BY st.addedAt DESC
+        """,
+    )
+    fun observeAllTranslatedTabs(): Flow<List<SavedTabInGroup>>
+
+    @Query(
+        """
         SELECT m.groupId FROM tab_group_memberships m
         INNER JOIN saved_tabs st ON st.id = m.savedTabId
         WHERE st.normalizedUrl = :normalizedUrl
