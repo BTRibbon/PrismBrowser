@@ -80,10 +80,10 @@ fun BottomNavBar(
                 .liquidGlass(
                     shape = CircleShape,
                     elevated = true,
-                    surfaceAlpha = if (BrowserTheme.colors.isLight) 0.88f else 0.80f,
+                    surfaceAlpha = if (BrowserTheme.colors.isLight) 0.94f else 0.90f,
                     useBackdropBlur = false,
-                    luminousSheen = true,
-                    allowTranslucentFallback = true,
+                    luminousSheen = false,
+                    allowTranslucentFallback = false,
                 )
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,

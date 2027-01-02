@@ -26,7 +26,16 @@ class AppRequestInterceptor(
         isDirectNavigation: Boolean,
         isSubframeRequest: Boolean,
     ): RequestInterceptor.InterceptionResponse? {
-        if (AdBlocker.shouldBlockNavigation(uri, isSameDomain)) {
+        if (
+            AdBlocker.shouldBlockNavigation(
+                url = uri,
+                isSameDomain = isSameDomain,
+                lastUri = lastUri,
+                isSubframeRequest = isSubframeRequest,
+                isRedirect = isRedirect,
+                isDirectNavigation = isDirectNavigation,
+            )
+        ) {
             AdBlocker.recordBlocked()
             return RequestInterceptor.InterceptionResponse.Deny
         }

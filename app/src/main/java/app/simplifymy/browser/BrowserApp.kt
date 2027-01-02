@@ -56,20 +56,31 @@ class BrowserApp : Application() {
                     id = PRISM_ADBLOCK_ID,
                     url = "resource://android/assets/extensions/prism-adblock/",
                     onSuccess = { ext ->
+                        var currentExt = ext
                         scope.launch {
                             settings.settings.map { it.adBlockEnabled }.distinctUntilChanged().collect { enabled ->
                                 AdBlocker.enabled = enabled
                                 engine.settings.trackingProtectionPolicy =
                                     if (enabled) TrackingProtectionPolicy.strict() else TrackingProtectionPolicy.none()
                                 if (enabled) {
-                                    engine.enableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                                    engine.enableWebExtension(
+                                        currentExt,
+                                        EnableSource.USER,
+                                        onSuccess = { updated -> currentExt = updated },
+                                        onError = { err -> android.util.Log.e("PrismAdBlock", "Enable failed", err) },
+                                    )
                                 } else {
-                                    engine.disableWebExtension(ext, EnableSource.USER, onSuccess = {})
+                                    engine.disableWebExtension(
+                                        currentExt,
+                                        EnableSource.USER,
+                                        onSuccess = { updated -> currentExt = updated },
+                                        onError = { err -> android.util.Log.e("PrismAdBlock", "Disable failed", err) },
+                                    )
                                 }
                             }
                         }
                     },
-                    onError = { _ -> },
+                    onError = { err -> android.util.Log.e("PrismAdBlock", "Install failed", err) },
                 )
             }
             // Always-on built-in persistent webpage scroll restore across restarts & tab evictions

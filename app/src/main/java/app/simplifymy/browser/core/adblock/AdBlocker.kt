@@ -17,10 +17,17 @@ object AdBlocker {
     @Volatile
     var enabled: Boolean = true
 
+    val ALLOWED_DOMAINS: Set<String> = hashSetOf(
+        "hitomi.la",
+        "gold-usergeneratedcontent.net",
+        "nhentai.net",
+        "challenges.cloudflare.com",
+    )
+
     val BLOCKED_DOMAINS: Set<String> = hashSetOf(
         // Global ad & tracking networks
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
-        "googletagmanager.com", "google-analytics.com", "adservice.google.com", "pagead2.googlesyndication.com",
+        "googletagmanager.com", "google-analytics.com", "adservice.google.com",
         "taboola.com", "outbrain.com", "mgid.com", "revcontent.com", "criteo.com", "criteo.net",
         "adnxs.com", "rubiconproject.com", "pubmatic.com", "openx.net", "casalemedia.com",
         "adsrvr.org", "advertising.com", "amazon-adsystem.com", "moatads.com", "scorecardresearch.com",
@@ -36,33 +43,40 @@ object AdBlocker {
         "kargo.com", "flashtalking.com", "serving-sys.com", "sizmek.com", "conversantmedia.com",
         "dotomi.com", "nexac.com", "omtrdc.net", "2o7.net", "everesttech.net", "clicktale.net",
         "crazyegg.com", "mouseflow.com", "luckyorange.com", "fullstory.com", "sentry.io",
-        // Popunder / adult / aggressive redirect ad networks
-        "popads.net", "popcash.net", "exoclick.com", "exosrv.com", "syndication.exoclick.com",
-        "realsrv.com", "magsrv.com", "pemsrv.com", "juicyads.com", "trafficjunky.net",
-        "trafficjunky.com", "trafficfactory.biz", "ero-advertising.com", "plugrush.com",
+        // Adult / manga / popunder / aggressive redirect ad networks (nhentai.net, hitomi.la, etc.)
+        "popads.net", "popcash.net", "popunder.net",
+        "exoclick.com", "exoclick.net", "exoclick-cdn.com", "exosrv.com", "exosrv.net",
+        "exdynsrv.com", "realsrv.com", "realsrv.net", "magsrv.com", "magsrv.net",
+        "pemsrv.com", "pemsrv.net", "twinrdsrv.com", "twinrdsyn.com",
+        "juicyads.com", "juicyads.net", "jads.co",
+        "trafficjunky.net", "trafficjunky.com", "tjstatic.com", "trafficfactory.biz",
+        "trafficstars.com", "tsyndicate.com", "tsyndicate.net", "tsnsrv.com",
+        "ero-advertising.com", "plugrush.com", "adspyglass.com",
         "adsterra.com", "highperformanceformat.com", "topcreativeformat.com", "effectivegatecpm.com",
-        "profitabledisplaynetwork.com", "profitablecpmrate.com", "propellerads.com", "propush.me",
-        "onclickads.net", "onclickmax.com", "onclickalgo.com", "onclkds.com", "deloton.com",
-        "admaven.com", "dwin1.com", "hilltopads.com", "hilltopads.net", "clickadu.com",
-        "clickaine.com", "adspyglass.com", "a-ads.com", "coinzilla.com", "cointraffic.io",
-        "richads.com", "evadav.com", "pushground.com", "zeropark.com", "galaksion.com",
-        "rollerads.com", "monetag.com", "alwingulla.com", "oagnit.com", "whourl.com",
-        "syndication.realsrv.com", "tsyndicate.com", "tsnsrv.com", "bidgear.com", "traffichunt.com",
-        "adxpansion.com", "avads.info", "etahub.com", "awempire.com", "stripchat.com",
-        "chaturbate.com", "bongacams.com", "livejasmin.com", "camsoda.com", "myfreecams.com",
-        "m.exoclick.com", "a.magsrv.com", "s.magsrv.com", "a.realsrv.com", "s.pemsrv.com",
-        "adskeeper.com", "adskeeper.co.uk", "trafic.xyz", "go.onclasrv.com", "go.rcvlink.com",
+        "profitabledisplaynetwork.com", "profitablecpmrate.com",
+        "propellerads.com", "propush.me", "monetag.com", "alwingulla.com", "al5sm.com", "acscdn.com",
+        "optnx.com", "dolohen.com", "bvtpk.com", "wpadmngr.com",
+        "onclickads.net", "onclickmax.com", "onclickalgo.com", "onclkds.com", "onclasrv.com",
+        "deloton.com", "admaven.com", "dwin1.com", "hilltopads.com", "hilltopads.net",
+        "clickadu.com", "clickaine.com", "clickppv.com", "clevernt.com", "clksite.com",
+        "clkrev.com", "clkmg.com", "a-ads.com", "coinzilla.com", "cointraffic.io",
+        "richads.com", "evadav.com", "pushground.com", "pushwoosh.com", "pushwhy.com",
+        "pushno.com", "pushtop.net", "inpagepush.com", "zeropark.com", "galaksion.com",
+        "rollerads.com", "oagnit.com", "whourl.com", "bidgear.com", "traffichunt.com",
+        "adxpansion.com", "avads.info", "etahub.com", "awempire.com", "adexchangeclear.com",
+        "ad-delivery.net", "adsco.re", "xlirdr.com", "xlivrdr.com", "mnaspm.com",
+        "hpyjmp.com", "rmhfrtnd.com", "bngpt.com", "blcdog.com", "sacdnssedge.com",
+        "labadena.com", "adskeeper.com", "adskeeper.co.uk", "trafic.xyz", "rcvlink.com",
         "acint.net", "adcash.com", "adf.ly", "ouo.io", "shorte.st", "linkvertise.com",
         "bc.vc", "adfly.com", "bitmedia.io", "pushame.com", "notifpush.com", "izooto.com",
-        "onesignal.com", "webpushs.com", "gravitec.net", "sendpulse.com",
+        "onesignal.com", "webpushs.com", "gravitec.net", "sendpulse.com", "adtng.com",
         // Vietnamese & SEA ad/tracking networks
         "admicro.vn", "vcmedia.vn", "adtima.vn", "ants.vn", "eclick.vn", "novanet.vn",
         "ambientdigital.vn", "polyad.net", "adnetwork.vn", "yomedia.vn", "ural.vn",
-        "media.adnetwork.vn", "ad.vatgia.com", "ads.zalo.me", "zaloapp.com", "log.zingmp3.vn",
-        "logging.admicro.vn", "lg1.logging.admicro.vn", "adx.admicro.vn", "media1.admicro.vn",
-        "sspapi.admicro.vn", "cdn.adtima.vn", "api.adtima.vn", "za.zdn.vn", "stc-sp.zing.vn",
-        "tracking.vnexpress.net", "ad.fpt.vn", "blueseed.tv", "adpia.vn", "accesstrade.vn",
-        "masoffer.com", "mgid.vn", "dable.io", "innity.net", "innity.com",
+        "ad.vatgia.com", "ads.zalo.me", "zaloapp.com", "log.zingmp3.vn",
+        "za.zdn.vn", "stc-sp.zing.vn", "tracking.vnexpress.net", "ad.fpt.vn",
+        "blueseed.tv", "adpia.vn", "accesstrade.vn", "masoffer.com", "mgid.vn",
+        "dable.io", "innity.net", "innity.com",
         // Social tracking pixels & telemetry
         "connect.facebook.net", "pixel.facebook.com", "an.facebook.com", "graph.facebook.com",
         "analytics.tiktok.com", "ads.tiktok.com", "business-api.tiktok.com",
@@ -71,44 +85,103 @@ object AdBlocker {
         "ads.pinterest.com", "ct.pinterest.com", "sc-static.net", "tr.snapchat.com",
         "ads.reddit.com", "alb.reddit.com", "events.redditmedia.com",
         "analytics.yahoo.com", "ads.yahoo.com", "gemini.yahoo.com",
-        "yandex.ru", "mc.yandex.ru", "an.yandex.ru", "statcounter.com", "histats.com",
-        "amung.us", "whos.amung.us", "newrelic.com", "nr-data.net", "bugsnag.com",
-        "crashlytics.com", "app-measurement.com", "firebaseinstallations.googleapis.com",
+        "mc.yandex.ru", "an.yandex.ru", "bs.yandex.ru", "yabs.yandex.ru", "awaps.yandex.ru",
+        "ads.yandex.ru", "statcounter.com", "histats.com", "amung.us", "whos.amung.us",
+        "newrelic.com", "nr-data.net", "bugsnag.com", "crashlytics.com",
+        "app-measurement.com", "firebaseinstallations.googleapis.com",
         // Cookie/consent/push annoyances
         "cdn.cookielaw.org", "consent.cookiebot.com", "quantcast.mgr.consensu.org",
-        "cdn.onesignal.com", "js.pusher.com", "a.adtng.com", "b.adtng.com",
+        "js.pusher.com",
+    )
+
+    /**
+     * Cam / affiliate domains frequently opened as popunders from adult manga sites.
+     * Blocked on subframes, redirects, and cross-domain popups from another site,
+     * while still allowing deliberate direct navigation if the user types the URL.
+     */
+    val POPUNDER_REDIRECT_DOMAINS: Set<String> = hashSetOf(
+        "stripchat.com", "chaturbate.com", "bongacams.com",
+        "livejasmin.com", "camsoda.com", "myfreecams.com",
+    )
+
+    private val CAM_AD_SUBDOMAIN_PREFIXES = arrayOf(
+        "go.", "creative.", "track.", "aff.", "promo.", "m.stripchat.",
     )
 
     fun extractHost(url: String): String? {
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
         return runCatching {
-            URI(url).host?.lowercase()?.removePrefix("www.")
+            URI(url).host?.lowercase()?.trimEnd('.')?.removePrefix("www.")
         }.getOrNull() ?: run {
             url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
-                .substringBefore(':').lowercase().removePrefix("www.").takeIf { it.isNotBlank() }
+                .substringBefore(':').lowercase().trimEnd('.').removePrefix("www.").takeIf { it.isNotBlank() }
         }
     }
 
-    /**
-     * Checks whether `url` matches a blocked ad/tracker/popunder domain (exact or subdomain).
-     * Never blocks when `isSameDomain` is true (prevents breaking first-party navigation).
-     */
-    fun shouldBlockNavigation(url: String, isSameDomain: Boolean): Boolean {
-        if (!enabled || isSameDomain) return false
-        val host = extractHost(url) ?: return false
-        return matchesBlockedHost(host)
+    private fun extractPath(url: String): String {
+        val afterScheme = url.substringAfter("://", "")
+        val slashIdx = afterScheme.indexOf('/')
+        if (slashIdx == -1) return "/"
+        return afterScheme.substring(slashIdx).substringBefore('#').lowercase()
     }
 
-    fun matchesBlockedHost(rawHost: String): Boolean {
+    private fun matchesDomainSet(rawHost: String, domains: Set<String>): Boolean {
         var host = rawHost.lowercase().trimEnd('.')
-        if (host in BLOCKED_DOMAINS) return true
+        if (host in domains) return true
         var dot = host.indexOf('.')
         while (dot != -1 && dot + 1 < host.length) {
             host = host.substring(dot + 1)
-            if (host in BLOCKED_DOMAINS) return true
+            if (host in domains) return true
             dot = host.indexOf('.')
         }
         return false
+    }
+
+    fun isAllowedHost(rawHost: String): Boolean {
+        return matchesDomainSet(rawHost, ALLOWED_DOMAINS)
+    }
+
+    /**
+     * Checks whether `url` matches a blocked ad/tracker/popunder domain or tracker path.
+     * Never blocks allowlisted core/CDN hosts or same-domain first-party navigation.
+     */
+    fun shouldBlockNavigation(
+        url: String,
+        isSameDomain: Boolean,
+        lastUri: String? = null,
+        isSubframeRequest: Boolean = false,
+        isRedirect: Boolean = false,
+        isDirectNavigation: Boolean = false,
+    ): Boolean {
+        if (!enabled || isSameDomain) return false
+        val host = extractHost(url) ?: return false
+        if (isAllowedHost(host)) return false
+        if (matchesBlockedHost(host)) return true
+        if (shouldBlockPathRule(url, host)) return true
+
+        if (matchesDomainSet(host, POPUNDER_REDIRECT_DOMAINS)) {
+            if (isSubframeRequest || isRedirect) return true
+            if (CAM_AD_SUBDOMAIN_PREFIXES.any { host.startsWith(it) || host == it.trimEnd('.') }) return true
+            val prevHost = lastUri?.let { extractHost(it) }
+            if (prevHost != null && prevHost != host && !isDirectNavigation) return true
+        }
+        return false
+    }
+
+    fun shouldBlockPathRule(url: String, rawHost: String = extractHost(url).orEmpty()): Boolean {
+        val host = rawHost.lowercase().trimEnd('.')
+        if (isAllowedHost(host)) return false
+        if (host == "yandex.ru" || host.endsWith(".yandex.ru")) {
+            val path = extractPath(url)
+            if (path.startsWith("/metrika") || path.startsWith("/watch/") || path.startsWith("/ads/")) return true
+        }
+        return false
+    }
+
+    fun matchesBlockedHost(rawHost: String): Boolean {
+        val host = rawHost.lowercase().trimEnd('.')
+        if (isAllowedHost(host)) return false
+        return matchesDomainSet(host, BLOCKED_DOMAINS)
     }
 
     fun recordBlocked() {

@@ -1863,39 +1863,40 @@ private fun BrowserChrome(
     val bottomChromeDp = with(density) { effectiveBottomChromePx.toDp() }
 
     val bg = BrowserTheme.colors.background
-    val topChromeScrim = remember(bg) {
-        androidx.compose.ui.graphics.Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to bg.copy(alpha = 0.56f),
-                0.55f to bg.copy(alpha = 0.16f),
-                1.0f to Color.Transparent,
-            ),
-        )
-    }
-    val bottomChromeScrim = remember(bg) {
-        androidx.compose.ui.graphics.Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.0f to Color.Transparent,
-                0.42f to bg.copy(alpha = 0.16f),
-                1.0f to bg.copy(alpha = 0.52f),
-            ),
-        )
-    }
+    val hairline = BrowserTheme.colors.hairline
+    val latestClip by rememberUpdatedState(-(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0))
 
     LaunchedEffect(totalDynamicMaxHeightPx, safeBoxHeightPx, effectiveFullScreen) {
-        engineView.setDynamicToolbarMaxHeight(0)
-        lastClipRef[0] = 0
-        engineView.setVerticalClipping(0)
+        fun syncGeckoToolbar() {
+            engineView.setDynamicToolbarMaxHeight(totalDynamicMaxHeightPx)
+            // GeckoView.Display.setDynamicToolbarMaxHeight internally resets vertical clipping to 0.
+            lastClipRef[0] = 0
+            val c = latestClip
+            if (c != 0) {
+                lastClipRef[0] = c
+                engineView.setVerticalClipping(c)
+            }
+        }
+        syncGeckoToolbar()
+        withFrameNanos { }
+        syncGeckoToolbar()
+        if (!effectiveFullScreen && totalDynamicMaxHeightPx > 0) {
+            kotlinx.coroutines.delay(180)
+            syncGeckoToolbar()
+        }
     }
 
     SideEffect {
-        pageView.translationY = 0f
-        if (lastClipRef[0] != 0) {
-            lastClipRef[0] = 0
-            engineView.setVerticalClipping(0)
+        pageView.translationY = topOffsetPx.toFloat()
+        val clip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
+        if (lastClipRef[0] != clip) {
+            lastClipRef[0] = clip
+            engineView.setVerticalClipping(clip)
         }
         safeBoundsRef[0]?.let { bounds ->
-            onPageBoundsChanged(bounds)
+            val adjTop = bounds.top + topOffsetPx
+            val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+            onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
         }
     }
 
@@ -1928,7 +1929,9 @@ private fun BrowserChrome(
                     safeBoundsRef[0] = bounds
                     val h = bounds.height.roundToInt()
                     if (h > 0 && h != safeBoxHeightPx) safeBoxHeightPx = h
-                    onPageBoundsChanged(bounds)
+                    val adjTop = bounds.top + topOffsetPx
+                    val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+                    onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
                 },
         ) {
             val spinner = BrowserTheme.colors.accent.toArgb()
@@ -1989,11 +1992,11 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = -(1f - visibleFraction) * measuredTopChromePx.coerceAtLeast(1)
                         }
-                        .background(topChromeScrim)
-                        .padding(top = 2.dp, bottom = 6.dp),
+                        .background(bg),
                 ) {
                     if (stripTop) strip()
                     if (top) toolbar()
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                 }
             }
             if (hasBottomChrome && visibleFraction > 0.005f) {
@@ -2006,9 +2009,9 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = (1f - visibleFraction) * measuredBottomChromePx.coerceAtLeast(1)
                         }
-                        .background(bottomChromeScrim)
-                        .padding(top = 6.dp, bottom = 2.dp),
+                        .background(bg),
                 ) {
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                     if (!top) toolbar()
                     if (stripBottom) strip()
                     if (bottomNavBar) {

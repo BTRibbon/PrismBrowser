@@ -100,7 +100,7 @@ fun LiquidGlassDropdownMenu(
                     elevated = true,
                     surfaceAlpha = if (isLight) 0.995f else 0.975f,
                     useBackdropBlur = false,
-                    luminousSheen = true,
+                    luminousSheen = false,
                     allowTranslucentFallback = false,
                 )
                 .padding(vertical = 6.dp, horizontal = 4.dp),
