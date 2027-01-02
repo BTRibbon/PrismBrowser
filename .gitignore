@@ -13,3 +13,4 @@ keystore.properties
 *.jks
 *.md
 !README.md
+ui_audit/

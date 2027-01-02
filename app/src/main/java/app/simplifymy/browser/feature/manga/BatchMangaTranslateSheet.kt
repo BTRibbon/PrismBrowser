@@ -447,19 +447,19 @@ fun BatchMangaTranslateSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(R.string.manga_batch_place_next_to_source),
                             style = BrowserTheme.type.label,
                             color = colors.text,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = stringResource(R.string.manga_batch_place_next_to_source_hint),
                             style = BrowserTheme.type.meta,
                             color = colors.textMuted,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

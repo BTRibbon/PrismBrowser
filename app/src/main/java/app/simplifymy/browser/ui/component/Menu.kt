@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -59,12 +61,20 @@ fun LiquidGlassDropdownMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    maxHeightFraction: Float = 0.68f,
+    maxHeightCapDp: Int = 540,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val maxMenuHeight = (LocalConfiguration.current.screenHeightDp * 0.68f).dp.coerceAtMost(540.dp)
+    val maxMenuHeight = (LocalConfiguration.current.screenHeightDp * maxHeightFraction).dp.coerceAtMost(maxHeightCapDp.dp)
+    val isLight = BrowserTheme.colors.isLight
+    val menuScroll = rememberScrollState()
+    LaunchedEffect(expanded) {
+        if (expanded) menuScroll.scrollTo(0)
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
+        scrollState = menuScroll,
         modifier = Modifier.heightIn(max = maxMenuHeight),
         shape = RoundedCornerShape(22.dp),
         containerColor = Color.Transparent,
@@ -88,8 +98,10 @@ fun LiquidGlassDropdownMenu(
                 .liquidGlass(
                     shape = RoundedCornerShape(22.dp),
                     elevated = true,
-                    surfaceAlpha = 0.985f,
+                    surfaceAlpha = if (isLight) 0.995f else 0.975f,
                     useBackdropBlur = false,
+                    luminousSheen = true,
+                    allowTranslucentFallback = false,
                 )
                 .padding(vertical = 6.dp, horizontal = 4.dp),
             content = content,
@@ -173,10 +185,28 @@ fun MenuRow(
  * Concentric Apple iOS 26 circular checkmark indicator.
  */
 @Composable
-fun Checkbox(checked: Boolean, modifier: Modifier = Modifier) {
+fun Checkbox(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    highContrastOverMedia: Boolean = false,
+) {
     val colors = BrowserTheme.colors
-    val bg by animateColorAsState(if (checked) colors.accent else Color.Transparent, label = "chk_bg")
-    val borderColor by animateColorAsState(if (checked) colors.accent else colors.textMuted.copy(alpha = 0.65f), label = "chk_border")
+    val bg by animateColorAsState(
+        targetValue = when {
+            checked -> colors.accent
+            highContrastOverMedia -> Color(0xA8000000)
+            else -> Color.Transparent
+        },
+        label = "chk_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            highContrastOverMedia -> Color.White
+            checked -> colors.accent
+            else -> colors.textMuted.copy(alpha = 0.65f)
+        },
+        label = "chk_border",
+    )
     val iconScale by animateFloatAsState(
         targetValue = if (checked) 1f else 0.4f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 540f),
@@ -184,19 +214,26 @@ fun Checkbox(checked: Boolean, modifier: Modifier = Modifier) {
     )
     Box(
         modifier = modifier
-            .size(20.dp)
+            .then(
+                if (highContrastOverMedia) {
+                    Modifier.shadow(4.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f))
+                } else {
+                    Modifier
+                },
+            )
+            .size(if (highContrastOverMedia) 22.dp else 20.dp)
             .clip(CircleShape)
             .background(bg)
-            .border(1.5.dp, borderColor, CircleShape),
+            .border(if (highContrastOverMedia) 2.dp else 1.5.dp, borderColor, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) {
             Icon(
                 BrowserIcons.Check,
                 contentDescription = null,
-                tint = colors.onAccent,
+                tint = if (highContrastOverMedia) Color.White else colors.onAccent,
                 modifier = Modifier
-                    .size(13.dp)
+                    .size(if (highContrastOverMedia) 14.dp else 13.dp)
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
@@ -224,7 +261,13 @@ fun QuickAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier:
         modifier = modifier
             .size(42.dp)
             .alpha(if (enabled) 1f else States.DISABLED)
-            .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = 0.72f, useBackdropBlur = false)
+            .liquidGlass(
+                shape = CircleShape,
+                elevated = false,
+                surfaceAlpha = if (BrowserTheme.colors.isLight) 0.72f else 0.62f,
+                useBackdropBlur = false,
+                allowTranslucentFallback = true,
+            )
             .tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

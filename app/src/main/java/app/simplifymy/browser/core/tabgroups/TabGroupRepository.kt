@@ -326,7 +326,19 @@ class TabGroupRepository(
             addedAt = now,
             lastVisitedAt = now,
         )
-        dao.upsertSavedTab(created)
+        val rowId = dao.insertSavedTabIgnore(created)
+        if (rowId == -1L) {
+            val winner = dao.findSavedTabByNormalizedUrl(norm)
+            if (winner != null) {
+                val updated = winner.copy(
+                    title = created.title.ifBlank { winner.title },
+                    liveTabId = liveTabId ?: winner.liveTabId,
+                    lastVisitedAt = now,
+                )
+                if (updated != winner) dao.updateSavedTab(updated)
+                return updated
+            }
+        }
         return created
     }
 

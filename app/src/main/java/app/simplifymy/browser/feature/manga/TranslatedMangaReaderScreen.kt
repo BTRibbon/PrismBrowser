@@ -82,6 +82,8 @@ import app.simplifymy.browser.ui.component.MenuDivider
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
+import app.simplifymy.browser.ui.theme.Contrast
+import app.simplifymy.browser.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -478,6 +480,8 @@ fun TranslatedMangaReaderScreen(
         }
 
         // Minimal floating dark frosted header bar (auto-hides in Clean Reading Mode)
+        // Forced-dark BrowserTheme scope guarantees LiquidGlassDropdownMenu & controls match dark reader bar.
+        val readerSettings by context.components.currentSettings.collectAsStateWithLifecycle()
         AnimatedVisibility(
             visible = showControls && !cleanReadingMode,
             enter = fadeIn() + slideInVertically { -it },
@@ -486,18 +490,33 @@ fun TranslatedMangaReaderScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
+            BrowserTheme(
+                mode = ThemeMode.Dark,
+                accent = readerSettings.accent,
+                contrast = Contrast.Normal,
+                corners = readerSettings.corners,
+                family = readerSettings.font,
+                textScale = readerSettings.textScale,
+                menuDensity = readerSettings.menuDensity,
+            ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Column(
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xDE161720))
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(24.dp))
+                        .liquidGlass(
+                            shape = RoundedCornerShape(24.dp),
+                            elevated = true,
+                            surfaceAlpha = 0.72f,
+                            useBackdropBlur = false,
+                            luminousSheen = true,
+                            allowTranslucentFallback = true,
+                        )
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -816,6 +835,8 @@ fun TranslatedMangaReaderScreen(
                         )
                     }
                 }
+            }
+            }
             }
         }
 

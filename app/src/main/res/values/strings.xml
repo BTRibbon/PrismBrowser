@@ -51,7 +51,7 @@
     <string name="addon_failed_title">Couldn\'t add extension</string>
     <string name="addon_optional_title">%1$s asks for more permissions</string>
     <string name="addons_filter_android">Android Verified</string>
-    <string name="addons_filter_all">All Firefox Add-ons</string>
+    <string name="addons_filter_all">All Add-ons</string>
     <string name="library_empty">Nothing here yet</string>
     <string name="history_clear">Clear history</string>
     <string name="downloads_system">Open system downloads</string>
@@ -269,6 +269,7 @@
     <string name="delete_group_confirm_msg">This group has %1$d tab(s). Tabs not in another group will be removed.</string>
     <string name="hydrate_choice_title">Load previews</string>
     <string name="hydrate_only_missing">Missing previews only</string>
+    <string name="hydrate_only_missing_cta">Missing only</string>
     <string name="hydrate_only_missing_hint">Fast — skips tabs that already have a preview</string>
     <string name="hydrate_all">Reload all previews</string>
     <string name="hydrate_all_hint">Refreshes unpinned tabs (keeps pinned, cropped &amp; custom photos)</string>
@@ -436,7 +437,7 @@
     <string name="warp_native_error">WARP error: %1$s</string>
     <string name="manga_reader_pin_preview">Set preview (this position)</string>
     <string name="manga_reader_crop_preview">Crop preview from this page…</string>
-    <string name="manga_batch_place_next_to_source">Place next to source tab</string>
+    <string name="manga_batch_place_next_to_source">Place next to source</string>
     <string name="manga_batch_place_next_to_source_hint">Appears right beside the source tab even when sorted Oldest first</string>
     <string name="align_single_translated_menu">Move next to source tab</string>
     <string name="align_all_translated_menu">Align translated tabs to sources</string>
@@ -539,7 +540,7 @@
     <string name="manga_include_romaji_label">Also translate Romaji ⚡ together</string>
     <string name="manga_lang_vi_plus_romaji">Vietnamese + Romaji ⚡ (together)</string>
     <string name="manga_lang_en_plus_romaji">English + Romaji ⚡ (together)</string>
-    <string name="setting_manga_custom_prompt">Custom translation prompt</string>
+    <string name="setting_manga_custom_prompt">Custom prompt</string>
     <string name="setting_manga_custom_prompt_empty">Tap to add lore, character notes, or tone rules</string>
     <string name="setting_manga_custom_prompt_hint">Extra instructions appended to AI translation prompts (max 800 chars)</string>
     <string name="manga_custom_prompt_placeholder">e.g. Saki is a student, keep FOX Squad names intact, avoid stiff wording…</string>

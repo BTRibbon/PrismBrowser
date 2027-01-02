@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -113,6 +115,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 enum class TabSwitcherMode { Groups, Tabs, Private }
 
@@ -337,7 +340,27 @@ fun TabSwitcherScreen(
 
                     val latestTabs by rememberUpdatedState(tabs)
                     val latestSelectedIds by rememberUpdatedState(selectedTabIds)
-                    var suppressClickUntilMs by remember { mutableLongStateOf(0L) }
+                    var suppressClickUntilMs by remember(mode) { mutableLongStateOf(0L) }
+                    var activeDragCardId by remember(mode) { mutableStateOf<String?>(null) }
+                    val liftScope = androidx.compose.runtime.rememberCoroutineScope()
+                    var liftClearJob by remember(mode) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                    DisposableEffect(mode) {
+                        onDispose {
+                            liftClearJob?.cancel()
+                            activeDragCardId = null
+                        }
+                    }
+                    val setLiftedCard: (String) -> Unit = { id ->
+                        liftClearJob?.cancel()
+                        activeDragCardId = id
+                    }
+                    val releaseLiftedCard: () -> Unit = {
+                        liftClearJob?.cancel()
+                        liftClearJob = liftScope.launch {
+                            kotlinx.coroutines.delay(500L)
+                            activeDragCardId = null
+                        }
+                    }
 
                     val pinchModifier = Modifier.pointerInput(mode) {
                         awaitEachGesture {
@@ -382,6 +405,7 @@ fun TabSwitcherScreen(
                                 val id = findTabIdAt(startOffset)
                                 if (id != null) {
                                     lastDraggedId = id
+                                    setLiftedCard(id)
                                     Haptics.click(context)
                                     selectedTabIds = latestSelectedIds + id
                                 }
@@ -391,6 +415,7 @@ fun TabSwitcherScreen(
                                 val id = findTabIdAt(change.position)
                                 if (id != null && id != lastDraggedId) {
                                     lastDraggedId = id
+                                    setLiftedCard(id)
                                     if (id !in latestSelectedIds) {
                                         Haptics.scrubDetent(context)
                                         selectedTabIds = latestSelectedIds + id
@@ -400,10 +425,12 @@ fun TabSwitcherScreen(
                             onDragEnd = {
                                 suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
                                 lastDraggedId = null
+                                releaseLiftedCard()
                             },
                             onDragCancel = {
                                 suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
                                 lastDraggedId = null
+                                releaseLiftedCard()
                             },
                         )
                     }
@@ -558,12 +585,14 @@ fun TabSwitcherScreen(
                                 ) {
                                     items(tabs, key = { it.id }) { tab ->
                                         val isSelected = tab.id in selectedTabIds
+                                        val isLifted = activeDragCardId == tab.id
                                         TabCard(
                                             tab = tab,
                                             columns = effectiveGridCols,
                                             selected = tab.id == selectedId,
                                             multiSelect = multiSelect,
                                             checked = isSelected,
+                                            isDragLifted = isLifted,
                                             hiddenForMorph = hiddenMorphKey == tab.id,
                                             onBoundsMeasured = { rect -> onCardBoundsReported(tab.id, rect) },
                                             onClick = { rect, bmp ->
@@ -582,7 +611,9 @@ fun TabSwitcherScreen(
                                                 }
                                             },
                                             onClose = { onClose(tab.id) },
-                                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                            modifier = Modifier
+                                                .zIndex(if (isLifted) 4f else 0f)
+                                                .animateItem(fadeInSpec = null, fadeOutSpec = null),
                                         )
                                     }
                                 }
@@ -775,31 +806,33 @@ private fun ModePillLabel(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(contentAlignment = Alignment.TopEnd) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(bottom = 1.dp),
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = activeTint,
-                modifier = Modifier
-                    .padding(start = 10.dp, end = 12.dp, top = 2.dp, bottom = 1.dp)
-                    .size(18.dp),
+                modifier = Modifier.size(17.dp),
             )
             Box(
                 modifier = Modifier
                     .clip(Radius.pill)
                     .background(
                         if (selected) colors.accent
-                        else if (colors.isLight) Color.Black.copy(alpha = 0.14f)
+                        else if (colors.isLight) Color.Black.copy(alpha = 0.13f)
                         else Color.White.copy(alpha = 0.18f),
                     )
-                    .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (count > 99) "99+" else count.toString(),
                     style = BrowserTheme.type.meta.copy(
-                        fontSize = TextUnit(8.5f, TextUnitType.Sp),
-                        lineHeight = TextUnit(9.5f, TextUnitType.Sp),
+                        fontSize = TextUnit(9.0f, TextUnitType.Sp),
+                        lineHeight = TextUnit(10.0f, TextUnitType.Sp),
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = if (selected) colors.onAccent else colors.text,
@@ -830,6 +863,7 @@ private fun TabCard(
     selected: Boolean,
     multiSelect: Boolean = false,
     checked: Boolean = false,
+    isDragLifted: Boolean = false,
     hiddenForMorph: Boolean = false,
     onBoundsMeasured: (Rect) -> Unit = {},
     onClick: (Rect?, Bitmap?) -> Unit,
@@ -846,11 +880,33 @@ private fun TabCard(
     )
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(tab.id) { arrayOfNulls<Bitmap>(1) }
+    val liftScale by animateFloatAsState(
+        targetValue = when {
+            isDragLifted -> 1.085f
+            multiSelect && checked -> 0.972f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 340f),
+        label = "tab_card_select_scale",
+    )
+    val liftShadowPx = with(androidx.compose.ui.platform.LocalDensity.current) { if (isDragLifted) 28.dp.toPx() else 0f }
+    val liftOffsetYPx = with(androidx.compose.ui.platform.LocalDensity.current) { if (isDragLifted) (-4).dp.toPx() else 0f }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
-            .tactilePress(scaleDown = 0.965f, hapticOnClick = false) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
+            .graphicsLayer {
+                alpha = if (hiddenForMorph) 0f else 1f
+                scaleX = liftScale
+                scaleY = liftScale
+                translationY = liftOffsetYPx
+                shadowElevation = liftShadowPx
+                this.shape = shape
+                clip = false
+            }
+            .tactilePress(
+                scaleDown = if (isDragLifted) 1f else 0.965f,
+                hapticOnClick = false,
+            ) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
     ) {
         Box(
             modifier = Modifier
@@ -869,8 +925,8 @@ private fun TabCard(
                 }
                 .clip(shape)
                 .border(
-                    if (checked || (!multiSelect && selected)) 2.dp else 0.85.dp,
-                    if (checked || (!multiSelect && selected)) colors.accent else colors.hairline.copy(alpha = 0.75f),
+                    if (isDragLifted) 3.5.dp else if (checked || (!multiSelect && selected)) 2.dp else 0.85.dp,
+                    if (isDragLifted) colors.accent else if (checked || (!multiSelect && selected)) colors.accent else colors.hairline.copy(alpha = 0.75f),
                     shape,
                 ),
         ) {
@@ -880,13 +936,21 @@ private fun TabCard(
                 modifier = Modifier.fillMaxSize(),
                 onBitmapLoaded = { loadedBitmapRef[0] = it },
             )
+            if (isDragLifted) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.92f), shape),
+                )
+            }
             if (multiSelect) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(if (columns >= 6) 3.dp else 6.dp),
+                        .padding(if (columns >= 6) 3.dp else 7.dp),
                 ) {
-                    Checkbox(checked = checked)
+                    Checkbox(checked = checked, highContrastOverMedia = true)
                 }
             } else if (columns >= 4) {
                 Box(

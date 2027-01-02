@@ -71,8 +71,9 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
                     .liquidGlass(
                         shape = RoundedCornerShape(24.dp),
                         elevated = false,
-                        surfaceAlpha = if (colors.isLight) 0.96f else 0.88f,
+                        surfaceAlpha = if (colors.isLight) 0.96f else 0.90f,
                         useBackdropBlur = false,
+                        allowTranslucentFallback = false,
                     )
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -198,7 +199,7 @@ fun <T> DropdownSetting(
     var open by remember { mutableStateOf(false) }
     val colors = BrowserTheme.colors
     val selectedLabel = optionLabel(selected)
-    val stacked = hint != null || selectedLabel.length > 18
+    val stacked = hint != null || selectedLabel.length > 14 || label.length > 12
     if (stacked) {
         Column(Modifier.fillMaxWidth()) {
             Column(
@@ -215,7 +216,13 @@ fun <T> DropdownSetting(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlass(shape = CircleShape, elevated = false, surfaceAlpha = if (colors.isLight) 0.90f else 0.72f, useBackdropBlur = false)
+                            .liquidGlass(
+                                shape = RoundedCornerShape(18.dp),
+                                elevated = false,
+                                surfaceAlpha = if (colors.isLight) 0.84f else 0.68f,
+                                useBackdropBlur = false,
+                                allowTranslucentFallback = true,
+                            )
                             .tactilePress(scaleDown = 0.96f) { open = true }
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -225,8 +232,8 @@ fun <T> DropdownSetting(
                             selectedLabel,
                             style = BrowserTheme.type.label,
                             color = colors.text,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            softWrap = true,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -334,12 +341,19 @@ fun AppIconSetting(selected: AppIcon, hint: String, onSelect: (AppIcon) -> Unit)
             AppIcon.entries.forEach { icon ->
                 val chosen = icon == selected
                 val iconSize by animateDpAsState(if (chosen) 28.dp else 23.dp, label = "app_icon_swatch")
+                val borderColor = if (chosen) {
+                    colors.text
+                } else if (colors.isLight) {
+                    Color.Black.copy(alpha = 0.16f)
+                } else {
+                    Color.White.copy(alpha = 0.36f)
+                }
                 Box(
                     Modifier
                         .size(iconSize)
                         .clip(CircleShape)
                         .background(icon.background)
-                        .border(2.dp, if (chosen) colors.text else Color.Transparent, CircleShape)
+                        .border(if (chosen) 2.2.dp else 1.1.dp, borderColor, CircleShape)
                         .tactilePress(scaleDown = 0.84f) { onSelect(icon) },
                 )
             }

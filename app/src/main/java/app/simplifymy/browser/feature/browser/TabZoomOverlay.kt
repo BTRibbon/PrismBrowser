@@ -134,6 +134,13 @@ fun TabZoomOverlay(
         } else {
             if (p < 0.08f) (p / 0.08f).coerceIn(0f, 1f) else 1f
         }
+        val effectiveSurface = if (imageBitmap != null) {
+            request.surfaceColor
+        } else if (request.fallbackTitle.isNotBlank()) {
+            request.surfaceColor.copy(alpha = 0.96f)
+        } else {
+            request.surfaceColor.copy(alpha = 0.0f)
+        }
 
         Box(
             modifier = Modifier
@@ -142,12 +149,12 @@ fun TabZoomOverlay(
                     shape = clipShape
                     clip = true
                     alpha = overlayAlpha
-                    shadowElevation = with(density) { (22f * (1f - p)).dp.toPx() }
+                    shadowElevation = if (imageBitmap != null || request.fallbackTitle.isNotBlank()) with(density) { (22f * (1f - p)).dp.toPx() } else 0f
                 }
-                .background(request.surfaceColor)
+                .background(effectiveSurface)
                 .border(
-                    width = 0.9.dp,
-                    color = Color.White.copy(alpha = 0.18f * (1f - p)),
+                    width = if (imageBitmap != null || request.fallbackTitle.isNotBlank()) 0.9.dp else 0.dp,
+                    color = Color.White.copy(alpha = if (imageBitmap != null || request.fallbackTitle.isNotBlank()) 0.18f * (1f - p) else 0f),
                     shape = clipShape,
                 ),
             contentAlignment = Alignment.TopCenter,

@@ -3,9 +3,11 @@ package app.simplifymy.browser.ui.component
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +15,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -31,8 +35,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -93,11 +100,13 @@ half4 main(float2 coord) {
     float2 uv = coord / max(resolution, float2(1.0));
     float diag = abs((uv.x + uv.y) - 1.0);
     float corner = smoothstep(0.45, 1.0, diag);
-    float topBand = smoothstep(0.42, 0.0, uv.y) * 0.55;
+    float topBand = (1.0 - smoothstep(0.0, 0.42, uv.y)) * 0.45;
     float edgeX = min(uv.x, 1.0 - uv.x);
     float edgeY = min(uv.y, 1.0 - uv.y);
-    float rim = smoothstep(0.14, 0.0, min(edgeX, edgeY));
-    float lum = (corner * 0.14 + topBand * 0.10 + rim * 0.18) * strength;
+    float minEdge = min(edgeX, edgeY);
+    float rim = 1.0 - smoothstep(0.0, 0.16, minEdge);
+    float innerBevel = (1.0 - smoothstep(0.015, 0.06, minEdge)) * smoothstep(0.0, 0.012, minEdge);
+    float lum = (corner * 0.24 + topBand * 0.14 + rim * 0.28 + innerBevel * 0.18) * strength;
     return half4(col.rgb + half3(lum) * col.a, col.a);
 }
 """
@@ -118,6 +127,7 @@ fun Modifier.liquidGlass(
     blurRadius: Dp = 24.dp,
     variant: GlassVariant = GlassVariant.Regular,
     luminousSheen: Boolean = false,
+    allowTranslucentFallback: Boolean = false,
 ): Modifier = composed {
     val colors = BrowserTheme.colors
     val isLight = colors.isLight
@@ -126,14 +136,16 @@ fun Modifier.liquidGlass(
     val effectiveAlpha = when (variant) {
         GlassVariant.Prominent -> if (isLight) 0.94f else 0.90f
         GlassVariant.Clear -> if (hazeState != null) {
-            if (isLight) 0.38f else 0.24f
+            if (isLight) 0.34f else 0.22f
         } else {
-            if (isLight) 0.76f else 0.68f
+            if (isLight) 0.66f else 0.56f
         }
         GlassVariant.Regular -> if (hazeState != null) {
-            if (isLight) surfaceAlpha.coerceIn(0.56f, 0.78f) else surfaceAlpha.coerceIn(0.46f, 0.68f)
+            if (isLight) surfaceAlpha.coerceIn(0.46f, 0.74f) else surfaceAlpha.coerceIn(0.38f, 0.62f)
+        } else if (allowTranslucentFallback) {
+            if (isLight) surfaceAlpha.coerceIn(0.62f, 0.94f) else surfaceAlpha.coerceIn(0.52f, 0.90f)
         } else {
-            if (isLight) surfaceAlpha.coerceAtLeast(0.90f) else surfaceAlpha.coerceAtLeast(0.86f)
+            if (isLight) surfaceAlpha.coerceAtLeast(0.86f) else surfaceAlpha.coerceAtLeast(0.80f)
         }
     }
 
@@ -157,10 +169,10 @@ fun Modifier.liquidGlass(
             spotColor = effectiveAccent.copy(alpha = if (isLight) 0.38f else 0.48f),
         )
         elevated -> Modifier.shadow(
-            elevation = if (isLight) 16.dp else 24.dp,
+            elevation = if (isLight) 18.dp else 26.dp,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.52f),
-            spotColor = Color.Black.copy(alpha = if (isLight) 0.18f else 0.64f),
+            ambientColor = Color.Black.copy(alpha = if (isLight) 0.16f else 0.56f),
+            spotColor = Color.Black.copy(alpha = if (isLight) 0.22f else 0.68f),
         )
         else -> Modifier
     }
@@ -172,7 +184,7 @@ fun Modifier.liquidGlass(
                 backgroundColor = if (isLight) Color(0xFFF6F7FB) else Color(0xFF111218),
                 tint = HazeTint(baseFill),
                 blurRadius = if (variant == GlassVariant.Clear) 16.dp else blurRadius,
-                noiseFactor = 0.025f,
+                noiseFactor = 0.03f,
             ),
         )
     } else if (variant == GlassVariant.Prominent) {
@@ -188,7 +200,7 @@ fun Modifier.liquidGlass(
                 if (size.width > 1f && size.height > 1f) {
                     runCatching {
                         shader.setFloatUniform("resolution", size.width, size.height)
-                        shader.setFloatUniform("strength", if (isLight) 0.35f else 0.55f)
+                        shader.setFloatUniform("strength", if (isLight) 0.68f else 0.86f)
                         renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
                             .asComposeRenderEffect()
                     }
@@ -197,29 +209,34 @@ fun Modifier.liquidGlass(
         } else Modifier
     } else Modifier
 
-    val rimWidthDp = if (variant == GlassVariant.Prominent || elevated) 1.0.dp else 0.85.dp
+    val rimWidthDp = if (variant == GlassVariant.Prominent || elevated) 1.1.dp else 0.9.dp
     val topLeftRimAlpha = when {
-        variant == GlassVariant.Prominent -> 0.58f
-        isLight -> 0.96f
-        elevated -> 0.46f
-        else -> 0.30f
+        variant == GlassVariant.Prominent -> 0.70f
+        isLight -> 1.0f
+        elevated -> 0.62f
+        else -> 0.42f
     }
     val bottomRightRimAlpha = when {
-        variant == GlassVariant.Prominent -> 0.24f
-        isLight -> 0.62f
-        elevated -> 0.22f
-        else -> 0.14f
+        variant == GlassVariant.Prominent -> 0.32f
+        isLight -> 0.76f
+        elevated -> 0.36f
+        else -> 0.22f
     }
     val midRimAlpha = when {
-        variant == GlassVariant.Prominent -> 0.14f
-        isLight -> 0.24f
-        else -> 0.05f
+        variant == GlassVariant.Prominent -> 0.18f
+        isLight -> 0.28f
+        else -> 0.10f
     }
     val midRimColor = if (isLight && variant != GlassVariant.Prominent) colors.hairline else Color.White
     val innerSheenAlpha = when {
         variant == GlassVariant.Prominent -> 0.18f
-        isLight -> 0.36f
-        else -> 0.07f
+        isLight -> 0.22f
+        else -> 0.10f
+    }
+    val bottomCausticAlpha = when {
+        variant == GlassVariant.Prominent -> 0.10f
+        isLight -> 0.10f
+        else -> 0.05f
     }
 
     val opticalOverlayMod = Modifier.drawWithCache {
@@ -229,8 +246,8 @@ fun Modifier.liquidGlass(
         val rimBrush = Brush.linearGradient(
             colorStops = arrayOf(
                 0.0f to Color.White.copy(alpha = topLeftRimAlpha),
-                0.30f to midRimColor.copy(alpha = midRimAlpha),
-                0.70f to midRimColor.copy(alpha = midRimAlpha * 0.8f),
+                0.28f to midRimColor.copy(alpha = midRimAlpha),
+                0.72f to midRimColor.copy(alpha = midRimAlpha * 0.75f),
                 1.0f to Color.White.copy(alpha = bottomRightRimAlpha),
             ),
             start = Offset.Zero,
@@ -239,7 +256,9 @@ fun Modifier.liquidGlass(
         val innerSheenBrush = Brush.verticalGradient(
             colorStops = arrayOf(
                 0.0f to Color.White.copy(alpha = innerSheenAlpha),
-                0.36f to Color.Transparent,
+                0.38f to Color.Transparent,
+                0.78f to Color.Transparent,
+                1.0f to Color.White.copy(alpha = bottomCausticAlpha),
             ),
             startY = 0f,
             endY = h,
@@ -251,10 +270,10 @@ fun Modifier.liquidGlass(
             is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
         }
         onDrawWithContent {
-            drawContent()
-            // Subtle top convex glass sheen
+            // Draw convex glass sheen BEHIND foreground content so Light-mode text is never washed out!
             drawPath(path = clipPath, brush = innerSheenBrush)
-            // 45° dual-corner Fresnel specular rim
+            drawContent()
+            // 45° dual-corner Fresnel specular rim on outer edge only
             drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
         }
     }
@@ -280,35 +299,79 @@ fun Modifier.tactilePress(
     onClick: () -> Unit,
 ): Modifier = composed {
     val context = LocalContext.current
-    val isLight = BrowserTheme.colors.isLight
+    val colors = BrowserTheme.colors
+    val isLight = colors.isLight
+    val accentColor = colors.accent
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    var pressOffset by remember { mutableStateOf<Offset?>(null) }
+    val pulseBloom = remember { Animatable(0f) }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { inter ->
+            when (inter) {
+                is PressInteraction.Press -> {
+                    pressOffset = inter.pressPosition
+                    pulseBloom.snapTo(1f)
+                }
+                is PressInteraction.Release, is PressInteraction.Cancel -> {
+                    // Hold peak specular bloom briefly so fast taps remain visibly illuminated at 6fps
+                    delay(120L)
+                    pulseBloom.animateTo(0f, tween(340))
+                }
+            }
+        }
+    }
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 520f),
         label = "tactile_scale",
     )
-    val bloomAlpha by animateFloatAsState(
-        targetValue = if (pressed && enabled && showBloom) (if (isLight) 0.16f else 0.12f) else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 620f),
-        label = "tactile_bloom",
-    )
+    val maxBloom = if (isLight) 0.56f else 0.50f
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
-        .drawWithContent {
-            drawContent()
-            if (bloomAlpha > 0.004f) {
-                val r = maxOf(size.width, size.height) * 0.75f
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = bloomAlpha), Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 0.42f),
-                        radius = r.coerceAtLeast(1f),
-                    ),
-                )
+        .drawWithCache {
+            val topLight = Color.White.copy(alpha = 0.38f)
+            val bottomLight = if (isLight) accentColor.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.24f)
+            val sheenBrush = Brush.verticalGradient(
+                colorStops = arrayOf(0.0f to topLight, 0.50f to Color.Transparent, 1.0f to bottomLight),
+            )
+            onDrawWithContent {
+                drawContent()
+                val bloomFactor = if (enabled && showBloom) pulseBloom.value else 0f
+                val bloomAlpha = maxBloom * bloomFactor
+                if (bloomAlpha > 0.004f) {
+                    val center = pressOffset?.let {
+                        Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height))
+                    } ?: Offset(size.width * 0.5f, size.height * 0.42f)
+                    val r = maxOf(size.width, size.height) * 0.94f
+                    val radial = if (isLight) {
+                        Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = bloomAlpha * 0.72f),
+                                0.38f to accentColor.copy(alpha = 0.28f * bloomFactor),
+                                0.72f to accentColor.copy(alpha = 0.12f * bloomFactor),
+                                1.0f to Color.Transparent,
+                            ),
+                            center = center,
+                            radius = r.coerceAtLeast(1f),
+                        )
+                    } else {
+                        Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = bloomAlpha),
+                                0.42f to Color.White.copy(alpha = bloomAlpha * 0.52f),
+                                1.0f to Color.Transparent,
+                            ),
+                            center = center,
+                            radius = r.coerceAtLeast(1f),
+                        )
+                    }
+                    drawRect(brush = radial)
+                    drawRect(brush = sheenBrush, alpha = bloomFactor)
+                }
             }
         }
         .clickable(
@@ -332,7 +395,8 @@ fun Modifier.tactilePress(
 }
 
 /**
- * Combined tap + long-press modifier with GPU spring bounce and crisp distinct haptic cues.
+ * Combined tap + long-press modifier with GPU spring bounce, distinct long-press lift scale +
+ * luminous bloom cue separating hold gestures from taps, and crisp haptic cues.
  */
 fun Modifier.tactileCombinedPress(
     enabled: Boolean = true,
@@ -342,17 +406,84 @@ fun Modifier.tactileCombinedPress(
     onClick: () -> Unit,
 ): Modifier = composed {
     val context = LocalContext.current
+    val isLight = BrowserTheme.colors.isLight
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    var longLifted by remember { mutableStateOf(false) }
+    var pressOffset by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { inter ->
+            when (inter) {
+                is PressInteraction.Press -> pressOffset = inter.pressPosition
+                is PressInteraction.Release, is PressInteraction.Cancel -> longLifted = false
+            }
+        }
+    }
+    LaunchedEffect(pressed, onLongClick) {
+        if (pressed && onLongClick != null) {
+            kotlinx.coroutines.delay(180L)
+            longLifted = true
+        } else {
+            longLifted = false
+        }
+    }
+    val targetScale = when {
+        !enabled -> 1f
+        longLifted -> 1.045f
+        pressed -> scaleDown
+        else -> 1f
+    }
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+        targetValue = targetScale,
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 480f),
         label = "tactile_combined_scale",
+    )
+    val liftShadow by animateDpAsState(
+        targetValue = if (longLifted && enabled) 12.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "tactile_combined_shadow",
+    )
+    val bloomAlpha by animateFloatAsState(
+        targetValue = when {
+            !enabled -> 0f
+            longLifted -> if (isLight) 0.40f else 0.30f
+            pressed -> if (isLight) 0.24f else 0.18f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 500f),
+        label = "tactile_combined_bloom",
     )
     this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
+            shadowElevation = liftShadow.toPx()
+        }
+        .drawWithContent {
+            drawContent()
+            if (bloomAlpha > 0.004f) {
+                val center = pressOffset?.let {
+                    Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height))
+                } ?: Offset(size.width * 0.5f, size.height * 0.45f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = bloomAlpha), Color.Transparent),
+                        center = center,
+                        radius = (maxOf(size.width, size.height) * 0.8f).coerceAtLeast(1f),
+                    ),
+                )
+                if (longLifted) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.28f),
+                                0.5f to Color.Transparent,
+                                1.0f to Color.White.copy(alpha = 0.16f),
+                            ),
+                        ),
+                    )
+                }
+            }
         }
         .combinedClickable(
             interactionSource = interaction,
@@ -407,193 +538,260 @@ fun <T> LiquidGlassSegmentedBar(
 
     val dragThresholdPx = with(density) { 4.dp.toPx() }
 
-    val trackModifier = if (!elevated && !useBackdropBlur && isLight) {
+    val trackBgModifier = if (!elevated && !useBackdropBlur && isLight) {
         // iOS 26 grouped light segmented track so the crisp white pill pops inside white cards.
-        modifier
-            .height(height)
+        Modifier
             .clip(pillShape)
             .background(Color(0xFF767680).copy(alpha = 0.12f))
             .border(0.75.dp, Color.Black.copy(alpha = 0.06f), pillShape)
-            .padding(4.dp)
     } else {
-        modifier
-            .height(height)
-            .liquidGlass(
-                shape = pillShape,
-                elevated = elevated,
-                surfaceAlpha = if (elevated) (if (isLight) 0.74f else 0.58f) else 0.72f,
-                useBackdropBlur = useBackdropBlur,
-                luminousSheen = elevated,
-            )
-            .padding(4.dp)
+        Modifier.liquidGlass(
+            shape = pillShape,
+            elevated = elevated,
+            surfaceAlpha = if (elevated) (if (isLight) 0.74f else 0.58f) else 0.72f,
+            useBackdropBlur = useBackdropBlur,
+            luminousSheen = elevated,
+        )
     }
 
-    BoxWithConstraints(modifier = trackModifier) {
-        val segmentWidth = maxWidth / items.size
-        val segmentWidthPx = with(density) { segmentWidth.toPx() }.coerceAtLeast(1f)
-        val maxOffsetPx = segmentWidthPx * (items.size - 1).coerceAtLeast(0)
+    val scope = rememberCoroutineScope()
+    var tapBloomPos by remember { mutableStateOf<Offset?>(null) }
+    val tapBloomAnim = remember { Animatable(0f) }
+    var tapBloomFadeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-        val restingOffsetDp by animateDpAsState(
-            targetValue = segmentWidth * safeIndex,
-            animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
-            label = "glass_pill_slide",
-        )
-        val restingOffsetPx = with(density) { restingOffsetDp.toPx() }
-        val pillScaleX by animateFloatAsState(
-            targetValue = if (isDragging) 1.16f else 1f,
-            animationSpec = spring(dampingRatio = 0.58f, stiffness = 440f),
-            label = "glass_pill_scale_x",
-        )
-        val pillScaleY by animateFloatAsState(
-            targetValue = if (isDragging) 1.12f else 1f,
-            animationSpec = spring(dampingRatio = 0.58f, stiffness = 440f),
-            label = "glass_pill_scale_y",
-        )
+    // Keep track background as an unclipped sibling behind BoxWithConstraints so the
+    // swelling crystal-clear magnifying droplet genuinely bulges outside the pill bar!
+    Box(modifier = modifier.height(height)) {
+        Box(Modifier.matchParentSize().then(trackBgModifier))
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+            val segmentWidth = maxWidth / items.size
+            val segmentWidthPx = with(density) { segmentWidth.toPx() }.coerceAtLeast(1f)
+            val maxOffsetPx = segmentWidthPx * (items.size - 1).coerceAtLeast(0)
 
-        val innerRadius = (height / 2) - 4.dp
-        val indicatorShape = RoundedCornerShape(innerRadius.coerceAtLeast(10.dp))
+            val switchLensPulse = remember { Animatable(0f) }
+            var prevSafeIdx by remember { mutableIntStateOf(safeIndex) }
+            LaunchedEffect(safeIndex) {
+                if (safeIndex != prevSafeIdx) {
+                    prevSafeIdx = safeIndex
+                    switchLensPulse.snapTo(1f)
+                    delay(140L)
+                    switchLensPulse.animateTo(0f, tween(420))
+                }
+            }
+            val restingOffsetDp by animateDpAsState(
+                targetValue = segmentWidth * safeIndex,
+                animationSpec = spring(dampingRatio = 0.70f, stiffness = 200f),
+                label = "glass_pill_slide",
+            )
+            val restingOffsetPx = with(density) { restingOffsetDp.toPx() }
 
-        val unifiedGestureMod = Modifier.pointerInput(items.size, segmentWidthPx) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val startX = down.position.x
-                var dragged = false
-                var lastIdx = (startX / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
+            val innerRadius = (height / 2) - 4.dp
+            val indicatorShape = RoundedCornerShape(innerRadius.coerceAtLeast(10.dp))
 
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                    if (change == null) break
-                    if (!change.pressed) {
-                        if (!dragged) {
-                            val tapIdx = (change.position.x / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
-                            if (tapIdx != latestSafeIndex) {
-                                Haptics.tick(context)
-                                latestOnSelect(tapIdx, latestItems[tapIdx])
+            val unifiedGestureMod = Modifier.pointerInput(items.size, segmentWidthPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    tapBloomPos = down.position
+                    tapBloomFadeJob?.cancel()
+                    scope.launch { tapBloomAnim.snapTo(1f) }
+                    var dragged = false
+                    var lastIdx = (startX / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null) break
+                            if (!change.pressed) {
+                                if (!dragged) {
+                                    val tapIdx = (change.position.x / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
+                                    if (tapIdx != latestSafeIndex) {
+                                        Haptics.tick(context)
+                                        latestOnSelect(tapIdx, latestItems[tapIdx])
+                                    }
+                                }
+                                break
+                            }
+                            tapBloomPos = change.position
+                            val dx = change.position.x - startX
+                            if (!dragged && abs(dx) > dragThresholdPx) {
+                                dragged = true
+                                isDragging = true
+                                activeDragIndex = lastIdx
+                                dragOffsetPx = (change.position.x - segmentWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
+                                if (lastIdx != latestSafeIndex) {
+                                    Haptics.scrubDetent(context)
+                                    latestOnSelect(lastIdx, latestItems[lastIdx])
+                                } else {
+                                    Haptics.tick(context)
+                                }
+                            }
+                            if (dragged) {
+                                change.consume()
+                                dragOffsetPx = (change.position.x - segmentWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
+                                val nextIdx = (change.position.x / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
+                                if (nextIdx != activeDragIndex) {
+                                    activeDragIndex = nextIdx
+                                    lastIdx = nextIdx
+                                    Haptics.scrubDetent(context)
+                                    latestOnSelect(nextIdx, latestItems[nextIdx])
+                                }
                             }
                         }
-                        break
-                    }
-                    val dx = change.position.x - startX
-                    if (!dragged && abs(dx) > dragThresholdPx) {
-                        dragged = true
-                        isDragging = true
-                        activeDragIndex = lastIdx
-                        dragOffsetPx = (change.position.x - segmentWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
-                        if (lastIdx != latestSafeIndex) {
-                            Haptics.scrubDetent(context)
-                            latestOnSelect(lastIdx, latestItems[lastIdx])
-                        } else {
-                            Haptics.tick(context)
-                        }
-                    }
-                    if (dragged) {
-                        change.consume()
-                        dragOffsetPx = (change.position.x - segmentWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
-                        val nextIdx = (change.position.x / segmentWidthPx).toInt().coerceIn(0, latestItems.lastIndex)
-                        if (nextIdx != activeDragIndex) {
-                            activeDragIndex = nextIdx
-                            lastIdx = nextIdx
-                            Haptics.scrubDetent(context)
-                            latestOnSelect(nextIdx, latestItems[nextIdx])
+                    } finally {
+                        isDragging = false
+                        tapBloomFadeJob?.cancel()
+                        tapBloomFadeJob = scope.launch {
+                            delay(120L)
+                            tapBloomAnim.animateTo(0f, tween(340))
                         }
                     }
                 }
-                isDragging = false
             }
-        }
 
-        // Resting frosted lens -> crystal-clear magnifying Liquid Glass droplet while dragging!
-        val lensFill = Brush.verticalGradient(
-            if (isLight) {
-                when {
-                    isDragging -> listOf(
-                        Color.White.copy(alpha = 0.34f),
-                        Color.White.copy(alpha = 0.14f),
-                    )
-                    !elevated -> listOf(
-                        Color.White.copy(alpha = 0.98f),
-                        Color.White.copy(alpha = 0.94f),
-                    )
-                    else -> listOf(
-                        Color.White.copy(alpha = 0.88f),
-                        Color.White.copy(alpha = 0.68f),
-                    )
-                }
-            } else {
-                listOf(
-                    Color.White.copy(alpha = if (isDragging) 0.18f else 0.18f),
-                    Color.White.copy(alpha = if (isDragging) 0.06f else 0.09f),
-                )
-            },
-        )
-        val lensTint = if (isDragging) colors.accent.copy(alpha = if (isLight) 0.07f else 0.10f) else Color.Transparent
-        val rimW = if (isDragging) 1.4.dp else 0.85.dp
-
-        Box(Modifier.fillMaxSize().then(unifiedGestureMod)) {
-            // Sliding / swelling crystal-clear optical Liquid Glass lens droplet
-            Box(
-                modifier = Modifier
-                    .offset {
-                        val xPx = if (isDragging) dragOffsetPx else restingOffsetPx
-                        IntOffset(xPx.roundToInt(), 0)
-                    }
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        scaleX = pillScaleX
-                        scaleY = pillScaleY
-                    }
-                    .shadow(
-                        elevation = if (isDragging) 14.dp else 4.dp,
-                        shape = indicatorShape,
-                        ambientColor = (if (isDragging) colors.accent else Color.Black).copy(alpha = if (isDragging) 0.32f else 0.18f),
-                        spotColor = (if (isDragging) colors.accent else Color.Black).copy(alpha = if (isDragging) 0.42f else 0.24f),
-                    )
-                    .clip(indicatorShape)
-                    .background(lensFill)
-                    .background(lensTint)
-                    .drawWithCache {
-                        val outline = indicatorShape.createOutline(size, layoutDirection, this)
-                        val stroke = Stroke(width = rimW.toPx())
-                        val fresnel = Brush.linearGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = if (isDragging) 0.98f else if (isLight) 0.95f else 0.44f),
-                                0.38f to Color.White.copy(alpha = if (isDragging) 0.20f else if (isLight) 0.34f else 0.10f),
-                                0.68f to Color.White.copy(alpha = if (isDragging) 0.18f else if (isLight) 0.26f else 0.08f),
-                                1.0f to Color.White.copy(alpha = if (isDragging) 0.82f else if (isLight) 0.68f else 0.28f),
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height),
-                        )
-                        onDrawWithContent {
-                            drawContent()
-                            drawOutline(outline, fresnel, style = stroke)
-                        }
+            // Solid frosted capsule pill drawn BEHIND labels so Light-mode text ALWAYS stays crisp!
+            val restPillBrush = remember(isLight, elevated) {
+                Brush.verticalGradient(
+                    if (isLight) {
+                        if (!elevated) listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.90f))
+                        else listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.72f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.09f))
                     },
-            )
+                )
+            }
 
-            Row(Modifier.fillMaxSize()) {
-                items.forEachIndexed { idx, item ->
-                    val selected = if (isDragging) idx == activeDragIndex else idx == safeIndex
-                    val itemScale by animateFloatAsState(
-                        targetValue = if (selected && isDragging) 1.07f else 1f,
-                        animationSpec = spring(dampingRatio = 0.64f, stiffness = 480f),
-                        label = "seg_item_pop",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                scaleX = itemScale
-                                scaleY = itemScale
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        content(item, selected)
+            Box(Modifier.fillMaxSize().then(unifiedGestureMod)) {
+                // Layer 1 (BEHIND labels): Resting pill backing so text contrast is 100% razor sharp!
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val xPx = if (isDragging) dragOffsetPx else restingOffsetPx
+                            IntOffset(xPx.roundToInt(), 0)
+                        }
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val lensAmount = if (isDragging) 1f else switchLensPulse.value
+                            scaleX = 1f + 0.24f * lensAmount
+                            scaleY = 1f + 0.22f * lensAmount
+                            alpha = (1f - 0.82f * lensAmount).coerceIn(0.14f, 1f)
+                        }
+                        .shadow(
+                            elevation = 4.dp,
+                            shape = indicatorShape,
+                            ambientColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.30f),
+                            spotColor = Color.Black.copy(alpha = if (isLight) 0.20f else 0.38f),
+                        )
+                        .clip(indicatorShape)
+                        .background(restPillBrush),
+                )
+
+                // Layer 2: Crisp icons & labels (never bleached by opaque pill fill!)
+                Row(Modifier.fillMaxSize()) {
+                    items.forEachIndexed { idx, item ->
+                        val selected = if (isDragging) idx == activeDragIndex else idx == safeIndex
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val lensAmount = if (isDragging) 1f else switchLensPulse.value
+                                    val s = if (selected) 1f + 0.09f * lensAmount else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            content(item, selected)
+                        }
                     }
                 }
+
+                // Layer 3: Localized touch-point radial press bloom (reads Animatable ONLY inside draw phase!)
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .drawWithContent {
+                            val bFactor = tapBloomAnim.value
+                            if (bFactor > 0.005f) {
+                                val c = tapBloomPos?.let {
+                                    Offset(it.x.coerceIn(0f, size.width), it.y.coerceIn(0f, size.height))
+                                } ?: Offset(size.width * 0.5f, size.height * 0.5f)
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.White.copy(alpha = (if (isLight) 0.36f else 0.44f) * bFactor),
+                                            0.42f to colors.accent.copy(alpha = (if (isLight) 0.24f else 0.20f) * bFactor),
+                                            1.0f to Color.Transparent,
+                                        ),
+                                        center = c,
+                                        radius = (size.height * 1.35f).coerceAtLeast(1f),
+                                    ),
+                                )
+                            }
+                        },
+                )
+
+                // Layer 4 (UNCLIPPED rim + faint caustic ONLY): zero opaque wash over labels!
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val xPx = if (isDragging) dragOffsetPx else restingOffsetPx
+                            IntOffset(xPx.roundToInt(), 0)
+                        }
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val lensAmount = if (isDragging) 1f else switchLensPulse.value
+                            scaleX = 1f + 0.24f * lensAmount
+                            scaleY = 1f + 0.22f * lensAmount
+                        }
+                        .drawWithCache {
+                            val outline = indicatorShape.createOutline(size, layoutDirection, this)
+                            val strokeActive = Stroke(width = 2.2.dp.toPx())
+                            val strokeRest = Stroke(width = 1.05.dp.toPx())
+                            val fresnelActive = Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = 0.98f),
+                                    0.32f to colors.accent.copy(alpha = if (isLight) 0.38f else 0.28f),
+                                    0.72f to colors.accent.copy(alpha = if (isLight) 0.26f else 0.20f),
+                                    1.0f to Color.White.copy(alpha = 0.96f),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            )
+                            val fresnelRest = Brush.linearGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = if (isLight) 0.98f else 0.56f),
+                                    0.5f to (if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)),
+                                    1.0f to Color.White.copy(alpha = if (isLight) 0.78f else 0.36f),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            )
+                            val glintBrush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.White.copy(alpha = 0.22f),
+                                    0.28f to Color.Transparent,
+                                    0.86f to Color.Transparent,
+                                    1.0f to colors.accent.copy(alpha = 0.12f),
+                                ),
+                                startY = 0f,
+                                endY = size.height,
+                            )
+                            onDrawWithContent {
+                                val lensAmount = if (isDragging) 1f else switchLensPulse.value
+                                if (lensAmount > 0.06f) {
+                                    drawOutline(outline, glintBrush, alpha = lensAmount)
+                                    drawOutline(outline, fresnelActive, style = strokeActive, alpha = lensAmount)
+                                } else {
+                                    drawOutline(outline, fresnelRest, style = strokeRest)
+                                }
+                            }
+                        },
+                )
             }
         }
     }

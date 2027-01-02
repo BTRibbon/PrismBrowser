@@ -97,8 +97,21 @@ fun TabThumbnail(
             onBitmapLoaded?.invoke(it)
         }
     }
-    Box(if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier) {
-        thumbnail?.takeUnless { it.isRecycled }?.let { BitmapImage(it, Modifier.matchParentSize(), ContentScale.Crop) }
+    Box(
+        if (placeholder) modifier.background(BrowserTheme.colors.surfaceAlt) else modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        val current = thumbnail?.takeUnless { it.isRecycled }
+        if (current != null) {
+            BitmapImage(current, Modifier.matchParentSize(), ContentScale.Crop)
+        } else if (placeholder) {
+            androidx.compose.material3.Icon(
+                imageVector = if (private) BrowserIcons.Private else BrowserIcons.Layers,
+                contentDescription = null,
+                tint = BrowserTheme.colors.textFaint.copy(alpha = 0.35f),
+                modifier = Modifier.size(28.dp),
+            )
+        }
     }
 }
 

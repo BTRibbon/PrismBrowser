@@ -156,7 +156,7 @@ fun MangaQuickControlSheet(
                             },
                             style = BrowserTheme.type.meta,
                             color = if (pcReady?.switching == true) Color(0xFFF59E0B) else colors.textMuted,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (pcReady != null && pcReady.availableProfiles.isNotEmpty()) {
@@ -217,7 +217,7 @@ fun MangaQuickControlSheet(
                         "PC Vision AI (nhìn tranh & sửa OCR)",
                         style = BrowserTheme.type.meta,
                         color = colors.text,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
@@ -344,7 +344,11 @@ fun MangaQuickControlSheet(
                         MangaPronounStyle.ToCau to "Tớ / Cậu",
                         MangaPronounStyle.ToiCau to "Tôi / Cậu",
                     )
-                    MangaPronounStyle.entries.chunked(3).forEach { rowItems ->
+                    val pronounRows = listOf(
+                        listOf(MangaPronounStyle.Auto, MangaPronounStyle.EmAnh, MangaPronounStyle.ToCau),
+                        listOf(MangaPronounStyle.EmSensei, MangaPronounStyle.ToiCau),
+                    )
+                    pronounRows.forEach { rowItems ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             rowItems.forEach { st ->
                                 QuickChip(
@@ -375,12 +379,12 @@ fun MangaQuickControlSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         stringResource(R.string.setting_manga_custom_prompt),
                         style = BrowserTheme.type.label,
                         color = colors.text,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -389,7 +393,7 @@ fun MangaQuickControlSheet(
                         },
                         style = BrowserTheme.type.meta,
                         color = if (settings.mangaCustomPrompt.isNotBlank()) colors.accent else colors.textMuted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -411,23 +415,37 @@ fun MangaQuickControlSheet(
                     )
                 }
             }
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.surface)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         "Nhớ ngữ cảnh bộ truyện",
                         style = BrowserTheme.type.label,
                         color = colors.text,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Toggle(
+                        checked = settings.mangaCrossPageContext,
+                        onCheckedChange = { on -> scope.launch { settingsRepo.setMangaCrossPageContext(on) } },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         if (storyStats.pageCount > 0 || storyStats.glossaryCount > 0) {
                             "${storyStats.pageCount} trang · ${storyStats.glossaryCount} nhân vật"
@@ -436,34 +454,31 @@ fun MangaQuickControlSheet(
                         },
                         style = BrowserTheme.type.meta,
                         color = colors.textMuted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                if (storyStats.pageCount > 0 || storyStats.glossaryCount > 0 || storyStats.lastLineCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.background)
-                            .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
-                                Haptics.tick(context)
-                                context.components.mangaTranslator.clearStoryMemory()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            "Xoá nhớ",
-                            style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.accent,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                    if (storyStats.pageCount > 0 || storyStats.glossaryCount > 0 || storyStats.lastLineCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.background)
+                                .tactilePress(scaleDown = 0.92f, hapticOnClick = false) {
+                                    Haptics.tick(context)
+                                    context.components.mangaTranslator.clearStoryMemory()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                "Xoá nhớ",
+                                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.accent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
-                Toggle(
-                    checked = settings.mangaCrossPageContext,
-                    onCheckedChange = { on -> scope.launch { settingsRepo.setMangaCrossPageContext(on) } },
-                )
             }
             Row(
                 Modifier.fillMaxWidth(),

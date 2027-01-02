@@ -1,9 +1,12 @@
 package app.simplifymy.browser.ui.component
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -89,7 +92,14 @@ fun IconAction(
         .alpha(if (enabled) 1f else States.DISABLED)
     Box(
         modifier = (if (glass) {
-            base.liquidGlass(shape = CircleShape, elevated = true, surfaceAlpha = 0.72f, useBackdropBlur = true)
+            base.liquidGlass(
+                shape = CircleShape,
+                elevated = true,
+                surfaceAlpha = if (BrowserTheme.colors.isLight) 0.66f else 0.56f,
+                useBackdropBlur = true,
+                luminousSheen = true,
+                allowTranslucentFallback = true,
+            )
         } else {
             base.clip(CircleShape)
         }).tactilePress(enabled = enabled, scaleDown = 0.88f, onClick = onClick),
@@ -126,6 +136,15 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
     var pressing by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(if (checked) 1f else 0f) }
+    val dropletPulse = remember { Animatable(0f) }
+    var prevChecked by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked != prevChecked) {
+            prevChecked = checked
+            dropletPulse.snapTo(1f)
+            dropletPulse.animateTo(0f, tween(320))
+        }
+    }
 
     val effectiveChecked = if (dragging) dragFraction >= 0.5f else checked
     val trackColor by animateColorAsState(
@@ -138,13 +157,14 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
         label = "toggle_track",
     )
 
-    val targetW = if (pressing || dragging) thumbDragW else thumbRestW
-    val targetH = if (pressing || dragging) thumbDragH else thumbRestH
-    val thumbW by animateDpAsState(targetW, spring(dampingRatio = 0.62f, stiffness = 520f), label = "thumb_w")
-    val thumbH by animateDpAsState(targetH, spring(dampingRatio = 0.62f, stiffness = 520f), label = "thumb_h")
+    val dropletActive = pressing || dragging || dropletPulse.value > 0.08f
+    val targetW = if (dropletActive) thumbDragW else thumbRestW
+    val targetH = if (dropletActive) 28.dp else thumbRestH
+    val thumbW by animateDpAsState(targetW, spring(dampingRatio = 0.58f, stiffness = 460f), label = "thumb_w")
+    val thumbH by animateDpAsState(targetH, spring(dampingRatio = 0.58f, stiffness = 460f), label = "thumb_h")
     val glassAlpha by animateFloatAsState(
-        targetValue = if (pressing || dragging) 0.24f else 0.98f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 500f),
+        targetValue = if (dropletActive) 0.18f else 0.88f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 440f),
         label = "thumb_glass",
     )
 
@@ -189,83 +209,103 @@ fun Toggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modif
                     var lastMidState = latestChecked
                     dragFraction = if (latestChecked) 1f else 0f
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null) break
-                        if (!change.pressed) {
-                            if (didDrag) {
-                                val next = dragFraction >= 0.5f
-                                if (next != latestChecked) {
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null) break
+                            if (!change.pressed) {
+                                if (didDrag) {
+                                    val next = dragFraction >= 0.5f
+                                    if (next != latestChecked) {
+                                        Haptics.toggle(context, next)
+                                        latestOnChange(next)
+                                    }
+                                } else {
+                                    val next = !latestChecked
                                     Haptics.toggle(context, next)
                                     latestOnChange(next)
                                 }
-                            } else {
-                                val next = !latestChecked
-                                Haptics.toggle(context, next)
-                                latestOnChange(next)
+                                break
                             }
-                            break
-                        }
-                        val dx = change.position.x - startX
-                        if (!didDrag && abs(dx) > dragSlopPx) {
-                            didDrag = true
-                            dragging = true
-                        }
-                        if (didDrag) {
-                            change.consume()
-                            val f = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                            dragFraction = f
-                            val nowMid = f >= 0.5f
-                            if (nowMid != lastMidState) {
-                                lastMidState = nowMid
-                                Haptics.scrubDetent(context)
+                            val dx = change.position.x - startX
+                            if (!didDrag && abs(dx) > dragSlopPx) {
+                                didDrag = true
+                                dragging = true
+                            }
+                            if (didDrag) {
+                                change.consume()
+                                val f = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                                dragFraction = f
+                                val nowMid = f >= 0.5f
+                                if (nowMid != lastMidState) {
+                                    lastMidState = nowMid
+                                    Haptics.scrubDetent(context)
+                                }
                             }
                         }
+                    } finally {
+                        dragging = false
+                        pressing = false
                     }
-                    dragging = false
-                    pressing = false
                 }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
         val xOffsetPx = with(density) { padDp.toPx() } + activeFraction * maxTravelPx
-        val isDroplet = pressing || dragging
+        val isDroplet = dropletActive
 
         Box(
             modifier = Modifier
                 .offset { IntOffset(xOffsetPx.roundToInt(), 0) }
                 .size(width = thumbW, height = thumbH)
                 .shadow(
-                    elevation = if (isDroplet) 8.dp else 3.5.dp,
+                    elevation = if (isDroplet) 10.dp else 4.dp,
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.28f),
-                    spotColor = Color.Black.copy(alpha = 0.36f),
+                    ambientColor = Color.Black.copy(alpha = if (isDroplet) 0.30f else 0.22f),
+                    spotColor = Color.Black.copy(alpha = if (isDroplet) 0.38f else 0.28f),
                 )
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = glassAlpha),
-                            Color.White.copy(alpha = (glassAlpha - if (isDroplet) 0.14f else 0.04f).coerceAtLeast(0.08f)),
-                        ),
+                        if (isDroplet) {
+                            listOf(
+                                Color.White.copy(alpha = glassAlpha + 0.12f),
+                                Color.White.copy(alpha = 0.04f),
+                                Color.White.copy(alpha = glassAlpha + 0.06f),
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = glassAlpha),
+                                Color.White.copy(alpha = (glassAlpha - 0.10f).coerceAtLeast(0.68f)),
+                            )
+                        },
                     ),
                 )
                 .drawWithCache {
                     val outline = CircleShape.createOutline(size, layoutDirection, this)
-                    val stroke = Stroke(width = (if (isDroplet) 1.35.dp else 0.75.dp).toPx())
+                    val stroke = Stroke(width = (if (isDroplet) 1.6.dp else 0.95.dp).toPx())
                     val fresnel = Brush.linearGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.White.copy(alpha = if (isDroplet) 0.98f else 0.95f),
-                            0.42f to Color.White.copy(alpha = if (isDroplet) 0.28f else 0.35f),
-                            0.72f to Color.White.copy(alpha = if (isDroplet) 0.22f else 0.20f),
-                            1.0f to Color.White.copy(alpha = if (isDroplet) 0.88f else 0.70f),
+                            0.0f to Color.White.copy(alpha = 1.0f),
+                            0.38f to Color.White.copy(alpha = if (isDroplet) 0.30f else 0.42f),
+                            0.72f to Color.White.copy(alpha = if (isDroplet) 0.22f else 0.24f),
+                            1.0f to Color.White.copy(alpha = if (isDroplet) 0.94f else 0.78f),
                         ),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height),
                     )
+                    val innerGlint = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White.copy(alpha = if (isDroplet) 0.55f else 0.36f),
+                            0.36f to Color.Transparent,
+                        ),
+                        startY = 0f,
+                        endY = size.height,
+                    )
                     onDrawWithContent {
                         drawContent()
+                        drawOutline(outline, innerGlint)
                         drawOutline(outline, fresnel, style = stroke)
                     }
                 },
@@ -303,8 +343,10 @@ fun TextButton(
                 shape = CircleShape,
                 elevated = false,
                 accentTint = tint,
+                surfaceAlpha = if (BrowserTheme.colors.isLight) 0.78f else 0.68f,
                 variant = if (useProminent) GlassVariant.Prominent else GlassVariant.Regular,
                 useBackdropBlur = false,
+                allowTranslucentFallback = true,
             )
             .tactilePress(enabled = enabled, scaleDown = 0.94f, hapticOnClick = false) {
                 Haptics.click(context)

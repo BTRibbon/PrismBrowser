@@ -221,8 +221,10 @@ class GoogleDriveSyncManager(
                 onComplete(true, result.accountEmail ?: "Đã đăng nhập Google Drive")
                 // Kick off initial 2-way sync immediately after connecting
                 launch { syncNow(reason = "initial_signin") }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (t: Throwable) {
-                val msg = t.message ?: "Đăng nhập thất bại"
+                val msg = t.message ?: "Đã xảy ra lỗi khi đăng nhập Google Drive"
                 tokenStore.recordSyncError(msg)
                 refreshUi { it.copy(authInProgress = false, statusText = "", lastError = msg) }
                 onComplete(false, msg)
@@ -355,6 +357,8 @@ class GoogleDriveSyncManager(
                 performSyncPass(currentSettings, reason, forceRetriedAuth = true)
             }
             ok
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val msg = t.message?.takeIf { it.isNotBlank() } ?: "Lỗi đồng bộ Google Drive"
             Log.w(TAG, "Sync failed ($reason): $msg", t)
@@ -683,6 +687,8 @@ class GoogleDriveSyncManager(
                             break
                         } catch (auth: DriveAuthExpiredException) {
                             throw auth
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
                         } catch (t: Throwable) {
                             if (attempt == 1) delay(1_200L)
                             else Log.w(TAG, "Preview upload skipped ($key): ${t.message}")
@@ -714,6 +720,8 @@ class GoogleDriveSyncManager(
                             break
                         } catch (auth: DriveAuthExpiredException) {
                             throw auth
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
                         } catch (t: Throwable) {
                             if (attempt == 1) delay(1_200L)
                             else Log.w(TAG, "Preview download skipped (${remote.name}): ${t.message}")
@@ -850,6 +858,8 @@ class GoogleDriveSyncManager(
             } catch (_: DriveAuthExpiredException) {
                 attempt(forceRefresh = true)
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             Result.failure(IllegalStateException(t.message?.takeIf { it.isNotBlank() } ?: "Tải truyện thất bại", t))
         } finally {

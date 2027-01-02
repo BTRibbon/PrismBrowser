@@ -134,7 +134,12 @@ fun SpeedDialGrid(
             state = gridState,
             columns = GridCells.Fixed(effectiveCols),
             modifier = Modifier.widthIn(max = 1080.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = Space.screen, end = Space.screen, top = topChromePadding, bottom = bottomChromePadding),
+            contentPadding = PaddingValues(
+                start = Space.screen,
+                end = Space.screen,
+                top = topChromePadding,
+                bottom = bottomChromePadding + 28.dp,
+            ),
             horizontalArrangement = Arrangement.spacedBy(tileGap),
             verticalArrangement = Arrangement.spacedBy(tileGap, if (BrowserTheme.oneHanded) Alignment.Bottom else Alignment.Top),
         ) {

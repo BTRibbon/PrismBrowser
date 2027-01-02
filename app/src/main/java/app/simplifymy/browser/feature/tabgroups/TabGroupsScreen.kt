@@ -69,12 +69,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -137,6 +140,7 @@ import app.simplifymy.browser.ui.theme.Space
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import mozilla.components.support.ktx.android.content.share
 import java.util.Locale
 
@@ -1361,7 +1365,27 @@ private fun TabGroupDetailContent(
 
             val latestTabs by rememberUpdatedState(tabs)
             val latestSelectedIds by rememberUpdatedState(selectedIds)
-            var suppressClickUntilMs by remember { mutableLongStateOf(0L) }
+            var suppressClickUntilMs by remember(group.id) { mutableLongStateOf(0L) }
+            var activeDragCardId by remember(group.id) { mutableStateOf<String?>(null) }
+            val liftScope = rememberCoroutineScope()
+            var liftClearJob by remember(group.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            DisposableEffect(group.id) {
+                onDispose {
+                    liftClearJob?.cancel()
+                    activeDragCardId = null
+                }
+            }
+            val setLiftedCard: (String) -> Unit = { id ->
+                liftClearJob?.cancel()
+                activeDragCardId = id
+            }
+            val releaseLiftedCard: () -> Unit = {
+                liftClearJob?.cancel()
+                liftClearJob = liftScope.launch {
+                    kotlinx.coroutines.delay(500L)
+                    activeDragCardId = null
+                }
+            }
 
             // Long-press to select + drag across cards to multi-select!
             // Keys intentionally exclude selectedIds so gesture never cancels on first selection.
@@ -1381,6 +1405,7 @@ private fun TabGroupDetailContent(
                         val id = findTabIdAt(startOffset)
                         if (id != null) {
                             lastDraggedId = id
+                            setLiftedCard(id)
                             Haptics.click(context)
                             selectedIds = latestSelectedIds + id
                         }
@@ -1390,6 +1415,7 @@ private fun TabGroupDetailContent(
                         val id = findTabIdAt(change.position)
                         if (id != null && id != lastDraggedId) {
                             lastDraggedId = id
+                            setLiftedCard(id)
                             if (id !in latestSelectedIds) {
                                 Haptics.scrubDetent(context)
                                 selectedIds = latestSelectedIds + id
@@ -1399,10 +1425,12 @@ private fun TabGroupDetailContent(
                     onDragEnd = {
                         suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
                         lastDraggedId = null
+                        releaseLiftedCard()
                     },
                     onDragCancel = {
                         suppressClickUntilMs = android.os.SystemClock.uptimeMillis() + 260L
                         lastDraggedId = null
+                        releaseLiftedCard()
                     },
                 )
             }
@@ -1450,6 +1478,7 @@ private fun TabGroupDetailContent(
                             } else {
                                 null
                             }
+                            val isLifted = activeDragCardId == item.tab.id
                             SavedTabGridCard(
                                 item = item,
                                 columns = columns,
@@ -1457,6 +1486,7 @@ private fun TabGroupDetailContent(
                                 multiSelect = multiSelect,
                                 selected = isSelected,
                                 isActiveOpen = isActiveOpen,
+                                isDragLifted = isLifted,
                                 hiddenForMorph = hiddenMorphKey == item.tab.id,
                                 isCloudOnlyChapter = chId != null && chId !in localChapterIds,
                                 isDownloadingChapter = chId != null && chId in downloadingChapterIds,
@@ -1481,7 +1511,9 @@ private fun TabGroupDetailContent(
                                     Haptics.click(context)
                                     selectedIds = selectedIds + item.tab.id
                                 },
-                                modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
+                                modifier = Modifier
+                                    .zIndex(if (isLifted) 4f else 0f)
+                                    .animateItem(fadeInSpec = null, fadeOutSpec = null),
                             )
                         }
                     }
@@ -1889,7 +1921,7 @@ private fun HydratePreviewChoiceDialog(
     BrowserDialog(
         title = stringResource(R.string.hydrate_choice_title),
         onDismiss = onDismiss,
-        confirmLabel = stringResource(R.string.hydrate_only_missing),
+        confirmLabel = stringResource(R.string.hydrate_only_missing_cta),
         onConfirm = {
             Haptics.click(context)
             onSelect(true)
@@ -2044,6 +2076,7 @@ private fun SavedTabGridCard(
     multiSelect: Boolean,
     selected: Boolean,
     isActiveOpen: Boolean = false,
+    isDragLifted: Boolean = false,
     hiddenForMorph: Boolean = false,
     isCloudOnlyChapter: Boolean = false,
     isDownloadingChapter: Boolean = false,
@@ -2064,14 +2097,40 @@ private fun SavedTabGridCard(
     val locked = item.tab.parsedPreviewMode.isCustomLocked
     val cardBoundsRef = remember { arrayOfNulls<Rect>(1) }
     val loadedBitmapRef = remember(item.tab.previewKey) { arrayOfNulls<Bitmap>(1) }
+    val liftScale by animateFloatAsState(
+        targetValue = if (isDragLifted) 1.085f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 340f),
+        label = "saved_card_lift",
+    )
+    val liftShadow by animateDpAsState(
+        targetValue = if (isDragLifted) 28.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 360f),
+        label = "saved_card_shadow",
+    )
+    val liftOffsetY by animateDpAsState(
+        targetValue = if (isDragLifted) (-4).dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 360f),
+        label = "saved_card_offset_y",
+    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = if (hiddenForMorph) 0f else 1f }
+            .graphicsLayer {
+                alpha = if (hiddenForMorph) 0f else 1f
+                scaleX = liftScale
+                scaleY = liftScale
+                translationY = liftOffsetY.toPx()
+                shadowElevation = liftShadow.toPx()
+                this.shape = shape
+                clip = false
+            }
             .clip(shape)
             .background(if (columns >= 4) colors.surface else Color.Transparent)
-            .tactilePress(scaleDown = 0.965f, hapticOnClick = false) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
+            .tactilePress(
+                scaleDown = if (isDragLifted) 1f else 0.965f,
+                hapticOnClick = false,
+            ) { onClick(cardBoundsRef[0], loadedBitmapRef[0]) },
     ) {
         Box(
             modifier = Modifier
@@ -2090,8 +2149,8 @@ private fun SavedTabGridCard(
                 }
                 .clip(shape)
                 .border(
-                    width = if (selected || isActiveOpen) 2.dp else 0.85.dp,
-                    color = if (selected || isActiveOpen) colors.accent else colors.hairline.copy(alpha = 0.7f),
+                    width = if (isDragLifted) 3.5.dp else if (selected || isActiveOpen) 2.dp else 0.85.dp,
+                    color = if (isDragLifted) colors.accent else if (selected || isActiveOpen) colors.accent else colors.hairline.copy(alpha = 0.7f),
                     shape = shape,
                 ),
         ) {
@@ -2102,6 +2161,14 @@ private fun SavedTabGridCard(
                 modifier = Modifier.fillMaxSize(),
                 onBitmapLoaded = { loadedBitmapRef[0] = it },
             )
+            if (isDragLifted) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.92f), shape),
+                )
+            }
             if (!multiSelect && isActiveOpen && columns <= 4) {
                 Box(
                     modifier = Modifier
@@ -2126,14 +2193,15 @@ private fun SavedTabGridCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(if (columns >= 6) 3.dp else 7.dp)
-                        .size(if (columns >= 6) 16.dp else 22.dp)
+                        .shadow(4.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.6f))
+                        .size(if (columns >= 6) 17.dp else 23.dp)
                         .clip(CircleShape)
-                        .background(if (selected) colors.accent else Color(0x99000000))
-                        .border(1.5.dp, Color.White, CircleShape),
+                        .background(if (selected) colors.accent else Color(0xB8000000))
+                        .border(if (columns >= 6) 1.5.dp else 2.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (selected) {
-                        Icon(BrowserIcons.Check, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(if (columns >= 6) 10.dp else 13.dp))
+                        Icon(BrowserIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(if (columns >= 6) 10.dp else 14.dp))
                     }
                 }
             } else if (locked && columns <= 4) {
@@ -2519,16 +2587,24 @@ private fun GroupEditorDialog(
         dismissLabel = stringResource(R.string.action_cancel),
     ) {
         InputField(value = name, onValueChange = { name = it }, placeholder = stringResource(R.string.quicksave_group_name_hint), modifier = Modifier.fillMaxWidth())
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(GROUP_PALETTE) { swatch ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GROUP_PALETTE.forEach { swatch ->
                 val picked = swatch == color
-                val swatchSize by animateDpAsState(if (picked) 30.dp else 26.dp, label = "grp_swatch")
+                val swatchSize by animateDpAsState(if (picked) 28.dp else 24.dp, label = "grp_swatch")
                 Box(
                     Modifier
                         .size(swatchSize)
                         .clip(CircleShape)
                         .background(Color(swatch))
-                        .border(2.dp, if (picked) colors.text else Color.Transparent, CircleShape)
+                        .border(
+                            if (picked) 2.2.dp else 1.dp,
+                            if (picked) colors.text else Color.Black.copy(alpha = 0.14f),
+                            CircleShape,
+                        )
                         .tactilePress(scaleDown = 0.84f) { color = swatch },
                 )
             }

@@ -356,7 +356,13 @@ class MangaBatchTranslateManager(
                     val coverBmp = BitmapFactory.decodeByteArray(coverBytes, 0, coverBytes.size)
                     if (coverBmp != null) {
                         firstCoverSaved = true
-                        scope.launch { tabGroupRepository.pinViewportPreview(savedTab.id, coverBmp) }
+                        scope.launch {
+                            try {
+                                tabGroupRepository.pinViewportPreview(savedTab.id, coverBmp)
+                            } finally {
+                                if (!coverBmp.isRecycled) coverBmp.recycle()
+                            }
+                        }
                     }
                 }
                 completedCount++
@@ -374,6 +380,8 @@ class MangaBatchTranslateManager(
                 )
             }
             Log.i(TAG, "Batch SAVE_ONLY DONE chapter=$chapterId pages=$completedCount group=${request.targetGroupName}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             Log.e(TAG, "SAVE_ONLY failed: ${e.message}", e)
             chapterStore.markStatus(chapterId, "error")

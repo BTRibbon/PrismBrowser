@@ -1,6 +1,8 @@
 package app.simplifymy.browser.ui.component
 
+import android.os.Build
 import android.view.Gravity
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -68,7 +70,17 @@ fun BrowserDialog(
     Dialog(onDismissRequest = onDismiss) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         val gravity = if (BrowserTheme.oneHanded) Gravity.BOTTOM else Gravity.CENTER
-        SideEffect { window?.setGravity(gravity) }
+        SideEffect {
+            window?.setGravity(gravity)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && window != null) {
+                if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) == 0) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                }
+                if (window.attributes.blurBehindRadius != 32) {
+                    window.attributes = window.attributes.apply { blurBehindRadius = 32 }
+                }
+            }
+        }
         val pop = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
             pop.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 460f))
@@ -99,11 +111,19 @@ private fun DialogCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
+    val isLight = BrowserTheme.colors.isLight
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxDialogHeight)
-            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, surfaceAlpha = 0.99f, useBackdropBlur = false)
+            .liquidGlass(
+                shape = RoundedCornerShape(28.dp),
+                elevated = true,
+                surfaceAlpha = if (isLight) 0.985f else 0.955f,
+                useBackdropBlur = false,
+                luminousSheen = true,
+                allowTranslucentFallback = false,
+            )
             .padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -183,6 +203,14 @@ fun LiquidGlassBottomSheet(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && window != null) {
+                if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) == 0) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                }
+                if (window.attributes.blurBehindRadius != 32) {
+                    window.attributes = window.attributes.apply { blurBehindRadius = 32 }
+                }
+            }
         }
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
@@ -222,7 +250,14 @@ fun LiquidGlassBottomSheet(
                             scaleY = s
                         }
                     }
-                    .liquidGlass(shape = shape, elevated = true, surfaceAlpha = 0.96f, useBackdropBlur = false)
+                    .liquidGlass(
+                        shape = shape,
+                        elevated = true,
+                        surfaceAlpha = if (colors.isLight) 0.98f else 0.95f,
+                        useBackdropBlur = false,
+                        luminousSheen = true,
+                        allowTranslucentFallback = false,
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -269,9 +304,12 @@ fun LiquidGlassBottomSheet(
                     ) {
                         Box(
                             Modifier
-                                .size(width = 38.dp, height = 4.5.dp)
+                                .size(width = 40.dp, height = 5.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(colors.hairline.copy(alpha = 0.85f)),
+                                .background(
+                                    if (colors.isLight) Color.Black.copy(alpha = 0.22f)
+                                    else Color.White.copy(alpha = 0.34f),
+                                ),
                         )
                     }
                 }

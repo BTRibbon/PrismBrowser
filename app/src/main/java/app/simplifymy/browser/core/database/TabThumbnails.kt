@@ -49,7 +49,11 @@ class TabThumbnails(
                     if (tab.content.url != SPEED_DIAL_URL && tab.content.url.startsWith("http")) {
                         val url = tab.content.url
                         val tabId = tab.id
-                        val copy = action.thumbnail.copy(action.thumbnail.config ?: Bitmap.Config.ARGB_8888, false)
+                        val src = action.thumbnail
+                        if (src.isRecycled) return@let
+                        val cfg = src.config ?: Bitmap.Config.ARGB_8888
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && cfg == Bitmap.Config.HARDWARE) return@let
+                        val copy = runCatching { src.copy(cfg, false) }.getOrNull() ?: return@let
                         scope.launch {
                             try {
                                 tabGroupRepository.handleAutoCapturedThumbnail(url, tabId, copy)

@@ -110,9 +110,10 @@ fun AddressBar(
                 .liquidGlass(
                     shape = CircleShape,
                     elevated = true,
-                    surfaceAlpha = 0.90f,
+                    surfaceAlpha = if (colors.isLight) 0.88f else 0.80f,
                     useBackdropBlur = false,
                     luminousSheen = true,
+                    allowTranslucentFallback = true,
                 )
                 .then(if (editing) Modifier.border(1.4.dp, focusBorder, CircleShape) else Modifier)
                 .tactilePress(enabled = !editing, scaleDown = 0.985f) {

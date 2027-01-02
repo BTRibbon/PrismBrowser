@@ -79,6 +79,8 @@ fun BrowserMenu(
             expanded = open,
             onDismissRequest = { open = false },
             modifier = Modifier.width(288.dp),
+            maxHeightFraction = 0.78f,
+            maxHeightCapDp = 640,
         ) {
             MenuRow(stringResource(R.string.action_new_tab), run { actions.newTab(false) }, icon = BrowserIcons.Plus)
             MenuRow(stringResource(R.string.action_new_private_tab), run { actions.newTab(true) }, icon = BrowserIcons.Private)

@@ -36,7 +36,7 @@ enum class Contrast(@StringRes val labelRes: Int, val shift: Float) {
 
 enum class Accent(val darkFill: Color, val lightFill: Color, val darkOnAccent: Color = Color(0xFFFFFFFF)) {
     Indigo(Color(0xFF5C82FF), Color(0xFF007AFF), Color(0xFFFFFFFF)),
-    Amber(Color(0xFFE5A44C), Color(0xFF8F5A12), Color(0xFF0B0B0C)),
+    Amber(Color(0xFFFFB340), Color(0xFFEB7300), Color(0xFF0B0B0C)),
     Jade(Color(0xFF34C759), Color(0xFF1E8E4A), Color(0xFF07190E)),
     Rose(Color(0xFFFF4F79), Color(0xFFD62B5A), Color(0xFFFFFFFF)),
     Violet(Color(0xFF9F7BFF), Color(0xFF6B3EE8), Color(0xFFFFFFFF)),

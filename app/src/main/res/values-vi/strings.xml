@@ -51,7 +51,7 @@
     <string name="addon_failed_title">Không thể thêm tiện ích</string>
     <string name="addon_optional_title">%1$s yêu cầu thêm quyền</string>
     <string name="addons_filter_android">Đã duyệt Android</string>
-    <string name="addons_filter_all">Tất cả Add-on Firefox</string>
+    <string name="addons_filter_all">Tất cả add-on</string>
     <string name="library_empty">Chưa có dữ liệu</string>
     <string name="history_clear">Xoá lịch sử</string>
     <string name="downloads_system">Mở trình tải xuống hệ thống</string>
@@ -269,6 +269,7 @@
     <string name="delete_group_confirm_msg">Nhóm có %1$d thẻ sẽ bị xoá. Các thẻ không nằm trong nhóm khác sẽ bị gỡ bỏ.</string>
     <string name="hydrate_choice_title">Tải ảnh xem trước</string>
     <string name="hydrate_only_missing">Chỉ tải thẻ chưa có preview</string>
+    <string name="hydrate_only_missing_cta">Tải thẻ thiếu</string>
     <string name="hydrate_only_missing_hint">Nhanh — giữ nguyên các thẻ đã có ảnh</string>
     <string name="hydrate_all">Tải lại tất cả preview</string>
     <string name="hydrate_all_hint">Làm mới toàn bộ, vẫn giữ ảnh ghim / cắt / ảnh riêng</string>
@@ -436,7 +437,7 @@
     <string name="warp_native_error">Lỗi WARP: %1$s</string>
     <string name="manga_reader_pin_preview">Đặt ảnh xem trước (vị trí này)</string>
     <string name="manga_reader_crop_preview">Cắt ảnh xem trước từ trang này…</string>
-    <string name="manga_batch_place_next_to_source">Đặt ngay cạnh thẻ nguồn</string>
+    <string name="manga_batch_place_next_to_source">Đặt cạnh thẻ gốc</string>
     <string name="manga_batch_place_next_to_source_hint">Xuất hiện cạnh thẻ gốc kể cả khi nhóm xếp theo Cũ nhất</string>
     <string name="align_single_translated_menu">Đưa về cạnh thẻ gốc</string>
     <string name="align_all_translated_menu">Xếp thẻ đã dịch cạnh thẻ gốc</string>
@@ -539,7 +540,7 @@
     <string name="manga_include_romaji_label">Dịch kèm Romaji ⚡ cùng lúc</string>
     <string name="manga_lang_vi_plus_romaji">Tiếng Việt + Romaji ⚡ (cùng lúc)</string>
     <string name="manga_lang_en_plus_romaji">English + Romaji ⚡ (cùng lúc)</string>
-    <string name="setting_manga_custom_prompt">Prompt tuỳ chỉnh (hướng dẫn dịch)</string>
+    <string name="setting_manga_custom_prompt">Prompt tuỳ chỉnh</string>
     <string name="setting_manga_custom_prompt_empty">Chạm để thêm bối cảnh, tên riêng hoặc quy tắc dịch</string>
     <string name="setting_manga_custom_prompt_hint">Thêm hướng dẫn riêng cho AI khi dịch (tối đa 800 ký tự)</string>
     <string name="manga_custom_prompt_placeholder">VD: Saki là học sinh nghiêm túc, giữ tên FOX Squad, câu ngắn gọn tự nhiên…</string>

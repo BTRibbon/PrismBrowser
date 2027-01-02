@@ -22,7 +22,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
@@ -71,6 +73,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
@@ -628,26 +631,41 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
         if (morphRect == null) close()
     }
 
+    var morphCaptureToken by remember { mutableStateOf(0L) }
     val openSwitcherWithMorph: (Overlay, String?) -> Unit = { targetOverlay, targetGroupId ->
+        val token = ++morphCaptureToken
         val lookupKey = activeGroupContext?.savedTabId?.takeIf { it.isNotEmpty() } ?: state.selectedTabId
         val fallback = lastCardRect ?: Rect(120f, 520f, 540f, 1100f)
         val resolvedRect = lookupKey?.let { cardRectsByKey[it] } ?: fallback
-        context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+        // Skip SurfaceView capture on SpeedDial / PageErrorView because GeckoView renders a blank white frame there.
+        if (state.speedDial || state.pageError != null) {
             if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
             lastSwitcherModeName = if (targetOverlay == Overlay.Groups) TabSwitcherMode.Groups.name else TabSwitcherMode.Tabs.name
-            suppressOverlayAnim = true
-            if (bmp != null) {
-                zoomProgress = 1f
-                zoomRequest = TabZoomRequest(
-                    bitmap = bmp,
-                    cardRect = resolvedRect,
-                    expanding = false,
-                    targetRect = pageBoundsRef[0],
-                    morphKey = lookupKey,
-                    resolveCardRect = { lookupKey?.let { cardRectsByKey[it] } ?: resolvedRect },
-                )
-            }
+            suppressOverlayAnim = false
             overlay = targetOverlay
+        } else {
+            context.components.tabThumbnails.capture(engineView, context.components.store) { bmp ->
+                if (token != morphCaptureToken) return@capture
+                if (targetGroupId != null) groupsViewModel.selectGroup(targetGroupId)
+                lastSwitcherModeName = if (targetOverlay == Overlay.Groups) TabSwitcherMode.Groups.name else TabSwitcherMode.Tabs.name
+                val validBmp = bmp?.takeIf { !it.isRecycled && !isUniformBitmap(it) }
+                if (validBmp != null) {
+                    suppressOverlayAnim = true
+                    zoomProgress = 1f
+                    zoomRequest = TabZoomRequest(
+                        bitmap = validBmp,
+                        cardRect = resolvedRect,
+                        expanding = false,
+                        targetRect = pageBoundsRef[0],
+                        morphKey = lookupKey,
+                        resolveCardRect = { lookupKey?.let { cardRectsByKey[it] } ?: resolvedRect },
+                        surfaceColor = currentBgColor,
+                    )
+                } else {
+                    suppressOverlayAnim = false
+                }
+                overlay = targetOverlay
+            }
         }
     }
 
@@ -920,7 +938,22 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
             )
 
             // Frame-locked background parallax depth during TabZoomOverlay morph
+            // Block BrowserChrome bleed-through AND pointer passthrough behind the shrinking switcher until handoff (>= 0.84f).
             val isMorphing = zoomRequest != null
+            if (isMorphing && zoomProgress < 0.84f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(currentBgColor)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            }
+                        },
+                )
+            }
             val morphParallaxModifier = Modifier.graphicsLayer {
                 if (isMorphing) {
                     val depth = zoomProgress.coerceIn(0f, 1f)
@@ -936,8 +969,13 @@ fun BrowserScreen(engineView: EngineView, pageView: ScrollTrackingSwipeRefreshLa
                 transitionSpec = {
                     when {
                         suppressOverlayAnim -> EnterTransition.None togetherWith ExitTransition.None
+                        targetState == Overlay.None && (initialState == Overlay.Groups || initialState == Overlay.Tabs) ->
+                            // Opaque slide-out eliminates semi-transparent double-exposure over live BrowserChrome.
+                            EnterTransition.None togetherWith slideOutVertically(tween(190)) { it }
                         targetState == Overlay.None ->
-                            fadeIn(tween(120)) togetherWith fadeOut(tween(130))
+                            EnterTransition.None togetherWith slideOutHorizontally(tween(170)) { it }
+                        (targetState == Overlay.Groups || targetState == Overlay.Tabs) && initialState == Overlay.None ->
+                            slideInVertically(spring(dampingRatio = 0.88f, stiffness = 420f)) { it / 2 } togetherWith ExitTransition.None
                         targetState == Overlay.Groups || targetState == Overlay.Tabs ->
                             fadeIn(tween(140)) togetherWith fadeOut(tween(110))
                         else ->
@@ -1823,39 +1861,41 @@ private fun BrowserChrome(
     val bottomOffsetPx = (effectiveBottomChromePx * visibleFraction).roundToInt()
     val topChromeDp = with(density) { effectiveTopChromePx.toDp() }
     val bottomChromeDp = with(density) { effectiveBottomChromePx.toDp() }
-    val latestClip by rememberUpdatedState(-(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0))
+
+    val bg = BrowserTheme.colors.background
+    val topChromeScrim = remember(bg) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to bg.copy(alpha = 0.56f),
+                0.55f to bg.copy(alpha = 0.16f),
+                1.0f to Color.Transparent,
+            ),
+        )
+    }
+    val bottomChromeScrim = remember(bg) {
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.Transparent,
+                0.42f to bg.copy(alpha = 0.16f),
+                1.0f to bg.copy(alpha = 0.52f),
+            ),
+        )
+    }
 
     LaunchedEffect(totalDynamicMaxHeightPx, safeBoxHeightPx, effectiveFullScreen) {
-        fun syncGeckoToolbar() {
-            engineView.setDynamicToolbarMaxHeight(totalDynamicMaxHeightPx)
-            // GeckoView.Display.setDynamicToolbarMaxHeight internally resets vertical clipping to 0.
-            lastClipRef[0] = 0
-            val c = latestClip
-            if (c != 0) {
-                lastClipRef[0] = c
-                engineView.setVerticalClipping(c)
-            }
-        }
-        syncGeckoToolbar()
-        withFrameNanos { }
-        syncGeckoToolbar()
-        if (!effectiveFullScreen && totalDynamicMaxHeightPx > 0) {
-            kotlinx.coroutines.delay(180)
-            syncGeckoToolbar()
-        }
+        engineView.setDynamicToolbarMaxHeight(0)
+        lastClipRef[0] = 0
+        engineView.setVerticalClipping(0)
     }
 
     SideEffect {
-        pageView.translationY = topOffsetPx.toFloat()
-        val clip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
-        if (lastClipRef[0] != clip) {
-            lastClipRef[0] = clip
-            engineView.setVerticalClipping(clip)
+        pageView.translationY = 0f
+        if (lastClipRef[0] != 0) {
+            lastClipRef[0] = 0
+            engineView.setVerticalClipping(0)
         }
         safeBoundsRef[0]?.let { bounds ->
-            val adjTop = bounds.top + topOffsetPx
-            val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
-            onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
+            onPageBoundsChanged(bounds)
         }
     }
 
@@ -1866,8 +1906,6 @@ private fun BrowserChrome(
         }
     }
 
-    val bg = BrowserTheme.colors.background
-    val hairline = BrowserTheme.colors.hairline
     val contentInsets = when {
         effectiveFullScreen -> WindowInsets(0, 0, 0, 0)
         hideStatusBar -> WindowInsets.navigationBars.union(WindowInsets.imeAnimationTarget)
@@ -1890,9 +1928,7 @@ private fun BrowserChrome(
                     safeBoundsRef[0] = bounds
                     val h = bounds.height.roundToInt()
                     if (h > 0 && h != safeBoxHeightPx) safeBoxHeightPx = h
-                    val adjTop = bounds.top + topOffsetPx
-                    val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
-                    onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
+                    onPageBoundsChanged(bounds)
                 },
         ) {
             val spinner = BrowserTheme.colors.accent.toArgb()
@@ -1953,11 +1989,11 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = -(1f - visibleFraction) * measuredTopChromePx.coerceAtLeast(1)
                         }
-                        .background(bg),
+                        .background(topChromeScrim)
+                        .padding(top = 2.dp, bottom = 6.dp),
                 ) {
                     if (stripTop) strip()
                     if (top) toolbar()
-                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                 }
             }
             if (hasBottomChrome && visibleFraction > 0.005f) {
@@ -1970,9 +2006,9 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = (1f - visibleFraction) * measuredBottomChromePx.coerceAtLeast(1)
                         }
-                        .background(bg),
+                        .background(bottomChromeScrim)
+                        .padding(top = 6.dp, bottom = 2.dp),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                     if (!top) toolbar()
                     if (stripBottom) strip()
                     if (bottomNavBar) {
@@ -2150,3 +2186,26 @@ private fun ThemeMode.nightMode() = when (this) {
     ThemeMode.Light -> AppCompatDelegate.MODE_NIGHT_NO
     ThemeMode.Dark, ThemeMode.Black -> AppCompatDelegate.MODE_NIGHT_YES
 }
+
+/**
+ * Returns true when a captured bitmap is a solid uniform frame (e.g., blank white/black GeckoView
+ * SurfaceView on PageErrorView or unrendered page) so TabZoomOverlay never flashes a blank rectangle.
+ */
+private fun isUniformBitmap(bmp: android.graphics.Bitmap): Boolean = runCatching {
+    if (bmp.isRecycled) return true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == android.graphics.Bitmap.Config.HARDWARE) {
+        return false
+    }
+    val w = bmp.width
+    val h = bmp.height
+    if (w < 8 || h < 8) return true
+    val first = bmp.getPixel(w / 6, h / 6)
+    val xs = intArrayOf(w / 6, w / 2, (w * 5) / 6)
+    val ys = intArrayOf(h / 6, h / 2, (h * 5) / 6)
+    for (x in xs) {
+        for (y in ys) {
+            if (bmp.getPixel(x, y) != first) return false
+        }
+    }
+    true
+}.getOrDefault(false)

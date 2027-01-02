@@ -751,6 +751,8 @@ class MangaTranslatorController(
                         engine = payload.usedEngine,
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "Translation failed for $imageKey: ${e.message}", e)
                 if (!isPrefetch) {
