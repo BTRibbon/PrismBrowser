@@ -394,7 +394,7 @@
     <string name="manga_status_ready">Đã dịch · %1$d khung (%2$dms)</string>
     <string name="manga_status_ready_sec">Đã dịch · %1$d khung (%2$.1fs)</string>
     <string name="manga_status_ready_instant">Đã dịch · tức thì (cache)</string>
-    <string name="menu_manga_batch_translate">Dịch hàng loạt vào Nhóm…</string>
+    <string name="menu_manga_batch_translate">Dịch hàng loạt…</string>
     <string name="manga_batch_sheet_title">Dịch hàng loạt vào Nhóm thẻ</string>
     <string name="manga_batch_detected_pages">Phát hiện %1$d trang (đang ở trang %2$d)</string>
     <string name="manga_batch_current_page_only">Trang hiện tại: #%1$d (nhập phạm vi muốn dịch)</string>
@@ -511,7 +511,7 @@
     <string name="img_menu_share">Chia sẻ ảnh</string>
     <string name="img_menu_translate_manga">Dịch Manga trang này</string>
     <string name="img_menu_saved_toast">Đã lưu %1$s vào Pictures/PrismBrowser</string>
-    <string name="menu_site_dns_warp">1.1.1.1 / WARP trang này</string>
+    <string name="menu_site_dns_warp">1.1.1.1 / WARP</string>
     <string name="site_dns_dialog_title">Mạng cho %1$s</string>
     <string name="warp_not_active_pill">WARP 1.1.1.1 chưa bật · Mở app</string>
     <string name="setting_global_dns_1111">DNS 1.1.1.1 tích hợp (DoH)</string>

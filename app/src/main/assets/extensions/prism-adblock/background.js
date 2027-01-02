@@ -7,6 +7,37 @@ const ALLOWED = new Set([
   "challenges.cloudflare.com"
 ]);
 
+const STRICT_SITE_DOMAINS = new Set([
+  "hitomi.la",
+  "nhentai.net"
+]);
+
+const CORE_CDN_ALLOWLIST = new Set([
+  "hitomi.la",
+  "gold-usergeneratedcontent.net",
+  "nhentai.net",
+  "challenges.cloudflare.com",
+  "ajax.googleapis.com",
+  "cdnjs.cloudflare.com",
+  "cdn.jsdelivr.net",
+  "code.jquery.com",
+  "hcaptcha.com",
+  "recaptcha.net",
+  "gstatic.com"
+]);
+
+const STRICT_BLOCKED_TYPES = new Set([
+  "script",
+  "sub_frame",
+  "beacon",
+  "ping",
+  "xmlhttprequest",
+  "object",
+  "websocket"
+]);
+
+const HEX_AD_DOMAIN_RE = /(^|\.)[0-9a-f]{8,}\.[0-9a-f]{8,}\./i;
+
 const BLOCKED = new Set([
   // Global ad & tracking networks
   "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
@@ -27,6 +58,7 @@ const BLOCKED = new Set([
   "dotomi.com", "nexac.com", "omtrdc.net", "2o7.net", "everesttech.net", "clicktale.net",
   "crazyegg.com", "mouseflow.com", "luckyorange.com", "fullstory.com", "sentry.io",
   // Adult / manga / popunder / aggressive redirect ad networks (nhentai.net, hitomi.la, etc.)
+  "displayendpointstarring.com", "viiayrmr.com",
   "popads.net", "popcash.net", "popunder.net",
   "exoclick.com", "exoclick.net", "exoclick-cdn.com", "exosrv.com", "exosrv.net",
   "exdynsrv.com", "realsrv.com", "realsrv.net", "magsrv.com", "magsrv.net",
@@ -84,8 +116,25 @@ const POPUNDER_REDIRECT_DOMAINS = new Set([
 
 const CAM_AD_PREFIXES = ["go.", "creative.", "track.", "aff.", "promo.", "m.stripchat."];
 
+// Lightweight per-tab state for structural filtering & popunder tab auto-closing
+const tabHosts = new Map();
+const suspiciousPopupTabs = new Map();
+const recentTrustedLinks = new Map(); // normalized URL -> timestamp
+
+const POPUP_TTL_MS = 8000;
+const TRUSTED_LINK_TTL_MS = 3000;
+
 function normHost(raw) {
   return (raw || "").toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
+}
+
+function hostFromUrl(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return "";
+  try {
+    return normHost(new URL(rawUrl).hostname);
+  } catch (_) {
+    return "";
+  }
 }
 
 function matchesSet(host, set) {
@@ -101,14 +150,47 @@ function matchesSet(host, set) {
   return false;
 }
 
+function isStrictSiteHost(host) {
+  return matchesSet(host, STRICT_SITE_DOMAINS);
+}
+
+function isAllowedCoreOrCdn(host) {
+  return matchesSet(host, CORE_CDN_ALLOWLIST);
+}
+
+function isHexRandomAdDomain(host) {
+  const h = normHost(host);
+  if (!h || matchesSet(h, CORE_CDN_ALLOWLIST)) return false;
+  return HEX_AD_DOMAIN_RE.test(h);
+}
+
+function isKnownBadHost(host) {
+  const h = normHost(host);
+  if (!h || matchesSet(h, ALLOWED)) return false;
+  return matchesSet(h, BLOCKED) || isHexRandomAdDomain(h);
+}
+
 function getOriginHost(details) {
-  const src = details.originUrl || details.documentUrl || "";
-  if (!src) return "";
-  try {
-    return normHost(new URL(src).hostname);
-  } catch (_) {
-    return "";
+  const src = details.originUrl || details.documentUrl || details.initiator || "";
+  const direct = hostFromUrl(src);
+  if (direct) return direct;
+  if (typeof details.tabId === "number" && details.tabId >= 0) {
+    return tabHosts.get(details.tabId) || "";
   }
+  return "";
+}
+
+function getStrictContextHost(details) {
+  const candidates = [
+    hostFromUrl(details.originUrl),
+    hostFromUrl(details.documentUrl),
+    hostFromUrl(details.initiator),
+    (typeof details.tabId === "number" && details.tabId >= 0) ? (tabHosts.get(details.tabId) || "") : ""
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    if (candidates[i] && isStrictSiteHost(candidates[i])) return candidates[i];
+  }
+  return "";
 }
 
 function shouldBlockPath(host, pathname) {
@@ -119,15 +201,100 @@ function shouldBlockPath(host, pathname) {
   return false;
 }
 
+function pruneMap(map, ttlMs) {
+  const now = Date.now();
+  for (const [k, ts] of map.entries()) {
+    if (now - ts > ttlMs) map.delete(k);
+  }
+}
+
+function isRecentlyTrustedUrl(rawUrl) {
+  if (!rawUrl) return false;
+  pruneMap(recentTrustedLinks, TRUSTED_LINK_TTL_MS);
+  if (recentTrustedLinks.has(rawUrl)) return true;
+  const host = hostFromUrl(rawUrl);
+  if (!host) return false;
+  for (const [trustedUrl] of recentTrustedLinks.entries()) {
+    if (hostFromUrl(trustedUrl) === host) return true;
+  }
+  return false;
+}
+
+function safeCloseTab(tabId) {
+  try {
+    if (browser.tabs && typeof browser.tabs.remove === "function" && typeof tabId === "number" && tabId >= 0) {
+      browser.tabs.remove(tabId).catch(() => {});
+    }
+  } catch (_) {}
+  suspiciousPopupTabs.delete(tabId);
+}
+
+function shouldCloseCrossDomainPopup(url) {
+  if (!url || url === "about:blank") return false;
+  if (!/^https?:\/\//i.test(url)) return false;
+  const host = hostFromUrl(url);
+  if (!host) return false;
+  if (isAllowedCoreOrCdn(host)) return false;
+  if (isKnownBadHost(host) || matchesSet(host, POPUNDER_REDIRECT_DOMAINS)) return true;
+  if (isRecentlyTrustedUrl(url)) return false;
+  return true;
+}
+
+// Track genuine visible link clicks reported by content.js on hitomi.la / nhentai.net
+try {
+  if (browser.runtime && browser.runtime.onMessage) {
+    browser.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === "prism_user_link" && typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
+        const host = hostFromUrl(msg.url);
+        if (host && !isKnownBadHost(host) && !matchesSet(host, POPUNDER_REDIRECT_DOMAINS)) {
+          pruneMap(recentTrustedLinks, TRUSTED_LINK_TTL_MS);
+          recentTrustedLinks.set(msg.url, Date.now());
+        }
+      }
+    });
+  }
+} catch (_) {}
+
+// Primary request filter (blocking)
 browser.webRequest.onBeforeRequest.addListener(
   (details) => {
     try {
       const url = new URL(details.url);
       const host = normHost(url.hostname);
-      if (!host || matchesSet(host, ALLOWED)) return {};
+      if (!host) return {};
 
-      if (matchesSet(host, BLOCKED) || shouldBlockPath(host, url.pathname)) {
+      const prevTabHost = (typeof details.tabId === "number" && details.tabId >= 0)
+        ? (tabHosts.get(details.tabId) || "")
+        : "";
+
+      if (details.type === "main_frame" && typeof details.tabId === "number" && details.tabId >= 0) {
+        if (isAllowedCoreOrCdn(host)) {
+          tabHosts.set(details.tabId, host);
+          return {};
+        }
+        // Check if this main_frame tab is a flagged popunder spawned from hitomi.la/nhentai.net
+        const popupTs = suspiciousPopupTabs.get(details.tabId);
+        if (popupTs && Date.now() - popupTs <= POPUP_TTL_MS && shouldCloseCrossDomainPopup(details.url)) {
+          safeCloseTab(details.tabId);
+          return { cancel: true };
+        }
+      }
+
+      if (matchesSet(host, ALLOWED)) return {};
+
+      if (isKnownBadHost(host) || shouldBlockPath(host, url.pathname)) {
+        if (details.type === "main_frame" && suspiciousPopupTabs.has(details.tabId)) {
+          safeCloseTab(details.tabId);
+        }
         return { cancel: true };
+      }
+
+      // Structural strict allowlist for hitomi.la / nhentai.net subresources
+      const strictHost = getStrictContextHost(details);
+      if (strictHost && STRICT_BLOCKED_TYPES.has(details.type)) {
+        if (!isAllowedCoreOrCdn(host)) {
+          return { cancel: true };
+        }
       }
 
       if (matchesSet(host, POPUNDER_REDIRECT_DOMAINS)) {
@@ -137,10 +304,14 @@ browser.webRequest.onBeforeRequest.addListener(
         if (CAM_AD_PREFIXES.some((p) => host.startsWith(p))) {
           return { cancel: true };
         }
-        const originHost = getOriginHost(details);
+        const originHost = getOriginHost(details) || prevTabHost;
         if (originHost && originHost !== host && !matchesSet(originHost, POPUNDER_REDIRECT_DOMAINS)) {
           return { cancel: true };
         }
+      }
+
+      if (details.type === "main_frame" && typeof details.tabId === "number" && details.tabId >= 0) {
+        tabHosts.set(details.tabId, host);
       }
     } catch (_) {}
     return {};
@@ -148,3 +319,78 @@ browser.webRequest.onBeforeRequest.addListener(
   { urls: ["http://*/*", "https://*/*"] },
   ["blocking"]
 );
+
+// Auto-close cross-domain popunder tabs spawned from hitomi.la / nhentai.net
+try {
+  if (browser.webNavigation && browser.webNavigation.onCreatedNavigationTarget) {
+    browser.webNavigation.onCreatedNavigationTarget.addListener((details) => {
+      try {
+        const srcHost = tabHosts.get(details.sourceTabId) || hostFromUrl(details.sourceUrl);
+        if (!isStrictSiteHost(srcHost)) return;
+        const targetId = details.tabId;
+        const targetUrl = details.url || "";
+        if (typeof targetId !== "number" || targetId < 0) return;
+
+        if (!targetUrl || targetUrl === "about:blank") {
+          pruneMap(suspiciousPopupTabs, POPUP_TTL_MS);
+          suspiciousPopupTabs.set(targetId, Date.now());
+          return;
+        }
+        if (shouldCloseCrossDomainPopup(targetUrl)) {
+          safeCloseTab(targetId);
+        }
+      } catch (_) {}
+    });
+  }
+} catch (_) {}
+
+try {
+  if (browser.tabs && browser.tabs.onCreated) {
+    browser.tabs.onCreated.addListener((tab) => {
+      try {
+        if (!tab || typeof tab.id !== "number") return;
+        const openerHost = (typeof tab.openerTabId === "number") ? (tabHosts.get(tab.openerTabId) || "") : "";
+        if (!isStrictSiteHost(openerHost)) return;
+        const targetUrl = tab.pendingUrl || tab.url || "";
+        if (!targetUrl || targetUrl === "about:blank") {
+          pruneMap(suspiciousPopupTabs, POPUP_TTL_MS);
+          suspiciousPopupTabs.set(tab.id, Date.now());
+          return;
+        }
+        if (shouldCloseCrossDomainPopup(targetUrl)) {
+          safeCloseTab(tab.id);
+        }
+      } catch (_) {}
+    });
+  }
+
+  if (browser.tabs && browser.tabs.onUpdated) {
+    browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      try {
+        const url = changeInfo.url || (tab && tab.url) || "";
+        if (!url) return;
+        const host = hostFromUrl(url);
+        const popupTs = suspiciousPopupTabs.get(tabId);
+        if (popupTs && Date.now() - popupTs <= POPUP_TTL_MS) {
+          if (shouldCloseCrossDomainPopup(url)) {
+            safeCloseTab(tabId);
+            return;
+          }
+          if (host && isAllowedCoreOrCdn(host)) {
+            suspiciousPopupTabs.delete(tabId);
+          }
+        }
+        if (host) {
+          tabHosts.set(tabId, host);
+        }
+      } catch (_) {}
+    });
+  }
+
+  if (browser.tabs && browser.tabs.onRemoved) {
+    browser.tabs.onRemoved.addListener((tabId) => {
+      tabHosts.delete(tabId);
+      suspiciousPopupTabs.delete(tabId);
+    });
+  }
+} catch (_) {}

@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -92,12 +94,14 @@ fun AddressBar(
     onSelectEngine: (SearchEngine) -> Unit = {},
     onReload: (() -> Unit)? = null,
     leadingAction: (@Composable () -> Unit)? = null,
+    floatingAtBottom: Boolean = false,
 ) {
     val colors = BrowserTheme.colors
     val focusBorder by animateColorAsState(
         targetValue = if (editing) colors.accent.copy(alpha = 0.72f) else Color.Transparent,
         label = "addr_focus_rim",
     )
+    val editingTapBarrier = remember { MutableInteractionSource() }
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
@@ -110,7 +114,10 @@ fun AddressBar(
                 .liquidGlass(
                     shape = CircleShape,
                     elevated = true,
-                    surfaceAlpha = if (colors.isLight) 0.94f else 0.90f,
+                    surfaceAlpha = when {
+                        floatingAtBottom -> if (colors.isLight) 0.995f else 0.975f
+                        else -> if (colors.isLight) 0.94f else 0.90f
+                    },
                     useBackdropBlur = false,
                     luminousSheen = false,
                     allowTranslucentFallback = false,
@@ -119,6 +126,15 @@ fun AddressBar(
                 .tactilePress(enabled = !editing, scaleDown = 0.985f) {
                     onEditingChange(true)
                 }
+                .then(
+                    if (editing) {
+                        Modifier.clickable(
+                            interactionSource = editingTapBarrier,
+                            indication = null,
+                            onClick = {},
+                        )
+                    } else Modifier,
+                )
                 .padding(start = 6.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),

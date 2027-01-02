@@ -641,8 +641,9 @@ fun TabSwitcherScreen(
                             ) {
                                 Row(
                                     modifier = Modifier
+                                        .widthIn(max = 540.dp)
                                         .fillMaxWidth()
-                                        .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.92f)
+                                        .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.72f)
                                         .padding(horizontal = 8.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -720,11 +721,11 @@ fun TabSwitcherScreen(
                         if (barAtBottom) {
                             listOf(
                                 Color.Transparent,
-                                colors.background.copy(alpha = if (colors.isLight) 0.72f else 0.62f),
+                                colors.background.copy(alpha = if (colors.isLight) 0.36f else 0.30f),
                             )
                         } else {
                             listOf(
-                                colors.background.copy(alpha = if (colors.isLight) 0.72f else 0.62f),
+                                colors.background.copy(alpha = if (colors.isLight) 0.36f else 0.30f),
                                 Color.Transparent,
                             )
                         },

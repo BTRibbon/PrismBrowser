@@ -169,10 +169,10 @@ fun Modifier.liquidGlass(
             spotColor = effectiveAccent.copy(alpha = if (isLight) 0.38f else 0.48f),
         )
         elevated -> Modifier.shadow(
-            elevation = if (isLight) 18.dp else 26.dp,
+            elevation = if (isLight) 18.dp else 20.dp,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (isLight) 0.16f else 0.56f),
-            spotColor = Color.Black.copy(alpha = if (isLight) 0.22f else 0.68f),
+            ambientColor = Color.Black.copy(alpha = if (isLight) 0.22f else 0.50f),
+            spotColor = Color.Black.copy(alpha = if (isLight) 0.30f else 0.64f),
         )
         else -> Modifier
     }
@@ -209,7 +209,7 @@ fun Modifier.liquidGlass(
         } else Modifier
     } else Modifier
 
-    val rimWidthDp = if (variant == GlassVariant.Prominent || elevated) 1.1.dp else 0.9.dp
+    val rimWidthDp = if (variant == GlassVariant.Prominent || elevated) 1.2.dp else 0.9.dp
     val topLeftRimAlpha = when {
         variant == GlassVariant.Prominent -> 0.70f
         isLight -> 1.0f
@@ -242,7 +242,9 @@ fun Modifier.liquidGlass(
     val opticalOverlayMod = Modifier.drawWithCache {
         val w = size.width
         val h = size.height
-        val rimStroke = Stroke(width = rimWidthDp.toPx())
+        val drawLightOuterRing = isLight && elevated && variant != GlassVariant.Prominent
+        val rimStroke = Stroke(width = if (drawLightOuterRing) (rimWidthDp.toPx() * 2f) else rimWidthDp.toPx())
+        val outerRingStroke = Stroke(width = 1.2.dp.toPx())
         val rimBrush = Brush.linearGradient(
             colorStops = arrayOf(
                 0.0f to Color.White.copy(alpha = topLeftRimAlpha),
@@ -275,6 +277,10 @@ fun Modifier.liquidGlass(
             drawContent()
             // 45° dual-corner Fresnel specular rim on outer edge only
             drawOutline(outline = outline, brush = rimBrush, style = rimStroke)
+            if (drawLightOuterRing) {
+                // Crisp subtle dark hairline ring so bright white capsules pop off white web pages
+                drawOutline(outline = outline, color = Color(0x22000000), style = outerRingStroke)
+            }
         }
     }
 

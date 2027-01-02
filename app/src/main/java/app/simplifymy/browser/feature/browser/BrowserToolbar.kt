@@ -107,6 +107,7 @@ fun BrowserToolbar(
                         )
                     }
                 } else null,
+                floatingAtBottom = !top,
             )
             // Only show Tabs & Menu on Address Bar when user disables the Bottom Navigation Bar.
             if (!splitNavBar) {

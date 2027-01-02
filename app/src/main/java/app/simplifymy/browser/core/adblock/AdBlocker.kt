@@ -24,6 +24,23 @@ object AdBlocker {
         "challenges.cloudflare.com",
     )
 
+    val STRICT_SITE_DOMAINS: Set<String> = hashSetOf(
+        "hitomi.la",
+        "nhentai.net",
+    )
+
+    val CDN_ALLOWLIST_DOMAINS: Set<String> = hashSetOf(
+        "ajax.googleapis.com",
+        "cdnjs.cloudflare.com",
+        "cdn.jsdelivr.net",
+        "code.jquery.com",
+        "hcaptcha.com",
+        "recaptcha.net",
+        "gstatic.com",
+    )
+
+    private val HEX_AD_DOMAIN_REGEX = Regex("(^|\\.)[0-9a-f]{8,}\\.[0-9a-f]{8,}\\.", RegexOption.IGNORE_CASE)
+
     val BLOCKED_DOMAINS: Set<String> = hashSetOf(
         // Global ad & tracking networks
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
@@ -44,6 +61,7 @@ object AdBlocker {
         "dotomi.com", "nexac.com", "omtrdc.net", "2o7.net", "everesttech.net", "clicktale.net",
         "crazyegg.com", "mouseflow.com", "luckyorange.com", "fullstory.com", "sentry.io",
         // Adult / manga / popunder / aggressive redirect ad networks (nhentai.net, hitomi.la, etc.)
+        "displayendpointstarring.com", "viiayrmr.com",
         "popads.net", "popcash.net", "popunder.net",
         "exoclick.com", "exoclick.net", "exoclick-cdn.com", "exosrv.com", "exosrv.net",
         "exdynsrv.com", "realsrv.com", "realsrv.net", "magsrv.com", "magsrv.net",
@@ -141,8 +159,23 @@ object AdBlocker {
         return matchesDomainSet(rawHost, ALLOWED_DOMAINS)
     }
 
+    fun isAllowedForStrictSite(rawHost: String): Boolean {
+        return matchesDomainSet(rawHost, ALLOWED_DOMAINS) || matchesDomainSet(rawHost, CDN_ALLOWLIST_DOMAINS)
+    }
+
+    fun isStrictSiteHost(rawHost: String): Boolean {
+        return matchesDomainSet(rawHost, STRICT_SITE_DOMAINS)
+    }
+
+    fun isHexRandomAdDomain(rawHost: String): Boolean {
+        val host = rawHost.lowercase().trimEnd('.')
+        if (host.isEmpty() || isAllowedForStrictSite(host)) return false
+        return HEX_AD_DOMAIN_REGEX.containsMatchIn(host)
+    }
+
     /**
-     * Checks whether `url` matches a blocked ad/tracker/popunder domain or tracker path.
+     * Checks whether `url` matches a blocked ad/tracker/popunder domain, hex-random domain,
+     * tracker path, or structural cross-domain popunder launched from hitomi.la/nhentai.net.
      * Never blocks allowlisted core/CDN hosts or same-domain first-party navigation.
      */
     fun shouldBlockNavigation(
@@ -159,10 +192,16 @@ object AdBlocker {
         if (matchesBlockedHost(host)) return true
         if (shouldBlockPathRule(url, host)) return true
 
+        val prevHost = lastUri?.let { extractHost(it) }
+        if (prevHost != null && isStrictSiteHost(prevHost) && !isAllowedForStrictSite(host)) {
+            if (isSubframeRequest || isRedirect || !isDirectNavigation) {
+                return true
+            }
+        }
+
         if (matchesDomainSet(host, POPUNDER_REDIRECT_DOMAINS)) {
             if (isSubframeRequest || isRedirect) return true
             if (CAM_AD_SUBDOMAIN_PREFIXES.any { host.startsWith(it) || host == it.trimEnd('.') }) return true
-            val prevHost = lastUri?.let { extractHost(it) }
             if (prevHost != null && prevHost != host && !isDirectNavigation) return true
         }
         return false
@@ -181,6 +220,7 @@ object AdBlocker {
     fun matchesBlockedHost(rawHost: String): Boolean {
         val host = rawHost.lowercase().trimEnd('.')
         if (isAllowedHost(host)) return false
+        if (isHexRandomAdDomain(host)) return true
         return matchesDomainSet(host, BLOCKED_DOMAINS)
     }
 

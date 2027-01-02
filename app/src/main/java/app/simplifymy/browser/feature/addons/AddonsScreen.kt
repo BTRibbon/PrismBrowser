@@ -2,7 +2,10 @@ package app.simplifymy.browser.feature.addons
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -12,11 +15,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import app.simplifymy.browser.ui.component.LiquidGlassDropdownMenu
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -39,7 +46,9 @@ import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.HeaderScreen
 import app.simplifymy.browser.ui.component.IconAction
 import app.simplifymy.browser.ui.component.InputField
+import app.simplifymy.browser.ui.component.LiquidGlassSegmentedBar
 import app.simplifymy.browser.ui.component.ListRow
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.MenuRow
 import app.simplifymy.browser.ui.component.RemoteImage
 import app.simplifymy.browser.ui.component.SectionHeader
@@ -49,6 +58,8 @@ import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import mozilla.components.feature.addons.Addon
 import mozilla.components.feature.addons.ui.translateName
 import mozilla.components.feature.addons.ui.translateSummary
@@ -88,6 +99,8 @@ fun AddonsScreen(viewModel: AddonsViewModel, onBack: () -> Unit) {
 fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions) {
     val searching = state.query.isNotBlank()
     val oneHanded = BrowserTheme.oneHanded
+    val colors = BrowserTheme.colors
+    val hazeState = rememberHazeState()
     val search = @Composable { modifier: Modifier ->
         InputField(
             value = state.query,
@@ -112,41 +125,74 @@ fun AddonsContent(state: AddonsState, onBack: () -> Unit, actions: AddonActions)
                     .padding(horizontal = Space.screen, vertical = Space.base),
             ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
         }
-        LazyColumn(
-            Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxWidth()
-                .align(Alignment.CenterHorizontally)
-                .weight(1f)
-                .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding()),
-        ) {
-            if (!searching) {
-                item { SectionHeader(stringResource(R.string.addons_installed)) }
-                if (state.installed.isEmpty()) item { EmptyState(stringResource(R.string.addons_empty), icon = BrowserIcons.Extensions) }
-                items(state.installed, key = { "i" + it.id }) { addon -> InstalledRow(addon, actions) }
-            }
-            item { SectionHeader(stringResource(if (searching) R.string.addons_results else R.string.addons_recommended)) }
-            when {
-                state.failed -> item { EmptyState(stringResource(R.string.addons_error), icon = BrowserIcons.Unreachable) }
-                state.loading && state.results.isEmpty() -> item { EmptyState("…") }
-                state.results.isEmpty() -> item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Search) }
-            }
-            items(state.results, key = { "r" + it.guid }) { addon ->
-                AmoRow(addon, installed = addon.guid in state.installedIds, busy = addon.guid in state.busy) { actions.install(addon) }
-            }
-        }
-        if (oneHanded) {
-            SegmentedPicker(
-                options = listOf(false, true),
-                selected = state.allPlatforms,
-                onSelect = actions.setAllPlatforms,
+        CompositionLocalProvider(LocalHazeState provides hazeState) {
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 760.dp)
                     .fillMaxWidth()
-                    .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = Space.screen, vertical = Space.base),
-            ) { all -> stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android) }
-            search(Modifier.navigationBarsPadding().imePadding().padding(bottom = Space.base))
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxSize()
+                        .then(if (oneHanded) Modifier.hazeSource(hazeState) else Modifier.navigationBarsPadding()),
+                    contentPadding = PaddingValues(bottom = if (oneHanded) 132.dp else 16.dp),
+                ) {
+                    if (!searching) {
+                        item { SectionHeader(stringResource(R.string.addons_installed)) }
+                        if (state.installed.isEmpty()) item { EmptyState(stringResource(R.string.addons_empty), icon = BrowserIcons.Extensions) }
+                        items(state.installed, key = { "i" + it.id }) { addon -> InstalledRow(addon, actions) }
+                    }
+                    item { SectionHeader(stringResource(if (searching) R.string.addons_results else R.string.addons_recommended)) }
+                    when {
+                        state.failed -> item { EmptyState(stringResource(R.string.addons_error), icon = BrowserIcons.Unreachable) }
+                        state.loading && state.results.isEmpty() -> item { EmptyState("…") }
+                        state.results.isEmpty() -> item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Search) }
+                    }
+                    items(state.results, key = { "r" + it.guid }) { addon ->
+                        AmoRow(addon, installed = addon.guid in state.installedIds, busy = addon.guid in state.busy) { actions.install(addon) }
+                    }
+                }
+                if (oneHanded) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 560.dp)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val options = listOf(false, true)
+                        LiquidGlassSegmentedBar(
+                            items = options,
+                            selectedIndex = options.indexOf(state.allPlatforms).coerceAtLeast(0),
+                            onSelect = { _, all -> actions.setAllPlatforms(all) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Space.screen),
+                            height = 42.dp,
+                            elevated = true,
+                            pillShape = CircleShape,
+                            useBackdropBlur = true,
+                        ) { all, on ->
+                            Text(
+                                stringResource(if (all) R.string.addons_filter_all else R.string.addons_filter_android),
+                                style = BrowserTheme.type.label.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (on) colors.text else colors.textMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                        }
+                        search(Modifier)
+                    }
+                }
+            }
         }
     }
 }

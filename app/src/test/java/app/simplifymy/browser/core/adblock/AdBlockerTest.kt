@@ -148,4 +148,86 @@ class AdBlockerTest {
         AdBlocker.enabled = false
         assertFalse(AdBlocker.shouldBlockNavigation("https://a.magsrv.com/ad.js", isSameDomain = false))
     }
+
+    @Test
+    fun blocksHexRandomAndRotatingPopunderDomains() {
+        val blockedUrls = listOf(
+            "https://38c934efee.a24513fed8.com/script.js",
+            "https://deadbeef1234.0123456789abcdef.xyz/pop",
+            "https://displayendpointstarring.com/",
+            "https://sub.displayendpointstarring.com/abc",
+            "https://h.viiayrmr.com/",
+            "https://viiayrmr.com/pixel",
+        )
+        for (url in blockedUrls) {
+            assertTrue("Expected blocked: $url", AdBlocker.shouldBlockNavigation(url, isSameDomain = false))
+            assertTrue("Expected host blocked: $url", AdBlocker.matchesBlockedHost(AdBlocker.extractHost(url)!!))
+        }
+        assertFalse(AdBlocker.isHexRandomAdDomain("hitomi.la"))
+        assertFalse(AdBlocker.isHexRandomAdDomain("00112233.com"))
+    }
+
+    @Test
+    fun blocksStructuralCrossDomainPopundersFromMangaSitesButAllowsCdnAndDirectNav() {
+        // Unknown rotating domain opened via non-direct click/redirect/subframe from hitomi.la or nhentai.net
+        assertTrue(
+            AdBlocker.shouldBlockNavigation(
+                url = "https://totally-new-popunder-xyz.example/",
+                isSameDomain = false,
+                lastUri = "https://hitomi.la/",
+                isDirectNavigation = false,
+            ),
+        )
+        assertTrue(
+            AdBlocker.shouldBlockNavigation(
+                url = "https://another-rotating-ad.example/frame",
+                isSameDomain = false,
+                lastUri = "https://nhentai.net/g/123456/",
+                isSubframeRequest = true,
+            ),
+        )
+        assertTrue(
+            AdBlocker.shouldBlockNavigation(
+                url = "https://redirect-hop.example/go",
+                isSameDomain = false,
+                lastUri = "https://hitomi.la/reader/123456.html",
+                isRedirect = true,
+            ),
+        )
+
+        // Core CDNs & captcha providers must ALWAYS be allowed even from hitomi.la / nhentai.net
+        val safeFromManga = listOf(
+            "https://ltn.gold-usergeneratedcontent.net/galleries/123456.js",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
+            "https://cdnjs.cloudflare.com/ajax/libs/lazysizes/5.3.2/lazysizes.min.js",
+            "https://cdn.jsdelivr.net/npm/lib/index.js",
+            "https://code.jquery.com/jquery-3.7.1.min.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://www.recaptcha.net/recaptcha/api.js",
+            "https://www.gstatic.com/recaptcha/releases/abc/recaptcha__en.js",
+        )
+        for (url in safeFromManga) {
+            assertFalse(
+                "Expected allowed CDN/captcha from hitomi.la: $url",
+                AdBlocker.shouldBlockNavigation(
+                    url = url,
+                    isSameDomain = false,
+                    lastUri = "https://hitomi.la/",
+                    isSubframeRequest = true,
+                    isDirectNavigation = false,
+                ),
+            )
+        }
+
+        // Deliberate direct navigation to an external site from address bar stays allowed
+        assertFalse(
+            AdBlocker.shouldBlockNavigation(
+                url = "https://github.com/BTRibbon/MyApps",
+                isSameDomain = false,
+                lastUri = "https://hitomi.la/",
+                isDirectNavigation = true,
+            ),
+        )
+    }
 }

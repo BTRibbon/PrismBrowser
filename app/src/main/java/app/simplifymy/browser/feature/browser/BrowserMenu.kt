@@ -78,7 +78,7 @@ fun BrowserMenu(
         LiquidGlassDropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            modifier = Modifier.width(288.dp),
+            modifier = Modifier.width(304.dp),
             maxHeightFraction = 0.78f,
             maxHeightCapDp = 640,
         ) {

@@ -1856,15 +1856,16 @@ private fun BrowserChrome(
     var safeBoxHeightPx by remember { mutableIntStateOf(0) }
     val effectiveTopChromePx = if (!effectiveFullScreen && hasTopChrome) measuredTopChromePx else 0
     val effectiveBottomChromePx = if (!effectiveFullScreen && hasBottomChrome) measuredBottomChromePx else 0
-    val totalDynamicMaxHeightPx = effectiveTopChromePx + effectiveBottomChromePx
+    // Keep ONLY the top bar offset on GeckoView so top headers stay strictly below AddressBar,
+    // while bottom chrome floats transparently over live page content like Safari / iOS 26.
+    val totalDynamicMaxHeightPx = effectiveTopChromePx
     val topOffsetPx = (effectiveTopChromePx * visibleFraction).roundToInt()
-    val bottomOffsetPx = (effectiveBottomChromePx * visibleFraction).roundToInt()
     val topChromeDp = with(density) { effectiveTopChromePx.toDp() }
     val bottomChromeDp = with(density) { effectiveBottomChromePx.toDp() }
 
     val bg = BrowserTheme.colors.background
     val hairline = BrowserTheme.colors.hairline
-    val latestClip by rememberUpdatedState(-(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0))
+    val latestClip by rememberUpdatedState(-(totalDynamicMaxHeightPx - topOffsetPx).coerceAtLeast(0))
 
     LaunchedEffect(totalDynamicMaxHeightPx, safeBoxHeightPx, effectiveFullScreen) {
         fun syncGeckoToolbar() {
@@ -1888,14 +1889,14 @@ private fun BrowserChrome(
 
     SideEffect {
         pageView.translationY = topOffsetPx.toFloat()
-        val clip = -(totalDynamicMaxHeightPx - (topOffsetPx + bottomOffsetPx)).coerceAtLeast(0)
+        val clip = -(totalDynamicMaxHeightPx - topOffsetPx).coerceAtLeast(0)
         if (lastClipRef[0] != clip) {
             lastClipRef[0] = clip
             engineView.setVerticalClipping(clip)
         }
         safeBoundsRef[0]?.let { bounds ->
             val adjTop = bounds.top + topOffsetPx
-            val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+            val adjBottom = bounds.bottom.coerceAtLeast(adjTop)
             onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
         }
     }
@@ -1930,7 +1931,7 @@ private fun BrowserChrome(
                     val h = bounds.height.roundToInt()
                     if (h > 0 && h != safeBoxHeightPx) safeBoxHeightPx = h
                     val adjTop = bounds.top + topOffsetPx
-                    val adjBottom = (bounds.bottom - bottomOffsetPx).coerceAtLeast(adjTop)
+                    val adjBottom = bounds.bottom.coerceAtLeast(adjTop)
                     onPageBoundsChanged(Rect(bounds.left, adjTop, bounds.right, adjBottom))
                 },
         ) {
@@ -2009,9 +2010,8 @@ private fun BrowserChrome(
                             alpha = visibleFraction.coerceIn(0f, 1f)
                             translationY = (1f - visibleFraction) * measuredBottomChromePx.coerceAtLeast(1)
                         }
-                        .background(bg),
+                        .then(if (!bottomNavBar) Modifier.padding(bottom = 6.dp) else Modifier),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(hairline.copy(alpha = 0.35f)))
                     if (!top) toolbar()
                     if (stripBottom) strip()
                     if (bottomNavBar) {

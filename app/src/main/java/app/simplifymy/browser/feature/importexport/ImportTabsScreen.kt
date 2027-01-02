@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.simplifymy.browser.R
@@ -57,6 +60,7 @@ import app.simplifymy.browser.ui.component.Checkbox
 import app.simplifymy.browser.ui.component.FeedbackCue
 import app.simplifymy.browser.ui.component.GlassVariant
 import app.simplifymy.browser.ui.component.Haptics
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.Screen
 import app.simplifymy.browser.ui.component.ScreenHeader
 import app.simplifymy.browser.ui.component.liquidGlass
@@ -65,6 +69,8 @@ import app.simplifymy.browser.ui.component.touchThroughBarrier
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,6 +154,8 @@ fun ImportTabsScreen(
         }
     }
 
+    val hazeState = rememberHazeState()
+    CompositionLocalProvider(LocalHazeState provides hazeState) {
     Screen(
         modifier = Modifier
             .fillMaxSize()
@@ -162,7 +170,15 @@ fun ImportTabsScreen(
             contentAlignment = Alignment.TopCenter,
         ) {
         LazyColumn(
-            modifier = Modifier.widthIn(max = 760.dp).fillMaxSize().padding(horizontal = Space.screen),
+            modifier = Modifier
+                .widthIn(max = 760.dp)
+                .fillMaxSize()
+                .hazeSource(hazeState)
+                .padding(horizontal = Space.screen),
+            contentPadding = PaddingValues(
+                top = 4.dp,
+                bottom = if (!migrationData.isEmpty) 92.dp else 20.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -231,13 +247,37 @@ fun ImportTabsScreen(
                         },
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        val hasText = rawText.isNotBlank()
+                        val parseFill = when {
+                            hasText -> colors.accent.copy(alpha = if (colors.isLight) 0.16f else 0.24f)
+                            colors.isLight -> Color(0xFFE9ECF3)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        }
+                        val parseBorder = when {
+                            hasText -> colors.accent.copy(alpha = if (colors.isLight) 0.42f else 0.48f)
+                            colors.isLight -> Color(0x28000000)
+                            else -> Color.White.copy(alpha = 0.18f)
+                        }
+                        val parseTextColor = when {
+                            hasText -> colors.accent
+                            colors.isLight -> Color(0xFF2B3A55)
+                            else -> colors.textMuted
+                        }
                         Box(
                             modifier = Modifier
-                                .liquidGlass(shape = CircleShape, elevated = false, variant = GlassVariant.Regular, useBackdropBlur = false)
+                                .clip(CircleShape)
+                                .background(parseFill)
+                                .border(1.dp, parseBorder, CircleShape)
                                 .tactilePress(scaleDown = 0.92f) { applyParsed(rawText) }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
-                            Text(stringResource(R.string.import_parse), style = BrowserTheme.type.meta, color = colors.accent, maxLines = 1, softWrap = false)
+                            Text(
+                                stringResource(R.string.import_parse),
+                                style = BrowserTheme.type.meta.copy(fontWeight = FontWeight.SemiBold),
+                                color = parseTextColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -364,7 +404,6 @@ fun ImportTabsScreen(
             }
             item { Spacer(Modifier.height(12.dp)) }
         }
-        }
 
         if (!migrationData.isEmpty) {
             val chosenGroups = selectedIndices.sorted().mapNotNull { migrationData.tabGroups.getOrNull(it) }
@@ -373,49 +412,46 @@ fun ImportTabsScreen(
             val canImport = !importing && (chosenGroups.isNotEmpty() || totalItems > 0)
             Box(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 540.dp)
                     .fillMaxWidth()
-                    .background(colors.background)
-                    .padding(horizontal = Space.screen, vertical = 12.dp),
+                    .padding(start = Space.screen, end = Space.screen, bottom = 12.dp)
+                    .liquidGlass(
+                        shape = CircleShape,
+                        elevated = true,
+                        accentTint = if (canImport) colors.accent else null,
+                        variant = if (canImport) GlassVariant.Prominent else GlassVariant.Regular,
+                        useBackdropBlur = !canImport,
+                        surfaceAlpha = 0.72f,
+                    )
+                    .tactilePress(
+                        enabled = canImport,
+                        scaleDown = 0.96f,
+                        cue = FeedbackCue.GENTLE_CONFIRM,
+                    ) {
+                        importing = true
+                        scope.launch {
+                            val res = FullMigrationImporter(context.components).importAll(chosenData)
+                            importing = false
+                            val summary = "Đã nhập ${res.groupsCount} nhóm (${res.tabsCount} thẻ), ${res.bookmarksCount} dấu trang, ${res.topSitesCount} trang nhanh, ${res.historyCount} lịch sử"
+                            onImported(summary)
+                        }
+                    }
+                    .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .widthIn(max = 760.dp)
-                        .fillMaxWidth()
-                        .liquidGlass(
-                            shape = CircleShape,
-                            elevated = canImport,
-                            accentTint = if (canImport) colors.accent else null,
-                            variant = if (canImport) GlassVariant.Prominent else GlassVariant.Regular,
-                            useBackdropBlur = false,
-                        )
-                        .tactilePress(
-                            enabled = canImport,
-                            scaleDown = 0.96f,
-                            cue = FeedbackCue.GENTLE_CONFIRM,
-                        ) {
-                            importing = true
-                            scope.launch {
-                                val res = FullMigrationImporter(context.components).importAll(chosenData)
-                                importing = false
-                                val summary = "Đã nhập ${res.groupsCount} nhóm (${res.tabsCount} thẻ), ${res.bookmarksCount} dấu trang, ${res.topSitesCount} trang nhanh, ${res.historyCount} lịch sử"
-                                onImported(summary)
-                            }
-                        }
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (importing) "Đang nhập dữ liệu…" else "Nhập tất cả (${chosenGroups.size} nhóm · ${chosenGroups.sumOf { it.tabs.size }} thẻ)",
-                        style = BrowserTheme.type.label,
-                        color = if (!importing) colors.onAccent else colors.textFaint,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    if (importing) "Đang nhập dữ liệu…" else "Nhập tất cả (${chosenGroups.size} nhóm · ${chosenGroups.sumOf { it.tabs.size }} thẻ)",
+                    style = BrowserTheme.type.label,
+                    color = if (!importing) colors.onAccent else colors.textFaint,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+        }
+    }
     }
 }
 
@@ -428,15 +464,24 @@ private fun ImportActionPill(
     onClick: () -> Unit,
 ) {
     val colors = BrowserTheme.colors
+    val pillModifier = if (primary) {
+        modifier.liquidGlass(
+            shape = CircleShape,
+            elevated = true,
+            accentTint = colors.accent,
+            variant = GlassVariant.Prominent,
+            useBackdropBlur = false,
+        )
+    } else {
+        val fill = if (colors.isLight) Color(0xFFE7EAF2) else Color(0xFF282A36)
+        val stroke = if (colors.isLight) Color(0x28000000) else Color.White.copy(alpha = 0.16f)
+        modifier
+            .clip(CircleShape)
+            .background(fill)
+            .border(1.dp, stroke, CircleShape)
+    }
     Row(
-        modifier = modifier
-            .liquidGlass(
-                shape = CircleShape,
-                elevated = primary,
-                accentTint = if (primary) colors.accent else null,
-                variant = if (primary) GlassVariant.Prominent else GlassVariant.Regular,
-                useBackdropBlur = false,
-            )
+        modifier = pillModifier
             .tactilePress(scaleDown = 0.94f, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -445,7 +490,7 @@ private fun ImportActionPill(
         Icon(icon, contentDescription = label, tint = if (primary) colors.onAccent else colors.text, modifier = Modifier.size(15.dp))
         Text(
             label,
-            style = BrowserTheme.type.meta,
+            style = BrowserTheme.type.meta.copy(fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium),
             color = if (primary) colors.onAccent else colors.text,
             maxLines = 1,
             softWrap = false,

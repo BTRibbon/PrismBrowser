@@ -8,7 +8,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -43,12 +48,16 @@ import app.simplifymy.browser.ui.component.EmptyState
 import app.simplifymy.browser.ui.component.Favicon
 import app.simplifymy.browser.ui.component.HeaderScreen
 import app.simplifymy.browser.ui.component.IconAction
+import app.simplifymy.browser.ui.component.LiquidGlassSegmentedBar
 import app.simplifymy.browser.ui.component.ListRow
+import app.simplifymy.browser.ui.component.LocalHazeState
 import app.simplifymy.browser.ui.component.SegmentedPicker
 import app.simplifymy.browser.ui.component.tactilePress
 import app.simplifymy.browser.ui.theme.BrowserTheme
 import app.simplifymy.browser.ui.theme.Radius
 import app.simplifymy.browser.ui.theme.Space
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import mozilla.components.browser.state.state.content.DownloadState
 
 enum class LibrarySection(val labelRes: Int) {
@@ -119,20 +128,49 @@ fun LibraryContent(
         )
     }
     val oneHanded = BrowserTheme.oneHanded
+    val colors = BrowserTheme.colors
+    val hazeState = rememberHazeState()
     val picker = @Composable { modifier: Modifier ->
-        androidx.compose.foundation.layout.Box(
+        Box(
             modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            SegmentedPicker(
-                options = LibrarySection.entries,
-                selected = section,
-                onSelect = { section = it },
-                modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = Space.screen, vertical = Space.base),
-            ) { stringResource(it.labelRes) }
+            if (oneHanded) {
+                val options = LibrarySection.entries
+                LiquidGlassSegmentedBar(
+                    items = options,
+                    selectedIndex = options.indexOf(section).coerceAtLeast(0),
+                    onSelect = { _, picked -> section = picked },
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.screen, vertical = Space.base),
+                    height = 44.dp,
+                    elevated = true,
+                    pillShape = CircleShape,
+                    useBackdropBlur = true,
+                ) { option, on ->
+                    Text(
+                        stringResource(option.labelRes),
+                        style = BrowserTheme.type.label.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (on) colors.text else colors.textMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    )
+                }
+            } else {
+                SegmentedPicker(
+                    options = LibrarySection.entries,
+                    selected = section,
+                    onSelect = { section = it },
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = Space.screen, vertical = Space.base),
+                ) { stringResource(it.labelRes) }
+            }
         }
     }
     HeaderScreen(
@@ -149,31 +187,39 @@ fun LibraryContent(
         },
     ) {
         if (!oneHanded) picker(Modifier)
-        LazyColumn(
-            modifier = Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxWidth()
-                .align(Alignment.CenterHorizontally)
-                .weight(1f)
-                .then(if (oneHanded) Modifier else Modifier.navigationBarsPadding()),
-            verticalArrangement = if (oneHanded) Arrangement.Bottom else Arrangement.Top,
-        ) {
-            when (section) {
-                LibrarySection.Bookmarks -> {
-                    if (bookmarks.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Bookmark) }
-                    items(bookmarks, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteBookmark, relative = false) }
+        CompositionLocalProvider(LocalHazeState provides hazeState) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxSize()
+                        .then(if (oneHanded) Modifier.hazeSource(hazeState) else Modifier.navigationBarsPadding()),
+                    contentPadding = PaddingValues(bottom = if (oneHanded) 76.dp else 16.dp),
+                    verticalArrangement = if (oneHanded) Arrangement.Bottom else Arrangement.Top,
+                ) {
+                    when (section) {
+                        LibrarySection.Bookmarks -> {
+                            if (bookmarks.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Bookmark) }
+                            items(bookmarks, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteBookmark, relative = false) }
+                        }
+                        LibrarySection.History -> {
+                            if (history.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.History) }
+                            items(history, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteHistory, relative = true) }
+                        }
+                        LibrarySection.Downloads -> {
+                            if (downloads.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Download) }
+                            items(downloads, key = { it.state.id }) { download -> DownloadRow(download, onOpenDownload, onStopDownload) { removing = it } }
+                        }
+                    }
                 }
-                LibrarySection.History -> {
-                    if (history.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.History) }
-                    items(history, key = { it.key }) { entry -> EntryRow(entry, onOpen, onDeleteHistory, relative = true) }
-                }
-                LibrarySection.Downloads -> {
-                    if (downloads.isEmpty()) item { EmptyState(stringResource(R.string.library_empty), icon = BrowserIcons.Download) }
-                    items(downloads, key = { it.state.id }) { download -> DownloadRow(download, onOpenDownload, onStopDownload) { removing = it } }
-                }
+                if (oneHanded) picker(Modifier.align(Alignment.BottomCenter))
             }
         }
-        if (oneHanded) picker(Modifier)
     }
 }
 

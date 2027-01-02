@@ -1535,8 +1535,9 @@ private fun TabGroupDetailContent(
                 ) {
                     Row(
                         modifier = Modifier
+                            .widthIn(max = 540.dp)
                             .fillMaxWidth()
-                            .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.92f)
+                            .liquidGlass(shape = RoundedCornerShape(20.dp), elevated = true, surfaceAlpha = 0.72f)
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,

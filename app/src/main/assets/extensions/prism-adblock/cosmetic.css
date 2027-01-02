@@ -124,13 +124,44 @@ a[href*="popcash.net"],
 a[href*="hilltopads.com"],
 a[href*="hilltopads.net"],
 a[href*="clickadu.com"],
+a[href*="displayendpointstarring.com"],
+a[href*="viiayrmr.com"],
 a[href*="m.stripchat.com"],
 a[href*="go.stripchat.com"],
 a[href*="bongacams.com/promo"],
-a[href*="livejasmin.com/en/promo"] {
+a[href*="livejasmin.com/en/promo"],
+iframe[src*="displayendpointstarring"],
+iframe[src*="viiayrmr"],
+html[data-prism-site="hitomi"] .mobile-top-content,
+html[data-prism-site="hitomi"] .mobile-top-ad,
+html[data-prism-site="hitomi"] #top-content:empty,
+html[data-prism-site="hitomi"] .top-content:empty,
+html[data-prism-site="hitomi"] #top-content > iframe,
+html[data-prism-site="hitomi"] #top-content > ins,
+html[data-prism-site="hitomi"] #top-content > a[target="_blank"],
+html[data-prism-site="hitomi"] .top-content > iframe,
+html[data-prism-site="hitomi"] .top-content > ins,
+html[data-prism-site="hitomi"] .top-content > a[target="_blank"],
+html[data-prism-site="hitomi"] .top-ad,
+html[data-prism-site="hitomi"] .bottom-ad,
+html[data-prism-site="hitomi"] .hitomi-ad,
+html[data-prism-site="hitomi"] .gallery-ad,
+html[data-prism-site="hitomi"] .reader-ad,
+html[data-prism-site="hitomi"] div[class*="sex-content"],
+html[data-prism-site="hitomi"] iframe[src^="http"]:not([src*="hitomi.la"]):not([src*="gold-usergeneratedcontent.net"]):not([src*="challenges.cloudflare.com"]):not([src*="hcaptcha.com"]):not([src*="recaptcha.net"]):not([src*="gstatic.com"]),
+html[data-prism-site="nhentai"] iframe[src^="http"]:not([src*="nhentai.net"]):not([src*="challenges.cloudflare.com"]):not([src*="hcaptcha.com"]):not([src*="recaptcha.net"]):not([src*="gstatic.com"]) {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
   pointer-events: none !important;
+}
+
+/* Keep crisp breathing room below the sticky hitomi.la navbar after collapsing the top ad slot */
+html[data-prism-site="hitomi"] .list-title {
+  margin-top: 10px !important;
 }

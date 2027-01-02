@@ -51,17 +51,22 @@ class BrowserApp : Application() {
                 }
             }
             // Built-in native AdBlock (ETP Strict + built-in WebExtension + RequestInterceptor)
+            scope.launch {
+                settings.settings.map { it.adBlockEnabled }.distinctUntilChanged().collect { enabled ->
+                    AdBlocker.enabled = enabled
+                    engine.settings.trackingProtectionPolicy =
+                        if (enabled) TrackingProtectionPolicy.strict() else TrackingProtectionPolicy.none()
+                }
+            }
             runCatching {
                 engine.installBuiltInWebExtension(
                     id = PRISM_ADBLOCK_ID,
                     url = "resource://android/assets/extensions/prism-adblock/",
                     onSuccess = { ext ->
+                        android.util.Log.i("PrismAdBlock", "Installed/updated ${ext.id} (${ext.url})")
                         var currentExt = ext
                         scope.launch {
                             settings.settings.map { it.adBlockEnabled }.distinctUntilChanged().collect { enabled ->
-                                AdBlocker.enabled = enabled
-                                engine.settings.trackingProtectionPolicy =
-                                    if (enabled) TrackingProtectionPolicy.strict() else TrackingProtectionPolicy.none()
                                 if (enabled) {
                                     engine.enableWebExtension(
                                         currentExt,

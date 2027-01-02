@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -66,24 +67,30 @@ fun BottomNavBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val pillTapBarrier = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 5.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(50.dp)
                 .liquidGlass(
                     shape = CircleShape,
                     elevated = true,
-                    surfaceAlpha = if (BrowserTheme.colors.isLight) 0.94f else 0.90f,
+                    surfaceAlpha = if (BrowserTheme.colors.isLight) 0.995f else 0.975f,
                     useBackdropBlur = false,
                     luminousSheen = false,
                     allowTranslucentFallback = false,
+                )
+                .clickable(
+                    interactionSource = pillTapBarrier,
+                    indication = null,
+                    onClick = {},
                 )
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
